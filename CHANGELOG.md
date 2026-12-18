@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0, 18 December 2026
+
+- Unlock the laptop from the phone, with your fingerprint or screen lock. The PIN stays encrypted on the phone.
+- An optional helper lets SyncPad work on the lock screen, in UAC prompts and in admin windows.
+- The pad says when the laptop is locked.
+
 ## 0.4.0, 26 November 2026
 
 - The laptop's screen over mobile data: a picture only when something changed, sized to what the network can carry.
