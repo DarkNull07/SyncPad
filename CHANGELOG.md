@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1, 18 December 2026
+
+- The phone app updates itself: tap Update and it downloads, checks and installs the new version, keeping your laptops and settings.
+- The laptop app asks before updating, then restarts into the new version in the same folder.
+
 ## 0.5.0, 18 December 2026
 
 - Unlock the laptop from the phone, with your fingerprint or screen lock. The PIN stays encrypted on the phone.
