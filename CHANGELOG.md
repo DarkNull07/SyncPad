@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2, 18 December 2026
+
+- Both apps show their version and whether it is the newest, with Check now.
+- Turning on lock screen and admin windows now says whether it worked.
+
 ## 0.5.1, 18 December 2026
 
 - The phone app updates itself: tap Update and it downloads, checks and installs the new version, keeping your laptops and settings.
