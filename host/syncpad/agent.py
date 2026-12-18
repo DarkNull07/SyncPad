@@ -136,30 +136,74 @@ def _recv(s, n):
 
 
 # ---- install and remove, run elevated from the Settings switch
-def start_elevated(arg: str) -> bool:
-    """Asks Windows (a UAC prompt) to run this app with the given job, as administrator."""
+LOG = DATA / "helper.log"
+
+
+def log(msg: str):
+    """What the helper did, for when something does not work. No secrets are ever written here."""
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+class SHELLEXECUTEINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG), ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR), ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+
+
+def start_elevated(arg: str, done=lambda ok, msg: None) -> bool:
+    """Asks Windows (a UAC prompt) to run this app with the given job, as administrator.
+    Calls done(ok, message) from another thread once it has finished."""
     if not getattr(sys, "frozen", False):
         return False
     user = os.environ.get("USERDOMAIN", "") + "\\" + os.environ.get("USERNAME", "")
-    r = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, f'{arg} "{user}"', None, 0)
-    return r > 32
+    result = Path(os.environ.get("TEMP", str(Path.home()))) / f"syncpad-helper-{os.getpid()}.txt"
+    result.unlink(missing_ok=True)
+    info = SHELLEXECUTEINFO(cbSize=ctypes.sizeof(SHELLEXECUTEINFO), fMask=0x40, lpVerb="runas", lpFile=sys.executable,
+                            lpParameters=f'{arg} "{user}" --result "{result}"', nShow=0)
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
+        return False                       # declined at the Windows prompt
+
+    def wait():
+        k32.WaitForSingleObject(info.hProcess, 120_000)
+        code = wintypes.DWORD()
+        k32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+        k32.CloseHandle(info.hProcess)
+        msg = result.read_text("utf-8").strip() if result.exists() else ""
+        result.unlink(missing_ok=True)
+        done(code.value == 0, msg)
+    threading.Thread(target=wait, daemon=True).start()
+    return True
 
 
 def install(user: str):
     if not re.fullmatch(r"[\w .\-]{1,64}\\[\w .\-$]{1,64}", user):
         raise ValueError("bad user name")
+    log(f"installing for {user} from {sys.executable}")
     stop_running()
     HOME.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sys.executable, EXE)
     DATA.mkdir(parents=True, exist_ok=True)
     KEY.write_bytes(secrets.token_bytes(32))
     # Only SYSTEM, administrators and this user may read the key.
-    for target in (DATA, KEY):
-        subprocess.run([_tool("icacls.exe"), str(target), "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F",
-                        f"{user}:{'R' if target == KEY else 'RX'}"], check=True, capture_output=True, creationflags=0x08000000)
-    subprocess.run([_tool("schtasks.exe"), "/Create", "/F", "/TN", TASK, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST",
-                    "/TR", f'"{EXE}" --helper'], check=True, capture_output=True, creationflags=0x08000000)
+    # The folder's rights carry on to files made later, such as the log; the key gets its own.
+    for target, rights in ((DATA, ("*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", f"{user}:(OI)(CI)RX")),
+                           (KEY, ("*S-1-5-18:F", "*S-1-5-32-544:F", f"{user}:R"))):
+        r = subprocess.run([_tool("icacls.exe"), str(target), "/inheritance:r", "/grant:r", *rights],
+                           capture_output=True, text=True, creationflags=0x08000000)
+        if r.returncode:
+            raise OSError(f"icacls: {(r.stdout + r.stderr).strip()[:200]}")
+    r = subprocess.run([_tool("schtasks.exe"), "/Create", "/F", "/TN", TASK, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST",
+                        "/TR", f'"{EXE}" --helper'], capture_output=True, text=True, creationflags=0x08000000)
+    if r.returncode:
+        raise OSError(f"schtasks: {(r.stdout + r.stderr).strip()[:200]}")
     subprocess.run([_tool("schtasks.exe"), "/Run", "/TN", TASK], capture_output=True, creationflags=0x08000000)
+    log("installed and started")
 
 
 def uninstall():
@@ -228,6 +272,7 @@ def _spawn_agent(session):
 
 
 def helper():
+    log(f"helper running as {os.environ.get('USERNAME', '?')}")
     proc, session = None, None
     while True:
         s = k32.WTSGetActiveConsoleSessionId()
@@ -237,7 +282,9 @@ def helper():
                 k32.TerminateProcess(proc, 0)
             try:
                 proc, session = _spawn_agent(s), s
-            except OSError:
+                log(f"agent started in session {s}")
+            except OSError as e:
+                log(f"could not start the agent in session {s}: {e}")
                 proc = None
         time.sleep(2)
 
@@ -253,6 +300,12 @@ def _input_desktop():
     return h, name.value.lower() != "default"
 
 
+def _session():
+    s = wintypes.DWORD()
+    k32.ProcessIdToSessionId(os.getpid(), ctypes.byref(s))
+    return s.value
+
+
 def _valid(raw: bytes, size: int) -> bool:
     """Mouse and keyboard events only, and a sane number of them."""
     if not raw or len(raw) % size or len(raw) // size > MAX_EVENTS:
@@ -265,6 +318,7 @@ def agent():
     size = ctypes.sizeof(INPUT)
     u32.OpenInputDesktop.restype = wintypes.HANDLE
     key = KEY.read_bytes()
+    log(f"agent running in session {_session()}")
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     srv.bind(("127.0.0.1", PORT))

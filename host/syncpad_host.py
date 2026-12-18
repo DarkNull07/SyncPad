@@ -21,15 +21,27 @@ def main():
     ap.add_argument("--install-helper", metavar="USER", help=argparse.SUPPRESS)
     ap.add_argument("--uninstall-helper", metavar="USER", help=argparse.SUPPRESS)
     ap.add_argument("--after-update", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--result", help=argparse.SUPPRESS)
     a = ap.parse_args()
 
     # The lock-screen helper's roles (see syncpad/agent.py). Installing and removing run elevated.
     if a.helper or a.agent or a.install_helper or a.uninstall_helper:
+        from pathlib import Path
         from syncpad import agent
-        if a.install_helper:
-            agent.install(a.install_helper)
-        elif a.uninstall_helper:
-            agent.uninstall()
+        if a.install_helper or a.uninstall_helper:
+            # Run elevated from the Settings switch: say how it went, so the window can show it.
+            try:
+                agent.install(a.install_helper) if a.install_helper else agent.uninstall()
+                msg, code = "ok", 0
+            except Exception as e:
+                agent.log(f"{'install' if a.install_helper else 'uninstall'} failed: {e}")
+                msg, code = str(e)[:300] or type(e).__name__, 1
+            if a.result:
+                try:
+                    Path(a.result).write_text(msg, "utf-8")
+                except OSError:
+                    pass
+            return code
         elif a.helper:
             agent.helper()
         else:

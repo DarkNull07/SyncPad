@@ -606,11 +606,13 @@ class App:
         from . import agent
         if not getattr(sys, "frozen", False):
             self.say("This works in the installed app, not when run from source")
-        elif agent.start_elevated("--install-helper" if on else "--uninstall-helper"):
-            self.say("Approve the Windows prompt. " + ("SyncPad will then work on the lock screen and in admin windows."
-                                                         if on else "SyncPad will then stop working there."))
+        elif agent.start_elevated("--install-helper" if on else "--uninstall-helper",
+                                  lambda ok, msg: self.q.put(("event", ("Done. SyncPad now works on the lock screen and in admin windows."
+                                                                       if on else "Done. The lock-screen helper is removed.") if ok
+                                                              else f"That did not work: {msg or 'see C:\\ProgramData\\SyncPad\\helper.log'}"))):
+            self.say("Approve the Windows prompt")
         else:
-            self.say("Windows did not allow it")
+            self.say("Not changed: the Windows prompt was declined")
         # The switch shows what is really installed once Windows is done.
         for ms in (4000, 10000, 25000):
             self.root.after(ms, self._rebuild)
