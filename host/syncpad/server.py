@@ -353,13 +353,18 @@ class Server:
     # ---- lifecycle
     def start(self):
         t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        t.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        t.bind((self.bind, self.port))
-        self.port = t.getsockname()[1]
-        t.listen(16)
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        u.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        u.bind((self.bind, self.port))
+        try:
+            t.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            t.bind((self.bind, self.port))
+            t.listen(16)
+            u.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            u.bind((self.bind, t.getsockname()[1]))
+        except OSError:
+            t.close()                 # nothing half open, so a retry can succeed
+            u.close()
+            raise
+        self.port = t.getsockname()[1]
         self._tcp, self._udp = t, u
         self._socks = [t, u]
         for fn in (self._accept_loop, self._udp_loop):

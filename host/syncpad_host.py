@@ -20,6 +20,7 @@ def main():
     ap.add_argument("--agent", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--install-helper", metavar="USER", help=argparse.SUPPRESS)
     ap.add_argument("--uninstall-helper", metavar="USER", help=argparse.SUPPRESS)
+    ap.add_argument("--after-update", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
 
     # The lock-screen helper's roles (see syncpad/agent.py). Installing and removing run elevated.
@@ -47,9 +48,16 @@ def main():
     server = Server(config, DryInput(echo=True) if a.dry_run else None, port=port,
                     discovery_port=0 if a.local_only else wire.DISCOVERY_PORT,
                     bind="127.0.0.1" if a.local_only else "0.0.0.0", clipboard=not a.dry_run)
-    try:
-        server.start()
-    except OSError:
+    # Straight after an update the previous copy may still be closing: give it a moment.
+    started = False
+    for _ in range(30 if a.after_update else 1):
+        try:
+            server.start()
+            started = True
+            break
+        except OSError:
+            time.sleep(0.5)
+    if not started:
         msg = f"SyncPad is already running, or port {port} is in use."
         if a.console:
             print(msg)

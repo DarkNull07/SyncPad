@@ -75,6 +75,8 @@ interface Shell {
     fun allowFiles()
     /** Runs [then] once the person proved it is them (fingerprint or screen lock). */
     fun confirm(reason: String, then: () -> Unit) {}
+    /** Opens Android's page for letting SyncPad install its own updates. */
+    fun allowInstalls() {}
 }
 
 enum class Tab(val label: String, val icon: ImageVector) {
@@ -125,7 +127,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     Tab.AIR.name -> AirPage(shell)
                     Tab.SCREEN.name -> ScreenPage(shell)
                     Tab.DECK.name -> DeckPage(shell)
-                    else -> MorePage(hub) { sub = it }
+                    else -> MorePage(shell) { sub = it }
                 }
             }
             if (!full && !ime) Dock(tab) { tab = it; sub = null }

@@ -169,6 +169,8 @@ class App:
         self.phone = PhoneTab(self, dict(BG=BG, S2=S2, S3=S3, INK=INK, DIM=DIM, ACCENT=ACCENT))
         self.notice = None
         self.tray = None
+        self._offered = None             # the version already offered in the window
+        self._told = False
         self.frame = None
         self.built = None
         self._resize_job = None
@@ -704,6 +706,31 @@ class App:
             self.event.config(text="", cursor="arrow")
             self._event_action = None
 
+    def _offer_update(self):
+        """A small card over the window: update now, or later from the line at the bottom."""
+        u = self.updater
+        n = tk.Toplevel(self.root)
+        n.overrideredirect(True)
+        n.attributes("-topmost", True)
+        n.configure(bg=S1)
+        w, h = self.s(380), self.s(196)
+        self.root.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        y = self.root.winfo_rooty() + self.s(120)
+        n.geometry(f"{w}x{h}+{x}+{y}")
+        tk.Frame(n, bg=ACCENT).place(x=0, y=0, width=self.s(5), relheight=1)
+        self.text(n, f"SyncPad {u.latest} is ready", 15, semi=True, bg=S1).place(x=self.s(26), y=self.s(20))
+        self.text(n, "Downloaded and checked. SyncPad restarts in a few seconds, keeps its pairing, and your phone reconnects by itself.",
+                  color=DIM, bg=S1, wraplength=self.s(330)).place(x=self.s(26), y=self.s(56), width=self.s(336))
+        later = lambda: n.destroy()
+        go = lambda: (n.destroy(), self.update_now())
+        self.button(n, "Later", later, 150, under=S1).place(x=self.s(26), y=self.s(130))
+        self.button(n, "Update now", go, 170, primary=True, under=S1).place(x=self.s(186), y=self.s(130))
+        try:
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(int(n.frame(), 16), 33, ctypes.byref(ctypes.c_int(2)), 4)     # rounded
+        except (OSError, ValueError):
+            pass
+
     def update_now(self):
         try:
             if self.updater.apply():
@@ -763,10 +790,16 @@ class App:
         if not self.config.devices:
             self.text(self.devices, "None yet").place(x=self.s(4), y=self.s(4))
         if self._event_job is None:
-            was = self._event_action
             self._update_line()
-            if self.updater.state == "ready" and was is None:
-                self.notify(f"SyncPad {self.updater.latest} is ready. Open SyncPad to update.")
+        if self.updater.state == "ready" and self._offered != self.updater.latest:
+            # Asked once per version: in the window if it is open, otherwise next time it opens.
+            if self.root.state() == "withdrawn":
+                if not self._told:
+                    self._told = True
+                    self.notify(f"SyncPad {self.updater.latest} is ready. Open SyncPad to update.")
+            else:
+                self._offered = self.updater.latest
+                self._offer_update()
 
     # ---- actions
     def forget(self, did):
@@ -825,6 +858,7 @@ class App:
     def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.root.after(400, self.refresh)        # offers a waiting update now that the window is open
 
     def quit(self):
         if self.tray:

@@ -99,10 +99,15 @@ class Hub(private val ctx: Context) : Sink {
     var recorded by mutableStateOf<List<String>?>(null)
     /** The laptop is on its lock screen (needs its lock-screen helper to know). */
     var laptopLocked by mutableStateOf(false); private set
+    var shellForUpdate: dev.syncpad.app.ui.Shell? = null
     val vault = Vault(ctx)
     val laptopName get() = laptops.firstOrNull { it.hostId == current }?.name ?: "the laptop"
     /** A newer version on GitHub, if there is one. */
     var update by mutableStateOf<String?>(null); private set
+    /** While updating: download progress 0..1, then 1.01 for "installing". */
+    var updating by mutableStateOf<Float?>(null); private set
+    private var release: Updates.Release? = null
+    private var installWhenAllowed = false
 
     // ---- how to connect
     private val modeState = mutableStateOf(runCatching { Mode.valueOf(prefs.getString("mode", null)!!) }
@@ -248,6 +253,8 @@ class Hub(private val ctx: Context) : Sink {
         link.nudge()
         if (hidOn || mode == Mode.BT) hidLink.start()
         checkForUpdate()
+        // Back from Android's "install unknown apps" page: carry on with the update.
+        if (installWhenAllowed && ctx.packageManager.canRequestPackageInstalls()) shellForUpdate?.let { installUpdate(it) }
     }
 
     // ---- internet speed
@@ -270,20 +277,45 @@ class Hub(private val ctx: Context) : Sink {
         if (!force && System.currentTimeMillis() - prefs.getLong("checked", 0) < 6 * 3600_000L) return
         prefs.edit().putLong("checked", System.currentTimeMillis()).apply()
         files.execute {
-            val v = Updates.latest(version) ?: return@execute
-            prefs.edit().putString("latest", v).apply()
+            val r = Updates.release(version) ?: return@execute
+            prefs.edit().putString("latest", r.version).apply()
             main.post {
-                val fresh = Updates.newer(v, version)
-                if (fresh && update != v) notice = "SyncPad $v is out. Get it under More."
-                update = if (fresh) v else null
+                val fresh = Updates.newer(r.version, version)
+                if (fresh) release = r
+                if (fresh && update != r.version) notice = "SyncPad ${r.version} is out. Update under More."
+                update = if (fresh) r.version else null
             }
         }
     }
 
-    /** Android installs apps only from the person's own action, so the website hands over the file. */
-    fun getUpdate() = runCatching {
-        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.SITE + "/#download")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    /**
+     * Downloads, checks and installs the newer version, all in the app. Android asks once to let
+     * SyncPad install apps; once allowed, this carries on by itself.
+     */
+    fun installUpdate(shell: dev.syncpad.app.ui.Shell) {
+        if (updating != null) return
+        val r = release
+        if (r?.apk == null || r.sums == null) { files.execute { Updates.release(version)?.let { main.post { release = it; installUpdate(shell) } } }; return }
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            installWhenAllowed = true
+            notice = "Allow SyncPad to install updates, then come back"
+            shell.allowInstalls()
+            return
+        }
+        installWhenAllowed = false
+        updating = 0f
+        files.execute {
+            try {
+                val apk = SelfUpdate.download(java.io.File(ctx.cacheDir, "update.apk"), r.apk, r.sums) { p -> main.post { updating = p } }
+                main.post { updating = 1.01f }
+                SelfUpdate.install(ctx, apk)
+            } catch (e: Exception) {
+                main.post { updateFailed(e.message ?: "The update did not download") }
+            }
+        }
     }
+
+    fun updateFailed(why: String) { updating = null; notice = why }
 
     fun background() {
         front = false

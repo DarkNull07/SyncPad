@@ -72,9 +72,16 @@ and then; turn that off in Settings. Nothing else leaves your devices.
 
 ## Updates
 
-The Windows app downloads a new version in the background, checks it against the release's
-`SHA256SUMS.txt`, and installs it when you click the line at the bottom of its window. The Android
-app says when one is out and opens the website, since Android only installs what you choose.
+Both apps check GitHub for a newer version (turn it off in Settings) and ask before updating.
+
+- **Windows:** the new version is downloaded in the background and checked against the release's
+  `SHA256SUMS.txt`. Choose *Update now* and it is put beside the running copy (as
+  `SyncPad vX.Y.Z.exe` when the app is named that way), started, and the old copy removed.
+  Pairings and settings live in `%APPDATA%\SyncPad`, so nothing is lost.
+- **Android:** tap the update card under More. The app downloads the APK, checks it the same way,
+  and installs it with Android's own installer as an update of itself, so paired laptops and
+  settings stay. Android asks once to let SyncPad install apps; from Android 12 on, later updates
+  need no further taps.
 
 ## Development
 

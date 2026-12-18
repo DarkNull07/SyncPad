@@ -142,14 +142,14 @@ class Updater:
             # "SyncPad v0.3.0.exe" becomes "SyncPad v0.3.1.exe" beside it; the new one tidies the old.
             new = exe.with_name(f"SyncPad v{self.latest}.exe")
             shutil.move(str(self._staged), new)
-            subprocess.Popen([str(new)], close_fds=True)
+            subprocess.Popen([str(new), "--after-update"], close_fds=True)
             return True
         if self.kind == "file":
             old = exe.with_suffix(".old.exe")
             old.unlink(missing_ok=True)
             exe.rename(old)                      # Windows lets a running exe be renamed, not replaced
             shutil.move(str(self._staged), exe)
-            subprocess.Popen([str(exe)], close_fds=True)
+            subprocess.Popen([str(exe), "--after-update"], close_fds=True)
             return True
         here = exe.parent
         old = here.with_name(here.name + ".old")
@@ -160,7 +160,7 @@ class Updater:
             f"rmdir /s /q \"{old}\" 2>nul\r\n"
             f"move \"{here}\" \"{old}\" >nul || (start \"\" \"{exe}\" & exit /b)\r\n"
             f"move \"{self._staged}\" \"{here}\" >nul || (move \"{old}\" \"{here}\" >nul & start \"\" \"{exe}\" & exit /b)\r\n"
-            f"start \"\" \"{exe}\"\r\nrmdir /s /q \"{old}\"\r\n", "utf-8")
+            f"start \"\" \"{exe}\" --after-update\r\nrmdir /s /q \"{old}\"\r\n", "utf-8")
         subprocess.Popen([tool("cmd.exe"), "/c", str(script)], creationflags=0x08000000 | 0x00000008, close_fds=True)
         return True
 

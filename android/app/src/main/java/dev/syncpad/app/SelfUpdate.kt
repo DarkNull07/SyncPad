@@ -1,0 +1,95 @@
+package dev.syncpad.app
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Installs a new version of this app from its GitHub release, from inside the app.
+ *
+ * The APK is downloaded, checked against the release's SHA256SUMS.txt, and handed to
+ * Android's own installer as an update of this app. Android keeps all of SyncPad's data
+ * (paired laptops, keys, settings), and only accepts the file if it is signed with the
+ * same key as the installed app. The first time, Android asks to let SyncPad install apps
+ * and may ask to confirm; from Android 12 on, later updates by the app that installed
+ * itself need no tap at all.
+ */
+object SelfUpdate {
+    /** Blocking. Reports progress 0..1; returns the verified file, or throws with a reason a person can read. */
+    fun download(file: File, apkUrl: String, sumsUrl: String, progress: (Float) -> Unit): File {
+        val want = get(sumsUrl).inputStream.use { it.readBytes() }.toString(Charsets.UTF_8).lines()
+            .firstOrNull { it.trim().endsWith("  SyncPad.apk") }?.substringBefore(' ')?.lowercase()
+            ?: throw java.io.IOException("The release has no checksum for the app")
+        val md = MessageDigest.getInstance("SHA-256")
+        val c = get(apkUrl)
+        val total = c.contentLengthLong
+        var done = 0L
+        c.inputStream.use { ins ->
+            file.outputStream().use { out ->
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n); md.update(buf, 0, n); done += n
+                    if (total > 0) progress(done.toFloat() / total)
+                }
+            }
+        }
+        val got = md.digest().joinToString("") { "%02x".format(it) }
+        if (got != want) { file.delete(); throw java.io.IOException("The download did not match its checksum, so it was not installed") }
+        return file
+    }
+
+    private fun get(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 10_000; readTimeout = 30_000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "SyncPad")
+        if (responseCode !in 200..299) throw java.io.IOException("Download failed ($responseCode)")
+    }
+
+    /** Hands the file to Android's installer. The answer arrives in [Done]. */
+    fun install(ctx: Context, apk: File) {
+        val pi = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(ctx.packageName)
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (Build.VERSION.SDK_INT >= 34) setRequestUpdateOwnership(true)
+        }
+        val id = pi.createSession(params)
+        pi.openSession(id).use { s ->
+            s.openWrite("SyncPad.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val done = PendingIntent.getBroadcast(ctx, id, Intent(ctx, Done::class.java).setPackage(ctx.packageName), flags)
+            s.commit(done.intentSender)
+        }
+    }
+
+    /** Android's answer: ask the person when it must, or say why it did not work. */
+    class Done : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            val hub = (ctx.applicationContext as App).hub
+            when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    @Suppress("DEPRECATION")
+                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                    ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                PackageInstaller.STATUS_SUCCESS -> Unit          // Android restarts the app as the new version
+                else -> {
+                    val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+                    Handler(Looper.getMainLooper()).post { hub.updateFailed(if (why.isBlank()) "The update was not installed" else "The update was not installed: $why") }
+                }
+            }
+        }
+    }
+}

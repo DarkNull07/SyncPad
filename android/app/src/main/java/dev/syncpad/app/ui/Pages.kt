@@ -131,14 +131,25 @@ private fun DeckEditor(hub: Hub, k: DeckKey?, at: Int, count: Int, close: () -> 
 // ---- more
 
 @Composable
-fun MorePage(hub: Hub, open: (String) -> Unit) = Page {
+fun MorePage(shell: Shell, open: (String) -> Unit) = Page {
+    val hub = shell.hub
     hub.update?.let { v ->
-        Row(Modifier.fillMaxWidth().tap(R24, color = Accent) { hub.getUpdate() }.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(Icons.Rounded.SystemUpdate, null, tint = OnAccent, modifier = Modifier.size(26.dp))
-            Column(Modifier.weight(1f)) {
-                Text("SyncPad $v is out", color = OnAccent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Tap to get it from the website", color = OnAccent.copy(alpha = .75f), fontSize = 13.sp)
+        val p = hub.updating
+        Column(Modifier.fillMaxWidth().tap(R24, enabled = p == null, color = Accent) { hub.installUpdate(shell) }.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Icon(Icons.Rounded.SystemUpdate, null, tint = OnAccent, modifier = Modifier.size(26.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (p == null) "SyncPad $v is out" else "Updating to $v", color = OnAccent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(when {
+                        p == null -> "Tap to update. Your laptops and settings stay."
+                        p > 1f -> "Installing"
+                        else -> "Downloading, ${(p * 100).toInt()}%"
+                    }, color = OnAccent.copy(alpha = .75f), fontSize = 13.sp, style = Numbers)
+                }
+            }
+            if (p != null) Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(OnAccent.copy(alpha = .2f))) {
+                Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(OnAccent))
             }
         }
     }

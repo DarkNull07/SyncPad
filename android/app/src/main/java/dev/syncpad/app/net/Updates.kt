@@ -22,6 +22,23 @@ object Updates {
         return false
     }
 
+    /** A newer release: its version and where its app and checksums are. */
+    data class Release(val version: String, val apk: String?, val sums: String?)
+
+    /** The latest release, or null. Blocking. */
+    fun release(current: String): Release? = runCatching {
+        val c = URL(LATEST).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = 8000
+        c.setRequestProperty("User-Agent", "SyncPad/$current")
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        val o = c.inputStream.use { JSONObject(it.reader().readText()) }
+        if (o.optBoolean("draft") || o.optBoolean("prerelease")) return@runCatching null
+        val assets = o.optJSONArray("assets")
+        val url = { name: String -> (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }.firstOrNull { it.optString("name") == name }?.optString("browser_download_url") }
+        Release(o.optString("tag_name").removePrefix("v").ifEmpty { return@runCatching null }, url("SyncPad.apk"), url("SHA256SUMS.txt"))
+    }.getOrNull()
+
     /** The latest release's version, or null. Blocking. */
     fun latest(current: String): String? = runCatching {
         val c = URL(LATEST).openConnection() as HttpURLConnection

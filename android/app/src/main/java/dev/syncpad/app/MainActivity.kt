@@ -51,8 +51,13 @@ class MainActivity : FragmentActivity(), Shell {
         val bars = SystemBarStyle.dark(0)
         enableEdgeToEdge(bars, bars)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hub.shellForUpdate = this
         setContent { Root(this) }
         if (savedInstanceState == null) incoming(intent)
+    }
+
+    override fun allowInstalls() {
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName"))) }
     }
 
     override fun confirm(reason: String, then: () -> Unit) {
