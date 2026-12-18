@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3, 18 December 2026
+
+- Fixed: the lock-screen helper could not start its typing part, so unlocking did nothing.
+- The laptop app offers to update the lock-screen helper when it is from an older version.
+
 ## 0.5.2, 18 December 2026
 
 - Both apps show their version and whether it is the newest, with Check now.
