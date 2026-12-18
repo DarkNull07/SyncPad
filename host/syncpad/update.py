@@ -55,7 +55,8 @@ class Updater:
     def __init__(self, version, on_change=lambda: None, enabled=lambda: True):
         self.version, self.on_change, self.enabled = version, on_change, enabled
         self.latest = ""          # newest version found, if newer than this one
-        self.state = ""           # "", "available", "downloading", "ready", "failed"
+        self.state = ""           # "", "checking", "current", "available", "downloading", "ready", "failed", "offline"
+        self.checked = 0.0        # when GitHub last answered
         self.kind = install_kind()
         self._staged = None
         self._busy = False
@@ -66,22 +67,45 @@ class Updater:
         return self
 
     def _loop(self):
-        time.sleep(20)                 # not during start-up
+        time.sleep(4)                  # just after start-up, so the window can say where it stands
         while True:
             if self.enabled() and time.time() - self._last > EVERY:
                 self.check()
             time.sleep(300)
+
+    def check_now(self):
+        """From the window: look now, in the background."""
+        if not self._busy and self.state not in ("downloading", "ready"):
+            threading.Thread(target=self.check, daemon=True).start()
+
+    def describe(self):
+        """One line for the window: this version, and whether it is the newest."""
+        ago = time.time() - self.checked
+        when = "just now" if ago < 90 else f"{int(ago // 60)} min ago" if ago < 3600 else f"{int(ago // 3600)} h ago"
+        return {
+            "checking": "Checking for updates",
+            "current": f"Up to date, checked {when}",
+            "available": f"{self.latest} is out",
+            "downloading": f"Downloading {self.latest}",
+            "ready": f"{self.latest} is ready to install",
+            "failed": f"{self.latest} did not download",
+            "offline": "Could not reach GitHub",
+        }.get(self.state, "Not checked yet")
 
     def check(self):
         if self._busy:
             return
         self._busy = True
         self._last = time.time()
+        if self.state not in ("ready",):
+            self._set("checking")
         try:
             with _get(API, agent=f"SyncPad/{self.version}") as r:
                 rel = json.load(r)
+            self.checked = time.time()
             tag = str(rel.get("tag_name", ""))
             if not newer(tag, self.version) or rel.get("draft") or rel.get("prerelease"):
+                self._set("current")
                 return
             self.latest = tag.lstrip("v")
             assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets", [])}
@@ -92,8 +116,7 @@ class Updater:
             self._staged = self._download(assets)
             self._set("ready" if self._staged else "failed")
         except (OSError, ValueError):
-            if self.state == "downloading":
-                self._set("failed")
+            self._set("failed" if self.state == "downloading" else "offline")
         finally:
             self._busy = False
 

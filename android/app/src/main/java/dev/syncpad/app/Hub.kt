@@ -106,6 +106,10 @@ class Hub(private val ctx: Context) : Sink {
     var update by mutableStateOf<String?>(null); private set
     /** While updating: download progress 0..1, then 1.01 for "installing". */
     var updating by mutableStateOf<Float?>(null); private set
+    /** For the version row in Settings: looking now, when GitHub last answered, and whether it could not. */
+    var updateChecking by mutableStateOf(false); private set
+    var updateChecked by mutableStateOf(prefs.getLong("answered", 0L)); private set
+    var updateOffline by mutableStateOf(false); private set
     private var release: Updates.Release? = null
     private var installWhenAllowed = false
 
@@ -271,15 +275,19 @@ class Hub(private val ctx: Context) : Sink {
     // ---- updates
     /** At most every six hours. Asks GitHub only for the newest version number. */
     fun checkForUpdate(force: Boolean = false) {
-        if (!checkUpdates) return
+        if (!checkUpdates && !force) return          // automatic checks off; "Check now" still works
         val known = prefs.getString("latest", null)
         if (known != null && Updates.newer(known, version)) update = known
         if (!force && System.currentTimeMillis() - prefs.getLong("checked", 0) < 6 * 3600_000L) return
         prefs.edit().putLong("checked", System.currentTimeMillis()).apply()
+        updateChecking = true
         files.execute {
-            val r = Updates.release(version) ?: return@execute
-            prefs.edit().putString("latest", r.version).apply()
+            val r = Updates.release(version)
+            if (r == null) { main.post { updateChecking = false; updateOffline = true }; return@execute }
+            val now = System.currentTimeMillis()
+            prefs.edit().putString("latest", r.version).putLong("answered", now).apply()
             main.post {
+                updateChecking = false; updateOffline = false; updateChecked = now
                 val fresh = Updates.newer(r.version, version)
                 if (fresh) release = r
                 if (fresh && update != r.version) notice = "SyncPad ${r.version} is out. Update under More."

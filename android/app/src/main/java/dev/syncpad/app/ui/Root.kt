@@ -121,7 +121,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     "files" -> SharePage(shell)
                     "browse" -> FilesPage(hub)
                     "connect" -> ConnectPage(shell)
-                    "settings" -> SettingsPage(hub)
+                    "settings" -> SettingsPage(shell)
                     "speed" -> SpeedPage(hub)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)

@@ -353,7 +353,23 @@ fun ConnectPage(shell: Shell) {
 // ---- settings
 
 @Composable
-fun SettingsPage(hub: Hub) = Page {
+fun SettingsPage(shell: Shell) = Page {
+    val hub = shell.hub
+    // Which version this is, and whether it is the newest.
+    Card {
+        val ago = (System.currentTimeMillis() - hub.updateChecked) / 60_000
+        RowItem("SyncPad ${hub.version}", when {
+            hub.updating != null -> "Updating to ${hub.update}"
+            hub.update != null -> "${hub.update} is out"
+            hub.updateChecking -> "Checking for updates"
+            hub.updateOffline -> "Could not reach GitHub"
+            hub.updateChecked == 0L -> "Not checked yet"
+            else -> "Up to date, checked " + when { ago < 2 -> "just now"; ago < 60 -> "$ago min ago"; else -> "${ago / 60} h ago" }
+        }, Icons.Rounded.SystemUpdate, if (hub.update != null) Accent else Ink) {
+            if (hub.update != null) TextButton({ hub.installUpdate(shell) }, enabled = hub.updating == null) { Text("Update", color = Accent) }
+            else TextButton({ hub.checkForUpdate(force = true) }, enabled = !hub.updateChecking) { Text("Check now", color = Dim) }
+        }
+    }
     Section("Pointer")
     Card {
         Dial("Speed", hub.speed, 0.3f..3f) { hub.speed = it }
@@ -383,5 +399,4 @@ fun SettingsPage(hub: Hub) = Page {
             }
         }
     }
-    Body("SyncPad ${hub.version}", modifier = Modifier.padding(4.dp))
 }

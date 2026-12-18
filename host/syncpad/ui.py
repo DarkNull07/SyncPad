@@ -28,7 +28,7 @@ BG, S1, S2, S3 = "#0D0E10", "#191B1E", "#22252A", "#30353B"
 INK, DIM, ACCENT, ON_ACCENT, WARN = "#F1F3F2", "#8D949A", "#C8F250", "#12150A", "#FFB454"
 FONT, SEMI = "Segoe UI", "Segoe UI Semibold"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-W, H, PAD = 400, 660, 20          # the small window, in 96-dpi pixels
+W, H, PAD = 400, 700, 20          # the small window, in 96-dpi pixels
 WIDE = 880                         # from this width, everything on one screen
 TABS = ("Share", "Phone", "Pair", "Settings")
 SIDE = ("Pair", "Settings")
@@ -318,6 +318,12 @@ class App:
         self.dot.place(x=self.s(PAD + 4), y=self.s(58))
         self.detail = self.text(f, color=DIM)
         self.detail.place(x=self.s(PAD + 22), y=self.s(52), width=self.s(w - 2 * PAD - 22))
+        # Top right, always: which version this is, and whether a newer one exists. Click to check or update.
+        self.ver = self.text(f, size=9, color=DIM, cursor="hand2")
+        self.ver.config(anchor="e")
+        self.ver.place(x=self.s(w - PAD - 260), y=self.s(24), width=self.s(260))
+        self.ver.bind("<Button-1>", lambda e: self._version_click())
+        self.status.place(width=self.s(w - 2 * PAD - (270 if w >= WIDE else 150)))
 
     def _compact(self, f, w, h):
         self.pick_tab = self.tabbar(f, PAD, 96, w - 2 * PAD, TABS, self.tab, self.pick)
@@ -501,18 +507,24 @@ class App:
         self._switch(p, w, 46, "Send copied text to the phone", lambda: self.config.settings["clipsync"], self._set_clip)
         self._switch(p, w, 92, "Reachable from other networks", lambda: self.config.settings.get("remote", True), self._set_remote)
         self._switch(p, w, 138, "Lock screen and admin windows", self._helper_on, self._set_helper)
-        self._switch(p, w, 184, "Check for updates", lambda: self.config.settings.get("updates", True), self._set_updates)
+        self._switch(p, w, 184, "Check for updates automatically", lambda: self.config.settings.get("updates", True), self._set_updates)
         self._switch(p, w, 230, "Start with Windows", autostart_enabled, set_autostart)
+        # This version, and whether it is the newest, with the button that fits.
+        self.text(p, f"SyncPad {__version__}", size=11).place(x=self.s(4), y=self.s(284))
+        self.ver_line = self.text(p, "", size=9, color=DIM)
+        self.ver_line.place(x=self.s(4), y=self.s(308), width=self.s(w - 130))
+        self.ver_btn = self.button(p, "Check now", self._version_click, 116, h=36)
+        self.ver_btn.place(x=self.s(w - 116), y=self.s(286))
         # Internet speed: one line, with its result beside it.
-        self.text(p, "Internet speed", size=11).place(x=self.s(4), y=self.s(284))
+        self.text(p, "Internet speed", size=11).place(x=self.s(4), y=self.s(340))
         self.speed_line = self.text(p, self._speed_text(), size=9, color=DIM, cursor="hand2")
         self.speed_line.config(anchor="e")
-        self.speed_line.place(x=self.s(120), y=self.s(287), width=self.s(w - 124))
+        self.speed_line.place(x=self.s(120), y=self.s(343), width=self.s(w - 124))
         self.speed_line.bind("<Button-1>", lambda e: self.speed_test())
-        self.text(p, "Paired phones", size=9, color=DIM).place(x=self.s(4), y=self.s(326))
+        self.text(p, "Paired phones", size=9, color=DIM).place(x=self.s(4), y=self.s(380))
         self.devices = tk.Frame(p, bg=BG)
-        self.devices.place(x=0, y=self.s(348), width=self.s(w), height=self.s(max(52, h - 348 - 30)))
-        self.devices_w, self.devices_rows = w, max(1, (h - 348 - 30) // 52)
+        self.devices.place(x=0, y=self.s(402), width=self.s(w), height=self.s(max(52, h - 402 - 30)))
+        self.devices_w, self.devices_rows = w, max(1, (h - 402 - 30) // 52)
         self.addr = self.text(p, size=9, color=DIM)
         self.addr.place(x=self.s(4), y=self.s(h - 20), width=self.s(w - 8))
         return p
@@ -643,6 +655,9 @@ class App:
             self.refresh()
         self._transfers()
         self.phone.pump()
+        self._ticks = getattr(self, "_ticks", 0) + 1
+        if self._ticks % 150 == 0:               # every 18 s: "checked 3 min ago" stays true
+            self._show_version()
         self.root.after(120, self._pump)
 
     def _dropped(self, names, x):
@@ -705,6 +720,28 @@ class App:
         else:
             self.event.config(text="", cursor="arrow")
             self._event_action = None
+
+    def _version_click(self):
+        u = self.updater
+        if u.state == "ready":
+            self.update_now()
+        elif u.state == "available":
+            os.startfile(SITE + "/#download")
+        else:
+            u.check_now()
+
+    def _show_version(self):
+        """Keeps the version line and its button in step with the updater."""
+        u = self.updater
+        text = u.describe()
+        news = u.state in ("available", "ready")
+        try:
+            self.ver.config(text=f"SyncPad {__version__}  ·  {text}", fg=ACCENT if news else DIM)
+            self.ver_line.config(text=text, fg=ACCENT if news else DIM)
+            label = {"ready": "Update now", "available": "Get it", "checking": "Checking", "downloading": "Downloading"}.get(u.state, "Check now")
+            self.ver_btn.enable(u.state not in ("checking", "downloading"), label)
+        except tk.TclError:
+            pass
 
     def _offer_update(self):
         """A small card over the window: update now, or later from the line at the bottom."""
@@ -789,6 +826,7 @@ class App:
             b.bind("<Button-1>", lambda e, x=did: self.forget(x))
         if not self.config.devices:
             self.text(self.devices, "None yet").place(x=self.s(4), y=self.s(4))
+        self._show_version()
         if self._event_job is None:
             self._update_line()
         if self.updater.state == "ready" and self._offered != self.updater.latest:
