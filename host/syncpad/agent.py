@@ -226,7 +226,20 @@ def install(user: str):
     log(f"installing for {user} from {sys.executable}")
     stop_running()
     HOME.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(sys.executable, EXE)
+    # The old helper takes a moment to let go of its file. A running exe can be renamed, not overwritten.
+    for i in range(20):
+        try:
+            if EXE.exists():
+                old = EXE.with_suffix(".old")
+                old.unlink(missing_ok=True)
+                EXE.rename(old)
+            shutil.copy2(sys.executable, EXE)
+            break
+        except OSError:
+            if i == 19:
+                raise
+            time.sleep(0.5)
+    _busy(EXE.with_suffix(".old"))         # removes the old copy once nothing holds it
     DATA.mkdir(parents=True, exist_ok=True)
     KEY.write_bytes(secrets.token_bytes(32))
     # Only SYSTEM, administrators and this user may read the key.
@@ -254,6 +267,15 @@ def uninstall():
         if not HOME.exists():
             break
         time.sleep(0.5)
+
+
+def _busy(p: Path) -> bool:
+    try:
+        if p.exists():
+            p.unlink()
+        return False
+    except OSError:
+        return True
 
 
 def stop_running():
