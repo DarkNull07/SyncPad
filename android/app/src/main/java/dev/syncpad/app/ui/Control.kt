@@ -80,6 +80,9 @@ fun PadPage(shell: Shell) {
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AnimatedVisibility(hub.laptopLocked && !keyboard, enter = expandVertically(tween(180)) + fadeIn(tween(180)), exit = shrinkVertically(tween(140)) + fadeOut(tween(100))) {
+            LockedBar(shell)
+        }
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(S1)) {
             PadSurface(shell, Modifier.fillMaxSize())
             AndroidView({ c -> KeyCatcher(c, ::type, ::press).also { catcher[0] = it } }, Modifier.size(1.dp))
@@ -315,7 +318,8 @@ fun ScreenPage(shell: Shell) {
 // ---- media
 
 @Composable
-fun MediaPage(hub: Hub) = Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+fun MediaPage(shell: Shell) = Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val hub = shell.hub
     Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
         Key("Previous", Modifier.size(76.dp), Icons.Rounded.SkipPrevious, shape = CircleShape, iconSize = 34) { hub.combo("prev") }
         Key("Play or pause", Modifier.size(116.dp), Icons.Rounded.PlayArrow, shape = CircleShape, iconSize = 56, accent = true) { hub.combo("play_pause") }
@@ -337,6 +341,7 @@ fun MediaPage(hub: Hub) = Column(Modifier.fillMaxSize().padding(horizontal = 12.
         var confirm by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().height(84.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Power("Lock", Icons.Rounded.Lock) { hub.system("lock") }
+            Unlocker(shell) { start -> Power("Unlock", Icons.Rounded.LockOpen, start) }
             Power("Screen off", Icons.Rounded.DesktopAccessDisabled) { hub.system("monitor_off") }
             Power("Sleep", Icons.Rounded.Bedtime) { confirm = true }
         }

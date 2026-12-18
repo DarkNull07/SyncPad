@@ -73,6 +73,8 @@ interface Shell {
     fun enableBluetooth()
     fun discoverable()
     fun allowFiles()
+    /** Runs [then] once the person proved it is them (fingerprint or screen lock). */
+    fun confirm(reason: String, then: () -> Unit) {}
 }
 
 enum class Tab(val label: String, val icon: ImageVector) {
@@ -112,7 +114,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                 transitionSpec = { fadeIn(tween(130)) togetherWith fadeOut(tween(70)) }, label = "page") { page ->
                 when (page) {
                     "welcome" -> Welcome(shell) { tab = Tab.MORE; sub = "connect" }
-                    "remote" -> MediaPage(hub)
+                    "remote" -> MediaPage(shell)
                     "gamepad" -> GamepadPage(shell) { sub = null }
                     "files" -> SharePage(shell)
                     "browse" -> FilesPage(hub)

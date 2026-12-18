@@ -16,7 +16,24 @@ def main():
     ap.add_argument("--local-only", action="store_true", help="listen on 127.0.0.1 only (USB)")
     ap.add_argument("--no-remote", action="store_true", help="not reachable from other networks")
     ap.add_argument("--remote", action="store_true", help="reachable from other networks even with --local-only")
+    ap.add_argument("--helper", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--agent", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--install-helper", metavar="USER", help=argparse.SUPPRESS)
+    ap.add_argument("--uninstall-helper", metavar="USER", help=argparse.SUPPRESS)
     a = ap.parse_args()
+
+    # The lock-screen helper's roles (see syncpad/agent.py). Installing and removing run elevated.
+    if a.helper or a.agent or a.install_helper or a.uninstall_helper:
+        from syncpad import agent
+        if a.install_helper:
+            agent.install(a.install_helper)
+        elif a.uninstall_helper:
+            agent.uninstall()
+        elif a.helper:
+            agent.helper()
+        else:
+            agent.agent()
+        return 0
 
     from syncpad import wire
     from syncpad.config import Config
@@ -39,6 +56,11 @@ def main():
         else:
             ctypes.windll.user32.MessageBoxW(None, msg, "SyncPad", 0x40)
         return 1
+    if not a.dry_run:
+        from syncpad import agent, winput
+        server.agent = agent.Client()
+        winput.sender = server.agent.send
+        server.watch_lock()
     if a.remote or not (a.local_only or a.no_remote):
         from syncpad.remote import Remote
         server.remote = Remote(config, server.port, on_change=lambda: server.on_change())

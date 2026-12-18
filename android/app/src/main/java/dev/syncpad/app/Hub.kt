@@ -97,6 +97,10 @@ class Hub(private val ctx: Context) : Sink {
     var recording by mutableStateOf(false); private set
     var filesAllowed by mutableStateOf(false); private set
     var recorded by mutableStateOf<List<String>?>(null)
+    /** The laptop is on its lock screen (needs its lock-screen helper to know). */
+    var laptopLocked by mutableStateOf(false); private set
+    val vault = Vault(ctx)
+    val laptopName get() = laptops.firstOrNull { it.hostId == current }?.name ?: "the laptop"
     /** A newer version on GitHub, if there is one. */
     var update by mutableStateOf<String?>(null); private set
 
@@ -194,7 +198,7 @@ class Hub(private val ctx: Context) : Sink {
         link.onStatus = { s -> main.post {
             val joined = s.phase == Phase.CONNECTED && status.phase != Phase.CONNECTED
             status = s
-            if (s.phase != Phase.CONNECTED) { recording = false; toldUnsteady = false }
+            if (s.phase != Phase.CONNECTED) { recording = false; toldUnsteady = false; laptopLocked = false }
             if (joined) offerClip()
         } }
         link.onMessage = ::message
@@ -375,6 +379,15 @@ class Hub(private val ctx: Context) : Sink {
         .put("x", (x * 65535).toInt().coerceIn(0, 65535)).put("y", (y * 65535).toInt().coerceIn(0, 65535)))
 
     fun system(a: String) = link.json(JSONObject().put("t", "sys").put("a", a))
+
+    /** Types the PIN on the lock screen: through Bluetooth as a keyboard, or through the laptop app. */
+    fun unlock(secret: String) {
+        if (usingBt) files.execute {
+            hidLink.combo("ctrl"); Thread.sleep(900)
+            hidLink.combo("ctrl", "a"); hidLink.combo("backspace")
+            hidLink.text(secret); hidLink.combo("enter")
+        } else link.json(JSONObject().put("t", "unlock").put("s", secret))
+    }
     fun openOnLaptop(v: String) = link.json(JSONObject().put("t", "open").put("v", v))
 
     // ---- messages from the laptop
@@ -383,6 +396,7 @@ class Hub(private val ctx: Context) : Sink {
             "clip" -> main.post { receiveClip(m.optString("s"), m.optBoolean("asked")) }
             "offer" -> main.post { download(m.getString("id"), m.getString("name"), m.getLong("size")) }
             "notice" -> main.post { notice = m.optString("s") }
+            "locked" -> main.post { laptopLocked = m.optBoolean("v") }
             "recorded" -> main.post {
                 recording = false
                 if (m.has("keys")) recorded = Link.strings(m.getJSONArray("keys")) else if (!cancelledRecording) notice = m.optString("err")

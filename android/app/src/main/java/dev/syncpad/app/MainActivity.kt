@@ -14,7 +14,10 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.KeyEvent
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,7 +29,7 @@ import dev.syncpad.app.net.Laptop
 import dev.syncpad.app.ui.Root
 import dev.syncpad.app.ui.Shell
 
-class MainActivity : ComponentActivity(), Shell {
+class MainActivity : FragmentActivity(), Shell {
     override val hub: Hub by lazy { (application as App).hub }
 
     @Suppress("DEPRECATION")
@@ -50,6 +53,19 @@ class MainActivity : ComponentActivity(), Shell {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent { Root(this) }
         if (savedInstanceState == null) incoming(intent)
+    }
+
+    override fun confirm(reason: String, then: () -> Unit) {
+        val who = if (Build.VERSION.SDK_INT >= 30) BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            else BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (BiometricManager.from(this).canAuthenticate(who) != BiometricManager.BIOMETRIC_SUCCESS) {
+            hub.notice = "Set a screen lock on this phone first"
+            return
+        }
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = then()
+        })
+        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(reason).setAllowedAuthenticators(who).build())
     }
 
     override fun onNewIntent(intent: Intent) {

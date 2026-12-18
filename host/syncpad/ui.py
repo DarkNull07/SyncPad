@@ -498,18 +498,19 @@ class App:
         self._switch(p, w, 0, "Keep the USB link ready", lambda: self.config.settings["usb"], self._set_usb)
         self._switch(p, w, 46, "Send copied text to the phone", lambda: self.config.settings["clipsync"], self._set_clip)
         self._switch(p, w, 92, "Reachable from other networks", lambda: self.config.settings.get("remote", True), self._set_remote)
-        self._switch(p, w, 138, "Check for updates", lambda: self.config.settings.get("updates", True), self._set_updates)
-        self._switch(p, w, 184, "Start with Windows", autostart_enabled, set_autostart)
+        self._switch(p, w, 138, "Lock screen and admin windows", self._helper_on, self._set_helper)
+        self._switch(p, w, 184, "Check for updates", lambda: self.config.settings.get("updates", True), self._set_updates)
+        self._switch(p, w, 230, "Start with Windows", autostart_enabled, set_autostart)
         # Internet speed: one line, with its result beside it.
-        self.text(p, "Internet speed", size=11).place(x=self.s(4), y=self.s(238))
+        self.text(p, "Internet speed", size=11).place(x=self.s(4), y=self.s(284))
         self.speed_line = self.text(p, self._speed_text(), size=9, color=DIM, cursor="hand2")
         self.speed_line.config(anchor="e")
-        self.speed_line.place(x=self.s(120), y=self.s(241), width=self.s(w - 124))
+        self.speed_line.place(x=self.s(120), y=self.s(287), width=self.s(w - 124))
         self.speed_line.bind("<Button-1>", lambda e: self.speed_test())
-        self.text(p, "Paired phones", size=9, color=DIM).place(x=self.s(4), y=self.s(280))
+        self.text(p, "Paired phones", size=9, color=DIM).place(x=self.s(4), y=self.s(326))
         self.devices = tk.Frame(p, bg=BG)
-        self.devices.place(x=0, y=self.s(302), width=self.s(w), height=self.s(max(52, h - 302 - 30)))
-        self.devices_w, self.devices_rows = w, max(1, (h - 302 - 30) // 52)
+        self.devices.place(x=0, y=self.s(348), width=self.s(w), height=self.s(max(52, h - 348 - 30)))
+        self.devices_w, self.devices_rows = w, max(1, (h - 348 - 30) // 52)
         self.addr = self.text(p, size=9, color=DIM)
         self.addr.place(x=self.s(4), y=self.s(h - 20), width=self.s(w - 8))
         return p
@@ -581,6 +582,28 @@ class App:
             for link in list(self.server.remote.links.values()):
                 link.close()
         self.refresh()
+
+    def _helper_on(self):
+        from . import agent
+        return agent.installed()
+
+    def _set_helper(self, on):
+        """Installing or removing the helper needs administrator rights: Windows asks first."""
+        from . import agent
+        if not getattr(sys, "frozen", False):
+            self.say("This works in the installed app, not when run from source")
+        elif agent.start_elevated("--install-helper" if on else "--uninstall-helper"):
+            self.say("Approve the Windows prompt. " + ("SyncPad will then work on the lock screen and in admin windows."
+                                                         if on else "SyncPad will then stop working there."))
+        else:
+            self.say("Windows did not allow it")
+        # The switch shows what is really installed once Windows is done.
+        for ms in (4000, 10000, 25000):
+            self.root.after(ms, self._rebuild)
+
+    def _rebuild(self):
+        self.built = None
+        self.build(*self.size)
 
     def _set_updates(self, on):
         self.config.settings["updates"] = on

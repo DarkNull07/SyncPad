@@ -1,0 +1,311 @@
+"""Input where Windows normally refuses it: the lock screen, UAC prompts and admin windows.
+
+Windows keeps ordinary programs from typing into those (the secure desktop and
+higher-integrity windows). Remote-desktop tools get past it the same way this does:
+
+  helper   SyncPadHelper.exe --helper, started at boot by Task Scheduler as SYSTEM, in
+           session 0. It keeps one agent running in the session at the console.
+  agent    SyncPadHelper.exe --agent, the same file as SYSTEM in that session. It follows
+           whichever desktop has the keyboard (Default, or Winlogon when locked or a UAC
+           prompt is up) and replays input there. It does nothing else.
+  client   the normal SyncPad app. Every SendInput it would do goes to the agent instead.
+
+The helper is installed into Program Files, which only administrators can change, so
+nobody can swap the file that runs as SYSTEM. The agent listens on loopback only and
+talks only to a client that proves it holds the key in ProgramData, which only SYSTEM,
+administrators and the user who installed it can read. Both sides prove themselves
+with HMACs over fresh nonces, so the key never crosses the connection. The agent
+accepts only mouse and keyboard events, checked one by one.
+"""
+import ctypes
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+PORT = 47802
+TASK = "SyncPad Helper"
+DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "SyncPad"
+KEY = DATA / "agent.key"
+HOME = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "SyncPad"
+EXE = HOME / "SyncPadHelper.exe"
+MAX_EVENTS = 128
+
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+adv = ctypes.WinDLL("advapi32", use_last_error=True)
+u32 = ctypes.WinDLL("user32", use_last_error=True)
+
+
+def _tool(name):
+    return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", name)
+
+
+# ---- client side, in the normal app
+def installed() -> bool:
+    return KEY.exists()
+
+
+def _proof(key, who, a, b):
+    return hmac.new(key, who + a + b, hashlib.sha256).digest()
+
+
+class Client:
+    """The normal app's way to the agent. send() returns False when it is not there."""
+
+    def __init__(self):
+        self.sock = None
+        self.lock = threading.Lock()
+        self._next_try = 0.0
+        self.locked = False
+
+    def _connect(self):
+        if time.time() < self._next_try:
+            return None
+        self._next_try = time.time() + 3
+        try:
+            key = KEY.read_bytes()
+            s = socket.create_connection(("127.0.0.1", PORT), timeout=1)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            cn = secrets.token_bytes(16)
+            s.sendall(cn)
+            r = _recv(s, 48)
+            an, theirs = r[:16], r[16:]
+            if not hmac.compare_digest(theirs, _proof(key, b"agent", cn, an)):
+                s.close()                  # something else is on the port: send it nothing
+                return None
+            s.sendall(_proof(key, b"client", cn, an))
+            s.settimeout(2)
+            self.sock = s
+            return s
+        except OSError:
+            return None
+
+    def send(self, raw: bytes) -> bool:
+        with self.lock:
+            s = self.sock or self._connect()
+            if s is None:
+                return False
+            try:
+                s.sendall(struct.pack(">BH", 1, len(raw)) + raw)
+                return True
+            except OSError:
+                self.close()
+                return False
+
+    def query(self):
+        """True when the lock screen or a UAC prompt has the keyboard; None when unknown."""
+        with self.lock:
+            s = self.sock or self._connect()
+            if s is None:
+                return None
+            try:
+                s.sendall(struct.pack(">BH", 2, 0))
+                self.locked = _recv(s, 1) == b"\x01"
+                return self.locked
+            except OSError:
+                self.close()
+                return None
+
+    def close(self):
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+
+
+def _recv(s, n):
+    b = b""
+    while len(b) < n:
+        d = s.recv(n - len(b))
+        if not d:
+            raise OSError("closed")
+        b += d
+    return b
+
+
+# ---- install and remove, run elevated from the Settings switch
+def start_elevated(arg: str) -> bool:
+    """Asks Windows (a UAC prompt) to run this app with the given job, as administrator."""
+    if not getattr(sys, "frozen", False):
+        return False
+    user = os.environ.get("USERDOMAIN", "") + "\\" + os.environ.get("USERNAME", "")
+    r = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, f'{arg} "{user}"', None, 0)
+    return r > 32
+
+
+def install(user: str):
+    if not re.fullmatch(r"[\w .\-]{1,64}\\[\w .\-$]{1,64}", user):
+        raise ValueError("bad user name")
+    stop_running()
+    HOME.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(sys.executable, EXE)
+    DATA.mkdir(parents=True, exist_ok=True)
+    KEY.write_bytes(secrets.token_bytes(32))
+    # Only SYSTEM, administrators and this user may read the key.
+    for target in (DATA, KEY):
+        subprocess.run([_tool("icacls.exe"), str(target), "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F",
+                        f"{user}:{'R' if target == KEY else 'RX'}"], check=True, capture_output=True, creationflags=0x08000000)
+    subprocess.run([_tool("schtasks.exe"), "/Create", "/F", "/TN", TASK, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST",
+                    "/TR", f'"{EXE}" --helper'], check=True, capture_output=True, creationflags=0x08000000)
+    subprocess.run([_tool("schtasks.exe"), "/Run", "/TN", TASK], capture_output=True, creationflags=0x08000000)
+
+
+def uninstall():
+    subprocess.run([_tool("schtasks.exe"), "/Delete", "/F", "/TN", TASK], capture_output=True, creationflags=0x08000000)
+    stop_running()
+    shutil.rmtree(DATA, ignore_errors=True)
+    for _ in range(10):
+        shutil.rmtree(HOME, ignore_errors=True)
+        if not HOME.exists():
+            break
+        time.sleep(0.5)
+
+
+def stop_running():
+    subprocess.run([_tool("schtasks.exe"), "/End", "/TN", TASK], capture_output=True, creationflags=0x08000000)
+    subprocess.run([_tool("taskkill.exe"), "/F", "/IM", EXE.name], capture_output=True, creationflags=0x08000000)
+
+
+# ---- the helper, in session 0: keeps an agent in the console session
+class STARTUPINFO(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR), ("lpTitle", wintypes.LPWSTR),
+                ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD), ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
+                ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD), ("dwFillAttribute", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                ("lpReserved2", ctypes.c_void_p), ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE)]
+
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE), ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+
+def _enable(token, name):
+    class LUID(ctypes.Structure):
+        _fields_ = [("Low", wintypes.DWORD), ("High", wintypes.LONG)]
+
+    class TP(ctypes.Structure):
+        _fields_ = [("Count", wintypes.DWORD), ("Luid", LUID), ("Attr", wintypes.DWORD)]
+    luid = LUID()
+    if adv.LookupPrivilegeValueW(None, name, ctypes.byref(luid)):
+        tp = TP(1, luid, 2)
+        adv.AdjustTokenPrivileges(token, False, ctypes.byref(tp), 0, None, None)
+
+
+def _spawn_agent(session):
+    me = wintypes.HANDLE()
+    adv.OpenProcessToken(k32.GetCurrentProcess(), 0xF01FF, ctypes.byref(me))
+    for p in ("SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"):
+        _enable(me, p)
+    tok = wintypes.HANDLE()
+    if not adv.DuplicateTokenEx(me, 0x02000000, None, 2, 1, ctypes.byref(tok)):
+        raise OSError(ctypes.get_last_error(), "DuplicateTokenEx")
+    sid = wintypes.DWORD(session)
+    if not adv.SetTokenInformation(tok, 12, ctypes.byref(sid), 4):
+        raise OSError(ctypes.get_last_error(), "SetTokenInformation")
+    si = STARTUPINFO()
+    si.cb = ctypes.sizeof(si)
+    si.lpDesktop = "winsta0\\default"
+    pi = PROCESS_INFORMATION()
+    cmd = ctypes.create_unicode_buffer(f'"{EXE}" --agent')
+    if not adv.CreateProcessAsUserW(tok, str(EXE), cmd, None, None, False, 0x08000000, None, str(HOME), ctypes.byref(si), ctypes.byref(pi)):
+        raise OSError(ctypes.get_last_error(), "CreateProcessAsUserW")
+    k32.CloseHandle(pi.hThread)
+    k32.CloseHandle(tok)
+    k32.CloseHandle(me)
+    return pi.hProcess
+
+
+def helper():
+    proc, session = None, None
+    while True:
+        s = k32.WTSGetActiveConsoleSessionId()
+        alive = proc is not None and k32.WaitForSingleObject(proc, 0) == 0x102
+        if s != 0xFFFFFFFF and (not alive or s != session):
+            if alive:
+                k32.TerminateProcess(proc, 0)
+            try:
+                proc, session = _spawn_agent(s), s
+            except OSError:
+                proc = None
+        time.sleep(2)
+
+
+# ---- the agent, as SYSTEM in the user's session
+def _input_desktop():
+    """The desktop that has the keyboard now, and whether it is the secure one."""
+    h = u32.OpenInputDesktop(0, False, 0x10000000)      # GENERIC_ALL
+    if not h:
+        return None, False
+    name = ctypes.create_unicode_buffer(64)
+    u32.GetUserObjectInformationW(h, 2, name, ctypes.sizeof(name), None)
+    return h, name.value.lower() != "default"
+
+
+def _valid(raw: bytes, size: int) -> bool:
+    """Mouse and keyboard events only, and a sane number of them."""
+    if not raw or len(raw) % size or len(raw) // size > MAX_EVENTS:
+        return False
+    return all(struct.unpack_from("<I", raw, o)[0] in (0, 1) for o in range(0, len(raw), size))
+
+
+def agent():
+    from .winput import INPUT, user32
+    size = ctypes.sizeof(INPUT)
+    u32.OpenInputDesktop.restype = wintypes.HANDLE
+    key = KEY.read_bytes()
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    srv.bind(("127.0.0.1", PORT))
+    srv.listen(4)
+    lock = threading.Lock()
+
+    def follow(current):
+        """Moves this thread to whichever desktop has the keyboard. Returns whether it is the secure one."""
+        h, secure = _input_desktop()
+        if h:
+            u32.SetThreadDesktop(h)
+            if current[0]:
+                u32.CloseDesktop(current[0])
+            current[0] = h
+        return secure
+
+    def serve(c):
+        current = [None]                       # each connection's thread keeps its own desktop
+        try:
+            c.settimeout(5)
+            cn = _recv(c, 16)
+            an = secrets.token_bytes(16)
+            c.sendall(an + _proof(key, b"agent", cn, an))
+            if not hmac.compare_digest(_recv(c, 32), _proof(key, b"client", cn, an)):
+                return
+            c.settimeout(None)
+            while True:
+                kind, n = struct.unpack(">BH", _recv(c, 3))
+                body = _recv(c, n) if n else b""
+                with lock:
+                    secure = follow(current)
+                    if kind == 1 and _valid(body, size):
+                        arr = (INPUT * (n // size)).from_buffer_copy(body)
+                        user32.SendInput(n // size, arr, size)
+                    elif kind == 2:
+                        c.sendall(b"\x01" if secure else b"\x00")
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    while True:
+        c, _ = srv.accept()
+        threading.Thread(target=serve, args=(c,), daemon=True).start()

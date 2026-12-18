@@ -81,6 +81,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("computer.iroh:iroh-android:1.2.0")
+    implementation("androidx.biometric:biometric:1.1.0")      // fingerprint or screen lock before the laptop's PIN is used
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
     testImplementation("net.java.dev.jna:jna:5.15.0")          // iroh on this computer, for the tunnel test

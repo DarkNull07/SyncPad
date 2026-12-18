@@ -33,7 +33,7 @@ def _worker(conn):
                 end = start + wait / 1000
                 while True:
                     shot = grab.grab(m)
-                    cx, cy = cursor_pos()
+                    cx, cy = cursor_pos() or (-1 << 20, -1 << 20)       # unknown while locked
                     # A sample of every seventh byte catches any visible change, at a fraction of the cost.
                     sig = (zlib.crc32(shot.bgra[::7]), shot.size, width, quality)
                     if last is None or sig != last[0] or (cx, cy) != last[1] or time.perf_counter() >= end:

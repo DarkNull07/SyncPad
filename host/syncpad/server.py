@@ -219,6 +219,8 @@ class Session:
             self.server.open(str(m.get("v", "")), self)
         elif t == "sys":
             self.server.system(str(m.get("a", "")))
+        elif t == "unlock":
+            self.server.unlock(str(m.get("s", ""))[:128], self)
         elif t == "remote":
             self.server.config.set_remote(self.device_id, m.get("id", ""))
 
@@ -291,6 +293,56 @@ class Server:
         self._stop = False
         self._socks = []
         self.remote = None                   # set by the app: reaching this laptop from other networks
+        self.agent = None                    # set by the app: the lock-screen helper (agent.Client)
+        self.locked = None
+
+    # ---- the lock screen
+    def watch_lock(self):
+        """Tells phones when the laptop locks or unlocks, so they can offer to unlock it."""
+        def loop():
+            while not self._stop:
+                time.sleep(1)
+                if self.agent is None or not self.all_sessions():
+                    continue
+                now = self.agent.query()
+                if now is not None and now != self.locked:
+                    self.locked = now
+                    for s in self.all_sessions():
+                        s.send(t="locked", v=now)
+        threading.Thread(target=loop, daemon=True, name="syncpad-lock").start()
+
+    def unlock(self, secret, session):
+        """Types the PIN or password the phone keeps, on the lock screen. Never stored here."""
+        if not secret:
+            return
+        state = self.agent.query() if self.agent else None
+        if state is None:
+            session.send(t="notice", s="On the laptop, turn on SyncPad, Settings, Lock screen and admin windows")
+            return
+        if not state:
+            session.send(t="notice", s="The laptop is not locked")
+            return
+        threading.Thread(target=self._type_secret, args=(secret,), daemon=True).start()
+
+    def _type_secret(self, secret):
+        tap = lambda k: (self.inp.key(k, True), self.inp.key(k, False))
+        tap("ctrl")                    # wakes the screen and lifts the picture off the sign-in box
+        time.sleep(0.9)
+        self.inp.key("ctrl", True)     # clears anything half typed
+        tap("a")
+        self.inp.key("ctrl", False)
+        tap("backspace")
+        for ch in secret:
+            low = ch.lower()
+            if low.isascii() and low.isalnum():
+                if ch != low:
+                    self.inp.key("shift", True)
+                tap(low)
+                if ch != low:
+                    self.inp.key("shift", False)
+            else:
+                self.inp.text(ch)
+        tap("enter")
 
     def remote_ready(self, endpoint):
         """Phones already connected learn where to find this laptop when away."""

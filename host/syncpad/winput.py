@@ -82,8 +82,10 @@ def set_dpi_aware() -> None:
 
 
 def cursor_pos():
+    """None while the lock screen or a UAC prompt has the pointer: this process cannot see it then."""
     p = wintypes.POINT()
-    user32.GetCursorPos(ctypes.byref(p))
+    if not user32.GetCursorPos(ctypes.byref(p)):
+        return None
     return p.x, p.y
 
 
@@ -92,8 +94,15 @@ def virtual_screen():
     return g(76), g(77), g(78), g(79)
 
 
+# When the lock-screen helper is installed, input goes through it (see agent.py), so it also
+# reaches the lock screen, UAC prompts and admin windows. Otherwise, straight to Windows.
+sender = None
+
+
 def _send(*inputs) -> None:
     arr = (INPUT * len(inputs))(*inputs)
+    if sender is not None and sender(bytes(arr)):
+        return
     user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
 
 
@@ -126,8 +135,11 @@ class WinInput:
             return
         # Absolute motion bypasses "Enhance pointer precision", so the phone's
         # own curve is the only one in play.
-        x, y = cursor_pos()
-        self.move_to(x + dx, y + dy)
+        at = cursor_pos()
+        if at is None:                       # on the secure desktop: move relative instead
+            _send(_mouse(dx, dy, 0, MOVE))
+            return
+        self.move_to(at[0] + dx, at[1] + dy)
 
     def move_to(self, x: int, y: int) -> None:
         vx, vy, vw, vh = virtual_screen()
