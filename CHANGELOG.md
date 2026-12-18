@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4, 18 December 2026
+
+- Fixed: the lock-screen helper did not start while the laptop ran on battery.
+- Updating the lock-screen helper waits for the old one to close.
+
 ## 0.5.3, 18 December 2026
 
 - Fixed: the lock-screen helper could not start its typing part, so unlocking did nothing.
