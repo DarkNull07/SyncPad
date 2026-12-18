@@ -250,12 +250,41 @@ def install(user: str):
                            capture_output=True, text=True, creationflags=0x08000000)
         if r.returncode:
             raise OSError(f"icacls: {(r.stdout + r.stderr).strip()[:200]}")
-    r = subprocess.run([_tool("schtasks.exe"), "/Create", "/F", "/TN", TASK, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST",
-                        "/TR", f'"{EXE}" --helper'], capture_output=True, text=True, creationflags=0x08000000)
+    # Spelled out, because a plain schtasks task gets Windows' defaults: it does not start on battery,
+    # is stopped after three days, and runs below normal priority, which would delay typing too.
+    xml = DATA / "task.xml"
+    xml.write_text(TASK_XML.format(exe=EXE), "utf-16")
+    r = subprocess.run([_tool("schtasks.exe"), "/Create", "/F", "/TN", TASK, "/XML", str(xml)],
+                       capture_output=True, text=True, creationflags=0x08000000)
+    xml.unlink(missing_ok=True)
     if r.returncode:
         raise OSError(f"schtasks: {(r.stdout + r.stderr).strip()[:200]}")
     subprocess.run([_tool("schtasks.exe"), "/Run", "/TN", TASK], capture_output=True, creationflags=0x08000000)
     log("installed and started")
+
+
+TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>SyncPad: lets your paired phone type on the lock screen, UAC prompts and admin windows.</Description></RegistrationInfo>
+  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
+  <Principals><Principal id="System"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="System"><Exec><Command>{exe}</Command><Arguments>--helper</Arguments></Exec></Actions>
+</Task>
+"""
 
 
 def uninstall():
@@ -327,7 +356,8 @@ def _spawn_agent(session):
     cmd = ctypes.create_unicode_buffer(f'"{EXE}" --agent')
     adv.CreateProcessAsUserW.argtypes = (H, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL, DW,
                                          ctypes.c_void_p, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p)
-    if not adv.CreateProcessAsUserW(tok, str(EXE), cmd, None, None, False, 0x08000000, None, str(HOME), ctypes.byref(si), ctypes.byref(pi)):
+    # No window, and above normal priority: typing should never wait behind other work.
+    if not adv.CreateProcessAsUserW(tok, str(EXE), cmd, None, None, False, 0x08000000 | 0x8000, None, str(HOME), ctypes.byref(si), ctypes.byref(pi)):
         raise OSError(ctypes.get_last_error(), "CreateProcessAsUserW")
     k32.CloseHandle(pi.hThread)
     k32.CloseHandle(tok)
