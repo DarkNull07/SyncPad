@@ -144,6 +144,15 @@ class App:
         server.on_record = lambda on: self.q.put(("record", on))
         server.on_alert = lambda s: self.q.put(("alert", s))
         tidy()
+        self.helper_old = False
+
+        def helper_check():
+            from . import agent
+            if agent.outdated():
+                self.helper_old = True
+                self.q.put("refresh")
+        import threading
+        threading.Thread(target=helper_check, daemon=True).start()
         if autostart_enabled():
             set_autostart(True)              # follows the app if it moved or was updated
         self.updater = Updater(__version__, lambda: self.q.put("refresh"), lambda: self.config.settings.get("updates", True)).start()
@@ -617,6 +626,15 @@ class App:
         for ms in (4000, 10000, 25000):
             self.root.after(ms, self._rebuild)
 
+    def _update_helper(self):
+        from . import agent
+        self.helper_old = False
+        if agent.start_elevated("--install-helper", lambda ok, msg: self.q.put(("event", "Lock-screen helper updated" if ok else f"That did not work: {msg}"))):
+            self.say("Approve the Windows prompt")
+        else:
+            self.helper_old = True
+            self.say("Not changed: the Windows prompt was declined")
+
     def _rebuild(self):
         self.built = None
         self.build(*self.size)
@@ -713,7 +731,10 @@ class App:
         """The bottom line offers an update when one is ready."""
         self._event_job = None
         u = self.updater
-        if u.state == "ready":
+        if getattr(self, "helper_old", False):
+            self.event.config(text="The lock-screen helper is from another version. Click to update it (Windows asks first).", fg=ACCENT, cursor="hand2")
+            self._event_action = self._update_helper
+        elif u.state == "ready":
             self.event.config(text=f"SyncPad {u.latest} is ready. Click to restart and update.", fg=ACCENT, cursor="hand2")
             self._event_action = self.update_now
         elif u.state == "available":

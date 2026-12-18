@@ -45,6 +45,27 @@ k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 adv = ctypes.WinDLL("advapi32", use_last_error=True)
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 
+# Handles are 64-bit: every call that takes or returns one must say so, or ctypes cuts them to 32 bits.
+H, PH, DW = wintypes.HANDLE, ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD
+k32.GetCurrentProcess.restype = H
+k32.WaitForSingleObject.argtypes = (H, DW)
+k32.WaitForSingleObject.restype = DW
+k32.TerminateProcess.argtypes = (H, wintypes.UINT)
+k32.CloseHandle.argtypes = (H,)
+k32.GetExitCodeProcess.argtypes = (H, ctypes.POINTER(DW))
+k32.WTSGetActiveConsoleSessionId.restype = DW
+k32.ProcessIdToSessionId.argtypes = (DW, ctypes.POINTER(DW))
+adv.OpenProcessToken.argtypes = (H, DW, PH)
+adv.DuplicateTokenEx.argtypes = (H, DW, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, PH)
+adv.SetTokenInformation.argtypes = (H, ctypes.c_int, ctypes.c_void_p, DW)
+adv.AdjustTokenPrivileges.argtypes = (H, wintypes.BOOL, ctypes.c_void_p, DW, ctypes.c_void_p, ctypes.c_void_p)
+adv.LookupPrivilegeValueW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p)
+u32.OpenInputDesktop.restype = H
+u32.OpenInputDesktop.argtypes = (DW, wintypes.BOOL, DW)
+u32.SetThreadDesktop.argtypes = (H,)
+u32.CloseDesktop.argtypes = (H,)
+u32.GetUserObjectInformationW.argtypes = (H, ctypes.c_int, ctypes.c_void_p, DW, ctypes.POINTER(DW))
+
 
 def _tool(name):
     return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", name)
@@ -181,6 +202,24 @@ def start_elevated(arg: str, done=lambda ok, msg: None) -> bool:
     return True
 
 
+def outdated() -> bool:
+    """The helper in Program Files is another build than this app (only the installed app can tell)."""
+    if not (getattr(sys, "frozen", False) and installed() and EXE.exists()):
+        return False
+    try:
+        return EXE.stat().st_size != Path(sys.executable).stat().st_size or _digest(EXE) != _digest(Path(sys.executable))
+    except OSError:
+        return False
+
+
+def _digest(p: Path) -> bytes:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while b := f.read(1 << 20):
+            h.update(b)
+    return h.digest()
+
+
 def install(user: str):
     if not re.fullmatch(r"[\w .\-]{1,64}\\[\w .\-$]{1,64}", user):
         raise ValueError("bad user name")
@@ -249,7 +288,8 @@ def _enable(token, name):
 
 def _spawn_agent(session):
     me = wintypes.HANDLE()
-    adv.OpenProcessToken(k32.GetCurrentProcess(), 0xF01FF, ctypes.byref(me))
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0xF01FF, ctypes.byref(me)):
+        raise OSError(ctypes.get_last_error(), "OpenProcessToken")
     for p in ("SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"):
         _enable(me, p)
     tok = wintypes.HANDLE()
@@ -263,6 +303,8 @@ def _spawn_agent(session):
     si.lpDesktop = "winsta0\\default"
     pi = PROCESS_INFORMATION()
     cmd = ctypes.create_unicode_buffer(f'"{EXE}" --agent')
+    adv.CreateProcessAsUserW.argtypes = (H, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL, DW,
+                                         ctypes.c_void_p, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p)
     if not adv.CreateProcessAsUserW(tok, str(EXE), cmd, None, None, False, 0x08000000, None, str(HOME), ctypes.byref(si), ctypes.byref(pi)):
         raise OSError(ctypes.get_last_error(), "CreateProcessAsUserW")
     k32.CloseHandle(pi.hThread)
@@ -273,7 +315,7 @@ def _spawn_agent(session):
 
 def helper():
     log(f"helper running as {os.environ.get('USERNAME', '?')}")
-    proc, session = None, None
+    proc, session, last_error = None, None, ""
     while True:
         s = k32.WTSGetActiveConsoleSessionId()
         alive = proc is not None and k32.WaitForSingleObject(proc, 0) == 0x102
@@ -284,7 +326,9 @@ def helper():
                 proc, session = _spawn_agent(s), s
                 log(f"agent started in session {s}")
             except OSError as e:
-                log(f"could not start the agent in session {s}: {e}")
+                if str(e) != last_error:               # once per kind of failure, not every two seconds
+                    log(f"could not start the agent in session {s}: {e}")
+                    last_error = str(e)
                 proc = None
         time.sleep(2)
 
@@ -316,7 +360,6 @@ def _valid(raw: bytes, size: int) -> bool:
 def agent():
     from .winput import INPUT, user32
     size = ctypes.sizeof(INPUT)
-    u32.OpenInputDesktop.restype = wintypes.HANDLE
     key = KEY.read_bytes()
     log(f"agent running in session {_session()}")
     srv = socket.socket()
