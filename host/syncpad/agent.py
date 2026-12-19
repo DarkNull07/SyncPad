@@ -137,6 +137,24 @@ class Client:
                 self.close()
                 return None
 
+    def capture(self, width: int, quality: int, monitor: int):
+        """The lock screen or UAC prompt, which this process cannot see:
+        (cursor x, cursor y, width, height, monitors, jpeg), or None."""
+        with self.lock:
+            s = self.sock or self._connect()
+            if s is None:
+                return None
+            try:
+                s.sendall(struct.pack(">BHHBB", 3, 4, width, quality, monitor))
+                n = struct.unpack(">I", _recv(s, 4))[0]
+                if not n:
+                    return None
+                b = _recv(s, n)
+                return (*struct.unpack(">HHHHB", b[:9]), b[9:])
+            except OSError:
+                self.close()
+                return None
+
     def close(self):
         if self.sock:
             try:
@@ -396,6 +414,51 @@ def _input_desktop():
     return h, name.value.lower() != "default"
 
 
+def _real_keys(inputs):
+    """The secure desktop ignores "Unicode" characters, so they become the keys that type them."""
+    from .winput import KEYUP, UNICODE, _key
+    u32.VkKeyScanW.argtypes = (ctypes.c_wchar,)
+    u32.VkKeyScanW.restype = ctypes.c_short
+    out = []
+    for i in inputs:
+        if i.type != 1 or not i.ki.dwFlags & UNICODE:
+            out.append(i)
+            continue
+        if i.ki.dwFlags & KEYUP:
+            continue                          # its key-up went out with the key-down
+        r = u32.VkKeyScanW(chr(i.ki.wScan))
+        vk, mods = r & 0xFF, (r >> 8) & 0xFF
+        if r == -1 or vk == 0xFF:
+            continue                          # not on this keyboard layout
+        hold = [k for bit, k in ((1, 0xA0), (2, 0xA2), (4, 0xA4)) if mods & bit]      # shift, ctrl, alt
+        out += [_key(k, True) for k in hold] + [_key(vk, True), _key(vk, False)] + [_key(k, False) for k in reversed(hold)]
+    return out
+
+
+def _capture(width, quality, monitor):
+    """A picture of the desktop this thread is on, with the cursor, as JPEG."""
+    import io
+
+    import mss
+    from PIL import Image
+    with mss.mss() as grab:                   # made here, after moving to the desktop, so it sees that one
+        mons = grab.monitors[1:] or grab.monitors
+        m = mons[min(max(monitor, 0), len(mons) - 1)]
+        shot = grab.grab(m)
+    img = Image.frombuffer("RGB", shot.size, shot.bgra, "raw", "BGRX", 0, 1)
+    if img.width > width:
+        img = img.resize((width, round(img.height * width / img.width)), Image.Resampling.BILINEAR, reducing_gap=1.5)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=quality, subsampling=2)
+    p = wintypes.POINT()
+    ok = u32.GetCursorPos(ctypes.byref(p))
+    fx = (p.x - m["left"]) * 65535 // max(m["width"] - 1, 1) if ok else 65535
+    fy = (p.y - m["top"]) * 65535 // max(m["height"] - 1, 1) if ok else 65535
+    if not (0 <= fx <= 65535 and 0 <= fy <= 65535):
+        fx = fy = 65535
+    return struct.pack(">HHHHB", fx, fy, img.width, img.height, len(mons)) + out.getvalue()
+
+
 def _session():
     s = wintypes.DWORD()
     k32.ProcessIdToSessionId(os.getpid(), ctypes.byref(s))
@@ -443,11 +506,25 @@ def agent():
             while True:
                 kind, n = struct.unpack(">BH", _recv(c, 3))
                 body = _recv(c, n) if n else b""
+                if kind == 3 and n == 4:
+                    # Outside the lock, so a picture never holds up typing from another connection.
+                    secure = follow(current)
+                    try:
+                        w, q, m = struct.unpack(">HBB", body)
+                        pic = _capture(w, min(max(q, 20), 90), m) if secure else b""
+                    except Exception as e:
+                        log(f"capture failed: {e}")
+                        pic = b""
+                    c.sendall(struct.pack(">I", len(pic)) + pic)
+                    continue
                 with lock:
                     secure = follow(current)
                     if kind == 1 and _valid(body, size):
                         arr = (INPUT * (n // size)).from_buffer_copy(body)
-                        user32.SendInput(n // size, arr, size)
+                        if secure:
+                            arr = _real_keys(list(arr))
+                            arr = (INPUT * len(arr))(*arr)
+                        user32.SendInput(len(arr), arr, size)
                     elif kind == 2:
                         c.sendall(b"\x01" if secure else b"\x00")
         except OSError:

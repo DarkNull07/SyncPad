@@ -79,6 +79,7 @@ def main():
     if not a.dry_run:
         from syncpad import agent, winput
         server.agent = agent.Client()
+        server.agent_eye = agent.Client()
         winput.sender = server.agent.send
         server.watch_lock()
     if a.remote or not (a.local_only or a.no_remote):

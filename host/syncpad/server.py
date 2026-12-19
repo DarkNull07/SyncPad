@@ -294,6 +294,7 @@ class Server:
         self._socks = []
         self.remote = None                   # set by the app: reaching this laptop from other networks
         self.agent = None                    # set by the app: the lock-screen helper (agent.Client)
+        self.agent_eye = None                # a second connection to it, for pictures, so they never delay typing
         self.locked = None
 
     # ---- the lock screen
@@ -327,7 +328,7 @@ class Server:
     def _type_secret(self, secret):
         tap = lambda k: (self.inp.key(k, True), self.inp.key(k, False))
         tap("ctrl")                    # wakes the screen and lifts the picture off the sign-in box
-        time.sleep(0.9)
+        time.sleep(1.4)
         self.inp.key("ctrl", True)     # clears anything half typed
         tap("a")
         self.inp.key("ctrl", False)
@@ -549,6 +550,23 @@ class Server:
             q = int(clamp(int(m.get("q", 60)), 20, 90))
             # Phones that say "wait" accept an unchanged frame: just the cursor, no picture.
             wait = int(clamp(int(m.get("wait", 0)), 0, 1000))
+            # The lock screen and UAC prompts are invisible to this process: the helper looks for it.
+            if self.agent_eye and self.agent_eye.query():
+                shot = self.agent_eye.capture(w, q, int(m.get("m", 0)))
+                if shot:
+                    cx, cy, fw, fh, mons, jpg = shot
+                    if wait and last == jpg:
+                        fw, fh, jpg = 0, 0, b""          # unchanged: just the cursor
+                    else:
+                        last = jpg
+                    head = struct.pack(">BHHHHB", M_FRAME, cx, cy, fw, fh, mons)
+                    if m.get("v") == 2:
+                        head += struct.pack(">H", 0)
+                    ch.send(head + jpg)
+                    time.sleep(0.12)                      # a lock screen needs no more than eight frames a second
+                    continue
+            if isinstance(last, bytes):
+                last = None                               # back on the ordinary desktop
             try:
                 cx, cy, fw, fh, mons, jpg, state, waited = self._capturer.frame(w, q, int(m.get("m", 0)), last if wait else None, wait)
                 last = state

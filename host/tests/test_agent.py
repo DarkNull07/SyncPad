@@ -1,6 +1,7 @@
 """The lock-screen helper's agent and its client, without SYSTEM rights and without typing anything."""
 import ctypes
 import socket
+import struct
 import threading
 import time
 
@@ -128,3 +129,28 @@ def test_unlock_says_what_is_missing(tmp_path):
 
 def test_input_struct_is_what_the_agent_expects():
     assert ctypes.sizeof(INPUT) == 40      # 64-bit Windows; both ends are the same build
+
+
+def test_secure_desktop_gets_real_keys_for_text():
+    """The PIN box ignores Unicode characters, so on the lock screen they are typed as keys."""
+    sent = []
+    inp = winput.WinInput()
+    old = winput.sender
+    winput.sender = lambda raw: sent.append(raw) or True
+    try:
+        inp.text("a1!")
+    finally:
+        winput.sender = old
+    events = []
+    for raw in sent:
+        arr = (INPUT * (len(raw) // 40)).from_buffer_copy(raw)
+        events += agent._real_keys(list(arr))
+    vks = [(e.ki.wVk, not e.ki.dwFlags & winput.KEYUP) for e in events]
+    assert vks == [(0x41, True), (0x41, False), (0x31, True), (0x31, False),
+                   (0xA0, True), (0x31, True), (0x31, False), (0xA0, False)]
+
+
+def test_capture_is_a_jpeg_with_a_header():
+    b = agent._capture(640, 40, 0)
+    cx, cy, w, h, mons = struct.unpack(">HHHHB", b[:9])
+    assert 0 < w <= 640 and h > 0 and mons >= 1 and b[9:11] == b"\xff\xd8"
