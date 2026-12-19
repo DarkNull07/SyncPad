@@ -126,8 +126,15 @@ class LinkTest {
         link.start(Laptop.parse(startHost())!!)
         await("connect") { link.status.phase == Phase.CONNECTED }
         val ch = link.openChannel(Wire.SCREEN)!!
-        ch.send("""{"t":"next","w":640,"q":50}""".toByteArray())
-        val f = ch.recv()
+        // Windows gives no picture while this computer is locked; the host then answers with an empty
+        // frame and the phone asks again. So does this, until a real one comes.
+        val end = System.nanoTime() + 30_000_000_000L
+        var f: ByteArray
+        do {
+            ch.send("""{"t":"next","w":640,"q":50}""".toByteArray())
+            f = ch.recv()
+        } while (f.size <= 10 && System.nanoTime() < end)
+        assertTrue("no picture in 30 s: is this computer locked?", f.size > 10)
         assertEquals(0x10, f[0].toInt()); assertEquals(0xFF.toByte(), f[10]); assertEquals(0xD8.toByte(), f[11])
         ch.close()
         val up = link.openChannel(Wire.FILE)!!

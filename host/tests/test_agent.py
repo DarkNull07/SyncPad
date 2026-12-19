@@ -201,6 +201,14 @@ def test_secure_desktop_gets_real_keys_for_text():
 
 
 def test_capture_is_a_jpeg_with_a_header():
-    b = agent._capture(640, 40, 0)
+    end = time.time() + 30
+    while True:
+        try:
+            b = agent._capture(640, 40, 0)
+            break
+        except Exception:                      # Windows refuses while this computer is locked
+            if time.time() > end:
+                raise
+            time.sleep(0.2)
     cx, cy, w, h, mons = struct.unpack(">HHHHB", b[:9])
     assert 0 < w <= 640 and h > 0 and mons >= 1 and b[9:11] == b"\xff\xd8"
