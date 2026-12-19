@@ -18,7 +18,7 @@ def _worker(conn):
 
     from .winput import cursor_pos, set_dpi_aware
     set_dpi_aware()
-    with mss.mss() as grab:
+    with mss.MSS() as grab:
         while True:
             try:
                 req = conn.recv()
@@ -31,6 +31,7 @@ def _worker(conn):
                 m = mons[min(max(index, 0), len(mons) - 1)]
                 start = time.perf_counter()
                 end = start + wait / 1000
+                nap = 0.016
                 while True:
                     shot = grab.grab(m)
                     cx, cy = cursor_pos() or (-1 << 20, -1 << 20)       # unknown while locked
@@ -38,7 +39,8 @@ def _worker(conn):
                     sig = (zlib.crc32(shot.bgra[::7]), shot.size, width, quality)
                     if last is None or sig != last[0] or (cx, cy) != last[1] or time.perf_counter() >= end:
                         break
-                    time.sleep(0.016)
+                    time.sleep(nap)
+                    nap = min(nap * 1.5, 0.066)        # a still screen is looked at less and less often
                 waited = round((time.perf_counter() - start) * 1000)
                 fx = (cx - m["left"]) * 65535 // max(m["width"] - 1, 1)
                 fy = (cy - m["top"]) * 65535 // max(m["height"] - 1, 1)
@@ -60,7 +62,7 @@ def _worker(conn):
 
 def monitors():
     import mss
-    with mss.mss() as grab:
+    with mss.MSS() as grab:
         return grab.monitors[1:] or grab.monitors
 
 

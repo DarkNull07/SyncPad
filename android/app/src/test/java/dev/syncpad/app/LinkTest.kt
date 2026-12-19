@@ -68,6 +68,51 @@ class LinkTest {
         await("text") { out.any { it == "[dry-run] text hello" } }
     }
 
+    /** The laptop's real video, taken apart the way the decoder needs it. Says "novideo" where there is no encoder. */
+    @Test fun screenAsVideo() {
+        link.start(Laptop.parse(startHost())!!)
+        await("connect") { link.status.phase == Phase.CONNECTED }
+        val ch = link.openChannel(Wire.SCREEN)!!
+        assertEquals(1, ch.welcome.getInt("video"))
+        ch.send(JSONObject().put("t", "stream").put("w", 1280).put("m", 0).toString().toByteArray())
+        var last = 0
+        while (last < 4) {
+            val d = ch.recv()
+            if (d[0] == '{'.code.toByte()) { assertEquals("novideo", JSONObject(String(d)).getString("t")); return }
+            assertEquals(Wire.VIDEO, d[0])
+            val number = java.nio.ByteBuffer.wrap(d, 2, 4).int
+            if (number == 0) { if (d[1].toInt() and 2 != 0) return; continue }       // locked: a picture instead
+            assertEquals(last + 1, number)
+            if (number == 1) {
+                assertEquals(1, d[1].toInt() and 1)
+                assertEquals(1280, java.nio.ByteBuffer.wrap(d, 10, 2).short.toInt())
+                listOf(7, 8, 5).forEach { assertNotNull("unit $it", dev.syncpad.app.ui.H264.unit(d, 15, it)) }
+            }
+            last = number
+            ch.send(java.nio.ByteBuffer.allocate(5).put(Wire.ACK).putInt(number).array())
+        }
+        ch.close()
+    }
+
+    @Test fun videoUnits() {
+        val d = byteArrayOf(9, 9, 0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65, 4)
+        val unit = { t: Int -> dev.syncpad.app.ui.H264.unit(d, 2, t)?.toList() }
+        assertEquals(listOf<Byte>(0, 0, 0, 1, 0x67, 1, 2), unit(7))
+        assertEquals(listOf<Byte>(0, 0, 0, 1, 0x68, 3), unit(8))
+        assertEquals(listOf<Byte>(0, 0, 0, 1, 0x65, 4), unit(5))
+        assertNull(unit(1))
+    }
+
+    /** Pings slow down when nobody touches the phone, and the link must survive that and wake at once. */
+    @Test fun restsAndWakes() {
+        link.start(Laptop.parse(startHost())!!)
+        await("udp") { link.status.udp }
+        Thread.sleep(13_000)
+        assertEquals(Phase.CONNECTED, link.status.phase); assertTrue(link.status.udp)
+        link.move(10f, 0f)
+        await("move after rest", 500) { moved() == 10 to 0 }
+    }
+
     @Test fun tcpOnlyLikeACable() {
         Link.udpOnLoopback = false
         link.start(Laptop.parse(startHost())!!)

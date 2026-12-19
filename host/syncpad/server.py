@@ -496,7 +496,7 @@ class Server:
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
-                ch.send(json.dumps({"t": "welcome"}).encode())
+                ch.send(json.dumps({"t": "welcome", "video": 1}).encode())
                 if kind == KIND_SCREEN:
                     with self._plock:
                         self.viewers += 1
@@ -506,6 +506,9 @@ class Server:
                     finally:
                         with self._plock:
                             self.viewers -= 1
+                            idle = self.viewers == 0
+                        if idle and self._capturer:
+                            self._capturer.close()          # its process is only worth keeping while someone looks
                         self.on_change()
                 else:
                     self._file(ch, device_id)
@@ -560,6 +563,11 @@ class Server:
         last = None
         while True:
             m = json.loads(ch.recv())
+            if m.get("t") == "stream":
+                if self._stream(ch, m):
+                    return
+                ch.send(b'{"t":"novideo"}')           # the phone goes on asking for pictures
+                continue
             if m.get("t") != "next":
                 continue
             w = int(clamp(int(m.get("w", 1280)), 320, 2560))
@@ -594,6 +602,87 @@ class Server:
                 # How long it waited for a change, so the phone can tell the network's share of the time.
                 head += struct.pack(">H", min(waited, 65535))
             ch.send(head + jpg)
+
+    @staticmethod
+    def _view(m):
+        """What the phone wants to see, within reason."""
+        far, sharp = bool(m.get("far")), bool(m.get("sharp"))
+        top = (20 if sharp else 8) if far else (30 if sharp else 20)
+        return {"monitor": int(clamp(int(m.get("m", 0)), 0, 15)), "width": int(clamp(int(m.get("w", 1920)), 640, 2560)),
+                "top": top * 1_000_000, "fps": 30 if far else 60, "rate": 2_500_000 if far else 12_000_000}
+
+    def _stream(self, ch, m):
+        """H.264 for as long as the phone looks. False if this laptop cannot, before anything was sent."""
+        from . import video
+        stream = video.Stream(self._view(m))
+        over = threading.Event()
+        shown = threading.Event()              # the phone has taken the last still picture
+
+        def listen():
+            try:
+                ch.sock.settimeout(30)
+                while True:
+                    d = ch.recv()
+                    if len(d) == 5 and d[0] == wire.M_ACK:
+                        n = int.from_bytes(d[1:], "big")
+                        stream.send("ack", n) if n else shown.set()
+                        continue
+                    r = json.loads(d)
+                    if r.get("t") == "view":
+                        v = self._view(r)
+                        v.pop("rate"), v.pop("fps")
+                        view.update(v)
+                        stream.send("view", v)
+                    elif r.get("t") == "key":
+                        stream.send("key")
+            except (OSError, WireError, ValueError, TypeError, KeyError, AttributeError):
+                pass
+            finally:
+                over.set()
+                stream.close()
+
+        view = self._view(m)
+        try:
+            first = stream.get(15)
+            if first is None or first[0] == "none":
+                return False
+            threading.Thread(target=listen, daemon=True, name="syncpad-screen-acks").start()
+            lost, last = first[0] == "lost", None
+            while not over.is_set():
+                got = stream.get(0.12 if lost else 5)
+                if isinstance(got, bytes):
+                    lost, last = False, None
+                    ch.send(got)
+                elif got is None:
+                    if lost:
+                        last = self._still(ch, view, last, shown)
+                    else:                      # a still screen: show the line is alive, and hear back
+                        ch.send(video.HEAD.pack(video.KIND, video.ALIVE, 0, 65535, 65535, 0, 0, 0))
+                elif got[0] == "lost":
+                    lost = True
+                elif got[0] == "none":
+                    if not over.is_set():
+                        ch.send(b'{"t":"novideo"}')
+                        over.wait(3)
+                    return True
+            return True
+        finally:
+            stream.close()
+
+    def _still(self, ch, view, last, shown):
+        """The lock screen or a UAC prompt as a picture: video cannot see it, the helper can."""
+        from . import video
+        shot = None
+        if self.agent_eye and self.agent_eye.query():
+            shot = self.agent_eye.capture(min(view["width"], 1280), 55, view["monitor"])
+        if not shot or not shot[5] or (last is not None and not shown.wait(2)):
+            return last
+        cx, cy, w, h, mons, jpg = shot
+        same = jpg == last
+        if not same:
+            shown.clear()
+        ch.send(video.HEAD.pack(video.KIND, video.POINTER_ONLY if same else video.JPEG, 0, cx, cy, w, h, mons) + (b"" if same else jpg))
+        return jpg
 
     # ---- files
     def save_dir(self) -> Path:

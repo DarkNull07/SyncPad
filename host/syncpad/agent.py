@@ -469,7 +469,7 @@ def _capture(width, quality, monitor):
 
     import mss
     from PIL import Image
-    with mss.mss() as grab:                   # made here, after moving to the desktop, so it sees that one
+    with mss.MSS() as grab:                   # made here, after moving to the desktop, so it sees that one
         mons = grab.monitors[1:] or grab.monitors
         m = mons[min(max(monitor, 0), len(mons) - 1)]
         shot = grab.grab(m)

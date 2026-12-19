@@ -678,7 +678,8 @@ class App:
         self._ticks = getattr(self, "_ticks", 0) + 1
         if self._ticks % 150 == 0:               # every 18 s: "checked 3 min ago" stays true
             self._show_version()
-        self.root.after(120, self._pump)
+        # With the window closed there is nothing to draw, so look less often.
+        self.root.after(120 if self.root.state() != "withdrawn" else 400, self._pump)
 
     def _dropped(self, names, x):
         """Wide, files go where they were dropped: on the phone's folder, or to be sent."""

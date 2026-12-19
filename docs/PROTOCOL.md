@@ -113,6 +113,28 @@ for a change, so the phone can tell the network's share of each frame. The
 phone keeps two requests in flight and lowers width and quality when frames
 take long. Through iroh, the control stream is sent before screen and file streams.
 
+### Video
+
+A laptop that may send video says so in this channel's welcome: `"video":1`. The
+phone then sends `{"t":"stream","w":maxWidth,"m":monitor,"sharp":bool,"far":bool}`
+(`far`: through the internet) instead of `next`, and the laptop sends on its own:
+
+`11 | flags u8 | number u32 | cursorX u16 | cursorY u16 | width u16 | height u16 | monitors u8 | data`
+
+| flag | data |
+|---|---|
+| 0 or 1 (key picture) | H.264, Annex B, no reordered pictures; a key picture carries its SPS and PPS |
+| 2 | a JPEG: the lock screen or a UAC prompt, which video cannot see |
+| 4 | none, only the cursor moved |
+| 8 | none, a sign of life every 5 s while nothing changes |
+
+The phone answers `12 | number u32` once it took a picture in (number 0 for flags
+2 and 8). From how long that takes the laptop sets the bitrate, and below certain
+rates the size; with too much unanswered it does not encode at all, so a slow link
+means fewer and lighter pictures and not older ones. `{"t":"view",...}` changes the
+wishes, `{"t":"key"}` asks for a fresh start. `{"t":"novideo"}` from the laptop:
+it cannot, use `next`.
+
 ## File channel
 
 Phone to host: `{"t":"put","name","size"}`, host `{"t":"go"}`, then binary frames

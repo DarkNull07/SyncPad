@@ -33,7 +33,7 @@ file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or B
 | USB | USB debugging on the phone | lowest latency, any network | - |
 | Wi-Fi | same network | everything, no cable | networks that isolate devices |
 | Bluetooth | Windows pairing, no laptop software | other PCs, lock screen | files, clipboard, screen, deck "Open" |
-| Anywhere | pairing at home once, both online | another Wi-Fi or mobile data | lock screen |
+| Anywhere | pairing at home once, both online | another Wi-Fi or mobile data | a laptop that is asleep |
 
 Tap the connection label at the top right to choose Automatic, USB, Wi-Fi or Bluetooth at any time. In Bluetooth mode, files and
 the screen still use USB or Wi-Fi when there is one. In Automatic, USB and Wi-Fi switch by themselves. On campus or hotel Wi-Fi that blocks devices from seeing
@@ -51,8 +51,10 @@ there first, or Windows will not notice that it is now a mouse.
 
 ## Limits worth knowing
 
-- Windows blocks injected input to programs running as administrator unless SyncPad also runs as
-  administrator, and never allows it on the UAC prompt or lock screen. Bluetooth mode has neither limit.
+- Windows blocks injected input to programs running as administrator, the UAC prompt and the lock screen
+  until you turn on *Lock screen and admin windows* on the laptop. Bluetooth mode has no such limit.
+- The screen is sent as video made by the laptop's graphics chip. Where that is not possible (no hardware
+  encoder, a rotated monitor) it is sent as pictures, which is slower.
 - The Wi-Fi/USB gamepad presses keys (WASD etc.). Games that need a real controller: use Bluetooth mode, or
   install the ViGEmBus driver and `vgamepad` and run the host from source.
 - Android only lets the open app read the clipboard, so phone-to-laptop sync happens when SyncPad is in front.

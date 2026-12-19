@@ -81,6 +81,29 @@ def set_dpi_aware() -> None:
         user32.SetProcessDPIAware()
 
 
+class _Throttle(ctypes.Structure):
+    _fields_ = [("version", wintypes.ULONG), ("which", wintypes.ULONG), ("state", wintypes.ULONG)]
+
+
+def full_speed() -> None:
+    """Keeps Windows from slowing this process down.
+
+    Windows 11 runs programs without a visible window on the slow cores and makes
+    their timers coarse. Here that is felt as a cursor that stutters, above all while
+    something else keeps the laptop busy.
+    """
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.SetPriorityClass.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k32.SetProcessInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    me = k32.GetCurrentProcess()
+    k32.SetPriorityClass(me, 0x8000)                       # a little above the rest
+    t = _Throttle(1, 1 | 4, 0)                             # never throttled, exact timers
+    if not k32.SetProcessInformation(me, 4, ctypes.byref(t), ctypes.sizeof(t)):
+        t.which = 1                                        # Windows 10 knows only the first
+        k32.SetProcessInformation(me, 4, ctypes.byref(t), ctypes.sizeof(t))
+
+
 def cursor_pos():
     """None while the lock screen or a UAC prompt has the pointer: this process cannot see it then."""
     p = wintypes.POINT()

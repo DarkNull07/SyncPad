@@ -52,8 +52,9 @@ def main():
     from syncpad.config import Config
     from syncpad.server import Server
     from syncpad.usb import Usb
-    from syncpad.winput import DryInput, set_dpi_aware
+    from syncpad.winput import DryInput, full_speed, set_dpi_aware
     set_dpi_aware()
+    full_speed()
 
     port = wire.TCP_PORT if a.port is None else a.port
     config = Config(a.config)

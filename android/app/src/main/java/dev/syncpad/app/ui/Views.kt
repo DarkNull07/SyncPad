@@ -8,16 +8,20 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import dev.syncpad.app.Hub
 import dev.syncpad.app.input.Gestures
 import dev.syncpad.app.net.Channel
@@ -217,13 +221,22 @@ class KeyCatcher(context: Context, private val onText: (String) -> Unit, private
     }
 }
 
-/** Live view of the laptop screen. Tap clicks there, hold then drag drags, pinch zooms the view. */
 /** Width and JPEG quality, from sharpest to lightest. */
 private val LEVELS = listOf(1920 to 62, 1600 to 56, 1280 to 50, 1024 to 45, 800 to 40, 640 to 34)
 
-class ScreenView(context: Context, private val hub: Hub, private val haptic: (Int) -> Unit) : View(context) {
+/** What a video message carries before its picture, as in docs/PROTOCOL.md. */
+private const val HEAD = 15
+private const val KEY = 1
+private const val JPEG = 2
+private const val ALIVE = 8
+
+/** Live view of the laptop screen. Tap clicks there, hold then drag drags, pinch zooms the view. */
+
+class ScreenView(context: Context, private val hub: Hub, private val haptic: (Int) -> Unit) : FrameLayout(context) {
     var monitor = 0
+        set(v) { field = v; tellView() }
     var quality = 60
+        set(v) { field = v; tellView() }
     @Volatile var monitors = 1; private set
     var onMonitors: (Int) -> Unit = {}
     var onTouch: () -> Unit = {}
@@ -246,7 +259,7 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
      * wide and low, and the whole screen in it would be too small to read. Starts around the pointer; drag to look elsewhere.
      */
     var fillWidth = false
-        set(v) { if (v != field) { field = v; if (v) aim = true; invalidate() } }
+        set(v) { if (v != field) { field = v; if (v) aim = true; place() } }
     private var aim = false
 
     override fun onAttachedToWindow() {
@@ -288,58 +301,172 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private fun loop() {
         // On the internet, start small and grow; nearby, start sharp.
         level = if (hub.status.via.startsWith("Internet")) 3 else 1
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
         while (alive) {
             val ch = hub.link.openChannel(Wire.SCREEN)
             if (ch == null) { Thread.sleep(700); continue }
             chan = ch
-            val sent = ArrayDeque<Long>()
-            fun ask() {
-                val (w, q) = pick()
-                ch.send(JSONObject().put("t", "next").put("v", 2).put("w", w).put("q", q).put("m", monitor).put("wait", 400).toString().toByteArray())
-                sent.addLast(System.nanoTime())
-            }
             try {
-                // Two requests in flight, so the next frame is already on its way while this one draws.
-                ask(); ask()
-                while (alive) {
-                    val d = ch.recv()
-                    val took = ((System.nanoTime() - sent.removeFirst()) / 1_000_000).toInt()
-                    if (d.size < 10) { ask(); continue }
-                    val b = ByteBuffer.wrap(d, 1, d.size - 1)
-                    val cx = b.short.toInt() and 0xffff; val cy = b.short.toInt() and 0xffff
-                    val fw = b.short.toInt() and 0xffff; b.short
-                    val n = b.get().toInt()
-                    val waited = if (d.size >= 12) b.short.toInt() and 0xffff else 0
-                    val at = if (d.size >= 12) 12 else 10
-                    if (n != monitors) { monitors = n; post { onMonitors(n) } }
-                    cur = floatArrayOf(cx / 65535f, cy / 65535f)
-                    ask()
-                    if (fw > 0 && d.size > at) {
-                        adapt(maxOf(1, took - waited))
-                        BitmapFactory.decodeByteArray(d, at, d.size - at)?.let { bmp = it }
-                        val now = System.nanoTime()
-                        lastNew = now
-                        synchronized(frames) { frames.addLast(now); while (frames.size > 1 && now - frames.first() > 1_000_000_000L) frames.removeFirst(); fps = frames.size.toFloat() }
-                    }
-                    postInvalidateOnAnimation()
-                }
+                val s = surface
+                if (ch.welcome.optInt("video") > 0 && video && s != null) watch(ch, s) else pictures(ch)
             } catch (_: Exception) {
-            } finally { ch.close() }
+            } finally { streaming = false; ch.close() }
             if (alive) Thread.sleep(300)
         }
     }
 
-    override fun onDraw(c: Canvas) {
+    // ---- the screen as video: the laptop sends what changed, when it changed
+    private val texture = TextureView(context).apply {
+        isOpaque = false
+        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t); place(); chan?.close() }
+            override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = place()
+            override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+            override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { surface = null; chan?.close(); return true }
+        }
+    }
+    @Volatile private var surface: Surface? = null
+    /** Off once this phone's decoder or the laptop's encoder turned out not to work: pictures are the fallback. */
+    @Volatile private var video = true
+    @Volatile private var streaming = false
+    private var troubles = 0
+    @Volatile private var vw = 0
+    @Volatile private var vh = 0
+
+    private fun wish(t: String) = JSONObject().put("t", t).put("w", if (quality >= 80) 2560 else 1920).put("m", monitor)
+        .put("sharp", quality >= 80).put("far", hub.status.via.startsWith("Internet")).toString().toByteArray()
+
+    private fun tellView() {
+        val ch = chan ?: return
+        if (streaming) thread { runCatching { ch.send(wish("view")) } }
+    }
+
+    private fun count() {
+        val now = System.nanoTime()
+        lastNew = now
+        synchronized(frames) { frames.addLast(now); while (frames.size > 1 && now - frames.first() > 1_000_000_000L) frames.removeFirst(); fps = frames.size.toFloat() }
+    }
+
+    private fun watch(ch: Channel, s: Surface) {
+        val player = Player(s) {
+            count()
+            netMs = hub.status.rtt
+            if (bmp != null) bmp = null                    // back from the lock screen
+            postInvalidateOnAnimation()
+        }
+        try {
+            streaming = true
+            ch.send(wish("stream"))
+            while (alive) {
+                val d = ch.recv()
+                if (d.isEmpty()) continue
+                if (d[0] == '{'.code.toByte()) {
+                    if (JSONObject(String(d)).optString("t") == "novideo") { video = false; return }
+                    continue
+                }
+                if (d[0] != Wire.VIDEO || d.size < HEAD) continue
+                val b = ByteBuffer.wrap(d, 1, HEAD - 1)
+                val flags = b.get().toInt()
+                val number = b.int
+                val cx = b.short.toInt() and 0xffff; val cy = b.short.toInt() and 0xffff
+                val w = b.short.toInt() and 0xffff; val h = b.short.toInt() and 0xffff
+                val n = b.get().toInt() and 0xff
+                if (flags and ALIVE == 0) {
+                    cur = floatArrayOf(cx / 65535f, cy / 65535f)
+                    if (n != monitors) { monitors = n; post { onMonitors(n) } }
+                    postInvalidateOnAnimation()
+                }
+                if (number != 0) {
+                    if (w != vw || h != vh) { vw = w; vh = h; post { place() } }
+                    try {
+                        player.feed(d, HEAD, w, h, flags and KEY != 0)
+                        check(player.owed < 40) { "nothing comes out" }
+                        if (player.owed == 0) troubles = 0
+                    } catch (_: Exception) {
+                        // Once or twice can be the phone taking its decoder back; more often, do without.
+                        if (++troubles >= 3) { video = false; return }
+                        player.close()
+                        ch.send(wish("key"))
+                    }
+                } else if (flags and JPEG != 0) BitmapFactory.decodeByteArray(d, HEAD, d.size - HEAD)?.let { bmp = it; count(); postInvalidateOnAnimation() }
+                // Said only now, so the laptop's pace follows what this phone can show.
+                if (number != 0 || flags and (JPEG or ALIVE) != 0) ch.send(ByteBuffer.allocate(5).put(Wire.ACK).putInt(number).array())
+            }
+        } finally {
+            streaming = false
+            player.close()
+        }
+    }
+
+    init {
+        addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        setWillNotDraw(false)
+    }
+
+    // ---- the screen as pictures, for laptops and phones that cannot do video
+    private fun pictures(ch: Channel) {
+        val sent = ArrayDeque<Long>()
+        fun ask() {
+            val (w, q) = pick()
+            ch.send(JSONObject().put("t", "next").put("v", 2).put("w", w).put("q", q).put("m", monitor).put("wait", 400).toString().toByteArray())
+            sent.addLast(System.nanoTime())
+        }
+        // Two requests in flight, so the next frame is already on its way while this one draws.
+        ask(); ask()
+        var spare: Bitmap? = null              // the frame before last is decoded over, so frames cost no new memory
+        while (alive) {
+            val d = ch.recv()
+            val took = ((System.nanoTime() - sent.removeFirst()) / 1_000_000).toInt()
+            if (d.size < 10) { ask(); continue }
+            val b = ByteBuffer.wrap(d, 1, d.size - 1)
+            val cx = b.short.toInt() and 0xffff; val cy = b.short.toInt() and 0xffff
+            val fw = b.short.toInt() and 0xffff; val fh = b.short.toInt() and 0xffff
+            val n = b.get().toInt()
+            val waited = if (d.size >= 12) b.short.toInt() and 0xffff else 0
+            val at = if (d.size >= 12) 12 else 10
+            if (n != monitors) { monitors = n; post { onMonitors(n) } }
+            cur = floatArrayOf(cx / 65535f, cy / 65535f)
+            ask()
+            if (fw > 0 && d.size > at) {
+                adapt(maxOf(1, took - waited))
+                val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = spare?.takeIf { it.width == fw && it.height == fh } }
+                val next = try { BitmapFactory.decodeByteArray(d, at, d.size - at, o) } catch (_: IllegalArgumentException) { BitmapFactory.decodeByteArray(d, at, d.size - at) }
+                if (next != null) { spare = old; old = bmp; bmp = next; if (next.width != vw || next.height != vh) { vw = next.width; vh = next.height; post { place() } } }
+                count()
+            }
+            postInvalidateOnAnimation()
+        }
+    }
+    private var old: Bitmap? = null
+
+    private fun size(): Pair<Int, Int>? = bmp?.let { it.width to it.height } ?: if (vw > 0) vw to vh else null
+
+    /** Puts the picture where the zoom and the pan want it. On the main thread. */
+    private fun place() {
+        if (width == 0) return
+        size()?.let { (w, h) -> layout(w, h) } ?: return
+        m.setRectToRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), fit, Matrix.ScaleToFit.FILL)
+        texture.setTransform(m)
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); place() }
+
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+        overlay(c)
+    }
+
+    /** Over the video: the lock screen's picture, the pointer, and how the link is doing. */
+    private fun overlay(c: Canvas) {
         val b = bmp
-        if (b == null) {
+        val size = size()
+        if (size == null) {
             c.drawText(if (!hub.online && hub.usingBt) "Screen view needs Wi-Fi or USB" else "Waiting for the laptop screen", width / 2f, height / 2f, text)
             return
         }
-        layout(b)
-        m.reset()
-        m.postScale(fit.width() / b.width, fit.height() / b.height)
-        m.postTranslate(fit.left, fit.top)
-        c.drawBitmap(b, m, paint)
+        layout(size.first, size.second)
+        if (b != null) c.drawBitmap(b, null, fit, paint)
         val (x, y) = cur
         if (x < 1f || y < 1f) c.drawCircle(fit.left + x * fit.width(), fit.top + y * fit.height(), 7 * resources.displayMetrics.density, ring)
         // Frames per second and the network's share of each frame, top left.
@@ -357,10 +484,10 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF1F3F2.toInt(); textSize = 12.5f * resources.displayMetrics.scaledDensity; typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD); fontFeatureSettings = "tnum" }
     private val badgeBox = RectF()
 
-    private fun layout(b: Bitmap) {
-        val across = width.toFloat() / b.width
-        val s = (if (fillWidth) across else min(across, height.toFloat() / b.height)) * zoom
-        val w = b.width * s; val h = b.height * s
+    private fun layout(pw: Int, ph: Int) {
+        val across = width.toFloat() / pw
+        val s = (if (fillWidth) across else min(across, height.toFloat() / ph)) * zoom
+        val w = pw * s; val h = ph * s
         if (aim) {
             aim = false
             val (cx, cy) = cur
@@ -394,7 +521,7 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (bmp == null) return true
+        if (size() == null) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 onTouch()
@@ -423,12 +550,12 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
                     span = s
                     if (cropped()) { panX += lx - px; panY += ly - py }
                     else hub.scroll(-(lx - px) * 1.4f, (ly - py) * 1.4f * if (hub.natural) 1 else -1)
-                    invalidate()
+                    place()
                 }
                 !multi -> {
                     if (!moved && hypot(e.x - x0, e.y - y0) > slop) { moved = true; removeCallbacks(hold); lx = e.x; ly = e.y }
                     if (moved) {
-                        if (cropped()) { panX += e.x - lx; panY += e.y - ly; invalidate() } else point(e.x, e.y)
+                        if (cropped()) { panX += e.x - lx; panY += e.y - ly; place() } else point(e.x, e.y)
                         lx = e.x; ly = e.y
                     }
                 }

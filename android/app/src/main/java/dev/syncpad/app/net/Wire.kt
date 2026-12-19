@@ -24,6 +24,8 @@ object Wire {
     const val BUTTON: Byte = 2
     const val UPING: Byte = 9
     const val DATA: Byte = 0x20
+    const val VIDEO: Byte = 0x11
+    const val ACK: Byte = 0x12
     const val TAG = 16
     const val MAX_FRAME = 4 * 1024 * 1024
     val MAGIC = "SPD1".toByteArray()
@@ -81,6 +83,8 @@ class Channel(val socket: Socket, sendKey: ByteArray, recvKey: ByteArray) {
     private val rx = Gcm(recvKey, Cipher.DECRYPT_MODE)
     private var txN = 0L
     private var rxN = 0L
+    /** The laptop's first message on this channel: what it can do. */
+    @Volatile var welcome = org.json.JSONObject()
     private val input = DataInputStream(socket.getInputStream().buffered(64 * 1024))
     private val output: OutputStream = socket.getOutputStream()
 

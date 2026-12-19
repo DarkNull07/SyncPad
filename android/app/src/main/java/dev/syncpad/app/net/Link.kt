@@ -284,7 +284,7 @@ class Link(
         val raw = open(l.ip, l.port, kind, 4000) ?: return null
         return runCatching {
             raw.socket.soTimeout = 30_000
-            channel(raw, to).first.also { it.recv() }
+            channel(raw, to).first.also { it.welcome = JSONObject(String(it.recv())) }
         }.getOrElse { raw.socket.close(); null }
     }
 
@@ -346,10 +346,10 @@ class Link(
     fun button(b: Int, down: Boolean) {
         val l = live ?: return
         val m = synchronized(totals) { q++; snapshot(Wire.BUTTON, 2) }
-        l.queue.add(m.put(b.toByte()).put(if (down) 1 else 0).array())
+        l.post(m.put(b.toByte()).put(if (down) 1 else 0).array())
     }
 
-    fun json(m: JSONObject) { live?.queue?.add(m.toString().toByteArray()) }
+    fun json(m: JSONObject) { live?.post(m.toString().toByteArray()) }
 
     // ---- an established connection
     private inner class Live(val ch: Channel, keys: SessionKeys, sid: Int, val ip: String, val port: Int, udpPort: Int) {
@@ -382,7 +382,21 @@ class Link(
 
         private fun udpOk() = udp != null && System.nanoTime() - udpSeen < 2_500_000_000L
 
-        fun dirty() = synchronized(lock) { pendingState = true; tail = 0; lock.notify() }
+        /** When the person last did something. Pings slow down after that, to let the phone's radio rest. */
+        @Volatile private var used = System.nanoTime()
+        private val restLock = Object()
+
+        private fun inUse() {
+            val idle = resting()
+            used = System.nanoTime()
+            if (idle) synchronized(restLock) { restLock.notifyAll() }       // and at once back to full attention
+        }
+
+        private fun resting() = System.nanoTime() - used > REST_AFTER_NS
+
+        fun dirty() { inUse(); synchronized(lock) { pendingState = true; tail = 0; lock.notify() } }
+
+        fun post(m: ByteArray) { inUse(); queue.add(m) }
 
         fun close() {
             if (!closed.compareAndSet(false, true)) return
@@ -483,7 +497,8 @@ class Link(
             var beat = 0
             while (!closed.get()) {
                 // Pings are tiny; four a second is enough to notice a link that keeps pausing.
-                val full = beat++ % 3 == 0
+                val rest = resting()
+                val full = rest || beat++ % 3 == 0
                 if (full) queue.add(JSONObject().put("t", "ping").put("ts", System.nanoTime()).toString().toByteArray())
                 udp?.let { u ->
                     val body = ByteBuffer.allocate(9).put(Wire.UPING).putLong(System.nanoTime()).array()
@@ -503,7 +518,7 @@ class Link(
                         return
                     }
                 }
-                Thread.sleep(260)
+                if (!rest) Thread.sleep(260) else synchronized(restLock) { if (resting()) restLock.wait(1000) }
             }
         }
     }
@@ -514,6 +529,7 @@ class Link(
         /** Tests have no second machine; on a phone loopback means adb, which has no UDP. */
         @JvmField var udpOnLoopback = false
         private val STOP = ByteArray(0)
+        private const val REST_AFTER_NS = 8_000_000_000L
         private val STATE_MARK = ByteArray(0)
         /** Resend the last state this long after motion stops, in case that packet was lost. */
         private val TAIL = intArrayOf(8, 24, 70)

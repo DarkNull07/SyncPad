@@ -1,5 +1,6 @@
 """USB cable link: keeps `adb reverse` set up so the phone reaches us on 127.0.0.1."""
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -8,6 +9,7 @@ from pathlib import Path
 from . import wire
 
 NO_WINDOW = 0x08000000
+ADB = ("127.0.0.1", 5037)
 ACTIVITY = "dev.syncpad.app/.MainActivity"
 
 
@@ -32,9 +34,9 @@ class Usb(threading.Thread):
         return subprocess.run([self.adb, *args], capture_output=True, text=True, timeout=timeout,
                               creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
 
-    def poll(self):
+    def poll(self, listing=None):
         ready, waiting = [], []
-        for line in self._run("devices").stdout.splitlines()[1:]:
+        for line in (self._run("devices").stdout.partition("\n")[2] if listing is None else listing).splitlines():
             serial, _, state = line.partition("\t")
             if state == "device":
                 r = self._run("-s", serial, "reverse", f"tcp:{self.port}", f"tcp:{self.port}")
@@ -46,12 +48,36 @@ class Usb(threading.Thread):
             self.ready, self.waiting = ready, waiting
             self.on_change()
 
+    def watch(self):
+        """Lets adb itself say when a phone comes or goes, instead of starting a program every few seconds to ask."""
+        with socket.create_connection(ADB, 2) as s:
+            s.settimeout(5)
+            s.sendall(b"0012host:track-devices")
+            if wire.recv_exact(s, 4) != b"OKAY":
+                raise OSError("adb refused")
+            listing, at = "", 0.0
+            while self.enabled:
+                try:
+                    s.settimeout(2)
+                    first = wire.recv_exact(s, 1)
+                except TimeoutError:
+                    # Now and then set the link up again: something else may have removed it.
+                    if listing and time.monotonic() - at > 60:
+                        at = time.monotonic()
+                        self.poll(listing)
+                    continue
+                s.settimeout(5)
+                n = int(first + wire.recv_exact(s, 3), 16)
+                listing, at = wire.recv_exact(s, n).decode("utf-8", "replace") if n else "", time.monotonic()
+                self.poll(listing)
+
     def run(self):
         while self.adb:
             if self.enabled:
                 try:
-                    self.poll()
-                except (OSError, subprocess.SubprocessError):
+                    self._run("start-server", timeout=20)
+                    self.watch()
+                except (OSError, ValueError, wire.WireError, subprocess.SubprocessError):
                     pass
             time.sleep(4)
 

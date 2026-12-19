@@ -27,13 +27,30 @@ def version_file() -> Path:
     return p
 
 
+SPEC = """
+a = Analysis([{script!r}], pathex=[{host!r}], binaries=B, datas=D, excludes={excludes!r},
+             hiddenimports=H + ["pystray._win32", "PIL._tkinter_finder"])
+# Unpacked again at every start, and looked through by the virus scanner: leave out what is never read.
+unused = ("_tcl_data/tzdata/", "_tcl_data/msgs/", "_tk_data/msgs/", "_tk_data/demos/", "_tk_data/images/", "iroh-")
+a.datas = [d for d in a.datas if not d[0].replace("\\\\", "/").startswith(unused) or "dist-info/licenses" in d[0].replace("\\\\", "/")]
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, *([a.binaries, a.datas] if {onefile} else []), exclude_binaries=not {onefile}, name="SyncPad",
+          console=False, upx=False, icon={icon!r}, version={version!r})
+if not {onefile}:
+    COLLECT(exe, a.binaries, a.datas, name="SyncPad", upx=False)
+"""
+
+
 def build(onefile: bool):
     """The single file is the simple download. The folder starts faster and is what the zip holds."""
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--noupx", "--onefile" if onefile else "--onedir",
-                    "--name", "SyncPad", "--icon", str(HOST / "syncpad.ico"), "--version-file", str(version_file()),
-                    "--hidden-import", "pystray._win32", "--hidden-import", "PIL._tkinter_finder", "--exclude-module", "numpy",
-                    "--collect-all", "iroh",                     # its library, for reaching the laptop from other networks
-                    "--distpath", str(OUT), "--workpath", str(WORK), "--specpath", str(WORK), str(HOST / "syncpad_host.py")], check=True, cwd=HOST)
+    spec = WORK / ("one.spec" if onefile else "folder.spec")
+    version = str(version_file())
+    # iroh's library, for reaching the laptop from other networks, is found by name at run time.
+    spec.write_text("from PyInstaller.utils.hooks import collect_all\nD, B, H = collect_all('iroh')\n" + SPEC.format(
+        script=str(HOST / "syncpad_host.py"), host=str(HOST), onefile=onefile, icon=str(HOST / "syncpad.ico"), version=version,
+        excludes=["numpy", "PIL._avif", "PIL._imagingft", "PIL._imagingcms", "unittest", "pydoc", "pip", "setuptools"]), "utf-8")
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", str(OUT),
+                    "--workpath", str(WORK / ("one" if onefile else "folder")), str(spec)], check=True, cwd=HOST)
 
 
 def main():
