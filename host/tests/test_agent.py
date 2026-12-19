@@ -88,21 +88,35 @@ def test_wrong_key_gets_nothing(running, tmp_path, monkeypatch):
     assert fake.calls == []
 
 
-def test_unlock_types_the_secret_on_the_lock_screen(tmp_path):
-    class Locked:
-        def query(self):
-            return True
+class Phone:
+    def __init__(self):
+        self.sent = []
 
+    def send(self, **m):
+        self.sent.append(m)
+
+
+class LockScreen:
+    """The clock picture first; the sign-in box, on the secure desktop, after a key."""
+
+    def __init__(self, inp, box=True):
+        self.inp, self.box = inp, box
+
+    def query(self):
+        return self.box and any(e[:2] == ("key", "space") for e in self.inp.log)
+
+
+def locked_server(tmp_path, locked=True, box=True):
     srv = Server(Config(tmp_path / "cfg"), DryInput(), port=0, discovery_port=0, bind="127.0.0.1", clipboard=False)
-    srv.agent = Locked()
+    srv.agent = LockScreen(srv.inp, box)
+    srv.session_locked = lambda: locked
+    return srv
 
-    class S:
-        sent = []
 
-        def send(self, **m):
-            self.sent.append(m)
-    srv.unlock("aB3!", S())
-    for _ in range(40):
+def test_unlock_types_the_secret_on_the_lock_screen(tmp_path):
+    srv, phone = locked_server(tmp_path), Phone()
+    srv.unlock("aB3!", phone)
+    for _ in range(80):
         if any(e[:2] == ("key", "enter") for e in srv.inp.log):
             break
         time.sleep(0.05)
@@ -111,6 +125,42 @@ def test_unlock_types_the_secret_on_the_lock_screen(tmp_path):
     assert typed == [("key", "a", True), ("key", "a", False),
                      ("key", "shift", True), ("key", "b", True), ("key", "b", False), ("key", "shift", False),
                      ("key", "3", True), ("key", "3", False), ("text", "!"), ("key", "enter", True), ("key", "enter", False)]
+    assert not phone.sent
+
+
+def test_unlock_types_nothing_when_the_box_never_shows(tmp_path):
+    srv, phone = locked_server(tmp_path, box=False), Phone()
+    srv._type_secret("1234", phone)
+    assert {e[1] for e in srv.inp.log if e[0] == "key"} == {"space"}
+    assert "did not appear" in phone.sent[0]["s"]
+
+
+def test_unlock_never_types_into_a_uac_prompt(tmp_path):
+    """A UAC prompt is on the secure desktop too, but the laptop is not locked."""
+    srv, phone = locked_server(tmp_path, locked=False), Phone()
+    srv.inp.key("space", True)                 # the fake's secure desktop is up
+    before = list(srv.inp.log)
+    srv.unlock("1234", phone)
+    srv._type_secret("1234", phone)
+    assert srv.inp.log == before and "not locked" in phone.sent[0]["s"]
+
+
+def test_windows_says_whether_it_is_locked():
+    assert agent.session_locked() in (True, False)
+
+
+def test_helper_update_is_asked_for_only_when_the_helper_changed(tmp_path, monkeypatch):
+    exe = tmp_path / "helper.exe"
+    exe.write_bytes(b"an older app")
+    monkeypatch.setattr(agent.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(agent, "KEY", exe)
+    monkeypatch.setattr(agent, "EXE", exe)
+    monkeypatch.setattr(agent, "VERSION", tmp_path / "helper.version")
+    assert agent.outdated()                    # from before there were versions
+    agent.VERSION.write_text(str(agent.HELPER), "utf-8")
+    assert not agent.outdated()                # another build of the app, same helper
+    agent.VERSION.write_text(str(agent.HELPER - 1), "utf-8")
+    assert agent.outdated()
 
 
 def test_unlock_says_what_is_missing(tmp_path):

@@ -295,7 +295,8 @@ class Server:
         self.remote = None                   # set by the app: reaching this laptop from other networks
         self.agent = None                    # set by the app: the lock-screen helper (agent.Client)
         self.agent_eye = None                # a second connection to it, for pictures, so they never delay typing
-        self.locked = None
+        from .agent import session_locked
+        self.session_locked = session_locked
 
     # ---- the lock screen
     def watch_lock(self):
@@ -305,10 +306,12 @@ class Server:
                 time.sleep(1)
                 if self.agent is None or not self.all_sessions():
                     continue
-                now = self.agent.query()
-                if now is not None and now != self.locked:
-                    self.locked = now
-                    for s in self.all_sessions():
+                now = self.session_locked()
+                if now is None or not self._helper_there():
+                    continue
+                for s in self.all_sessions():
+                    if getattr(s, "told_locked", False) != now:      # also a phone that connects while it is locked
+                        s.told_locked = now
                         s.send(t="locked", v=now)
         threading.Thread(target=loop, daemon=True, name="syncpad-lock").start()
 
@@ -316,19 +319,32 @@ class Server:
         """Types the PIN or password the phone keeps, on the lock screen. Never stored here."""
         if not secret:
             return
-        state = self.agent.query() if self.agent else None
-        if state is None:
+        if not self._helper_there():
             session.send(t="notice", s="On the laptop, turn on SyncPad, Settings, Lock screen and admin windows")
             return
-        if not state:
+        if not self.session_locked():
             session.send(t="notice", s="The laptop is not locked")
             return
-        threading.Thread(target=self._type_secret, args=(secret,), daemon=True).start()
+        threading.Thread(target=self._type_secret, args=(secret, session), daemon=True).start()
 
-    def _type_secret(self, secret):
+    def _helper_there(self):
+        return self.agent is not None and self.agent.query() is not None
+
+    def _type_secret(self, secret, session):
         tap = lambda k: (self.inp.key(k, True), self.inp.key(k, False))
-        tap("ctrl")                    # wakes the screen and lifts the picture off the sign-in box
-        time.sleep(1.4)
+        # Bring up the sign-in box: the clock picture lifts on any key. The box is on the secure desktop,
+        # so the helper sees it arrive, and nothing secret is typed before that.
+        for _ in range(4):
+            if self.agent.query():
+                break
+            tap("space")
+            end = time.time() + 1.5
+            while time.time() < end and not self.agent.query():
+                time.sleep(0.1)
+        time.sleep(0.7)                # the box slides in and takes the keyboard
+        if not (self.session_locked() and self.agent.query()):
+            session.send(t="notice", s="The laptop's sign-in box did not appear. Try once more.")
+            return
         self.inp.key("ctrl", True)     # clears anything half typed
         tap("a")
         self.inp.key("ctrl", False)

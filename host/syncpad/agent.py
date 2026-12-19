@@ -71,6 +71,31 @@ def _tool(name):
     return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", name)
 
 
+# The helper's own version. Raise it when the helper or agent below changes, or how the app talks to
+# them: only then does the app ask to update the copy in Program Files, which needs a Windows prompt.
+HELPER = 1
+VERSION = DATA / "helper.version"
+FIRST = "caf3d07eb5de874167225a18b0a9ae1df8d44277226d5ad6ccb0f6a23d591f2f"      # the 0.5.5 app, whose helper is version 1 but left no version file
+
+
+def session_locked():
+    """Whether Windows says this session is locked; None when it does not say. Needs no helper, and is
+    right on the clock picture too, before the sign-in box shows, and while a UAC prompt is up."""
+    w = ctypes.WinDLL("wtsapi32", use_last_error=True)
+    w.WTSQuerySessionInformationW.argtypes = (H, DW, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(DW))
+    w.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+    p, n = ctypes.c_void_p(), DW()
+    if not w.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(p), ctypes.byref(n)):     # WTSSessionInfoEx
+        return None
+    try:
+        if n.value < 20:
+            return None
+        flags = ctypes.c_int32.from_address(p.value + 16).value      # after Level, padding, SessionId, SessionState
+        return {0: True, 1: False}.get(flags)
+    finally:
+        w.WTSFreeMemory(p)
+
+
 # ---- client side, in the normal app
 def installed() -> bool:
     return KEY.exists()
@@ -221,11 +246,13 @@ def start_elevated(arg: str, done=lambda ok, msg: None) -> bool:
 
 
 def outdated() -> bool:
-    """The helper in Program Files is another build than this app (only the installed app can tell)."""
+    """The helper in Program Files is another version than this app needs (only the installed app can tell)."""
     if not (getattr(sys, "frozen", False) and installed() and EXE.exists()):
         return False
     try:
-        return EXE.stat().st_size != Path(sys.executable).stat().st_size or _digest(EXE) != _digest(Path(sys.executable))
+        if VERSION.exists():
+            return VERSION.read_text("utf-8").strip() != str(HELPER)
+        return HELPER != 1 or _digest(EXE).hex() != FIRST
     except OSError:
         return False
 
@@ -260,6 +287,7 @@ def install(user: str):
     _busy(EXE.with_suffix(".old"))         # removes the old copy once nothing holds it
     DATA.mkdir(parents=True, exist_ok=True)
     KEY.write_bytes(secrets.token_bytes(32))
+    VERSION.write_text(str(HELPER), "utf-8")
     # Only SYSTEM, administrators and this user may read the key.
     # The folder's rights carry on to files made later, such as the log; the key gets its own.
     for target, rights in ((DATA, ("*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", f"{user}:(OI)(CI)RX")),
