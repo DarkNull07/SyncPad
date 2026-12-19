@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0, 19 December 2026
+
+- The laptop's screen is now video from its graphics chip: about twice as smooth, and half the data.
+- On a slow connection it stays quick and gets sharper when you stop, instead of falling behind.
+- SyncPad starts faster, uses less power when idle, and Windows no longer slows it down in the background.
+
 ## 0.6.0, 19 December 2026
 
 - The laptop's screen fills the phone when you hold it sideways, with the tools beside it, and has a full screen button upright too.
