@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.6, 19 December 2026
+
+- Unlock works from the lock screen's clock picture, and never types into a permission prompt.
+- A phone that connects while the laptop is locked gets the Unlock button.
+- The lock-screen helper asks to be updated only when it changed.
+
 ## 0.5.5, 19 December 2026
 
 - Typing works on the laptop's lock screen, and the phone's screen view shows it.
