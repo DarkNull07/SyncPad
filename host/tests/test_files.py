@@ -5,6 +5,7 @@ import os
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from client import Phone
@@ -201,13 +202,20 @@ def test_recording_needs_a_visible_notice(srv):  # noqa: F811
     assert p.recv() == {"t": "recorded", "keys": ["win", "printscreen"]} and shown == [True, False]
 
 
-def test_recorder_times_out_and_cancels():
+def test_recorder_times_out_and_cancels(monkeypatch):
+    # No real keyboard hook: it would pick up, and swallow, whatever is being typed on this computer.
+    real = recorder.user32
+    hooks = []
+    monkeypatch.setattr(recorder, "user32", SimpleNamespace(
+        SetWindowsHookExW=lambda *a: hooks.append("on") or 1, UnhookWindowsHookEx=lambda h: hooks.append("off") or 1,
+        PeekMessageW=real.PeekMessageW, CallNextHookEx=real.CallNextHookEx))
     r = recorder.Recorder()
     t = time.monotonic()
     assert r.record(timeout=0.3) is None and time.monotonic() - t < 1.5
     threading.Timer(0.2, r.cancel).start()
     t = time.monotonic()
     assert r.record(timeout=5) is None and time.monotonic() - t < 2
+    assert hooks == ["on", "off"] * 2              # the keyboard is always let go again
 
 
 # ---- the phone's files
