@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0, 19 December 2026
+
+- The laptop's screen fills the phone when you hold it sideways, with the tools beside it, and has a full screen button upright too.
+- Keyboard and extra keys on the Screen tab, without going back to the pad.
+
 ## 0.5.6, 19 December 2026
 
 - Unlock works from the lock screen's clock picture, and never types into a permission prompt.
