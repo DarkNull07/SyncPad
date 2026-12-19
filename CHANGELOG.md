@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5, 19 December 2026
+
+- Typing works on the laptop's lock screen, and the phone's screen view shows it.
+
 ## 0.5.4, 18 December 2026
 
 - Fixed: the lock-screen helper did not start while the laptop ran on battery.
