@@ -64,6 +64,107 @@ class UiTest {
     @Test fun slides() = shot("slides", Tab.AIR) { rule.onNodeWithText("Slides").performClick() }
     @Test fun screen() = shot("screen", Tab.SCREEN)
     @Test fun deck() = shot("deck", Tab.DECK)
+
+    // ---- the laptop's screen, with a made-up laptop in it
+    private fun screenView(): android.view.View {
+        fun find(v: android.view.View): android.view.View? = if (v.javaClass.simpleName == "ScreenView") v
+            else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        return find(rule.activity.window.decorView)!!
+    }
+    private fun field(name: String) = screenView().let { v -> v.javaClass.getDeclaredField(name).apply { isAccessible = true } }
+
+    private fun laptop(cursorY: Float = .5f) {
+        rule.runOnUiThread {
+            val b = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(b)
+            val p = android.graphics.Paint(1)
+            c.drawColor(0xFF1D4E6B.toInt())
+            p.color = 0xFFF4F4F2.toInt(); c.drawRect(220f, 90f, 1700f, 960f, p)
+            p.color = 0xFF33383D.toInt(); c.drawRect(0f, 1032f, 1920f, 1080f, p)
+            p.color = 0xFF202326.toInt(); p.textSize = 30f
+            repeat(19) { c.drawText("Line ${it + 1}: the quick brown fox jumps over the lazy dog, twice, to fill it.", 270f, 160f + it * 42f, p) }
+            field("bmp").set(screenView(), b)
+            field("cur").set(screenView(), floatArrayOf(.5f, cursorY))
+            screenView().invalidate()
+        }
+        rule.waitForIdle()
+    }
+    /** Where the picture is on the view, after a real draw. */
+    private fun picture(): android.graphics.RectF {
+        rule.runOnUiThread { screenView().draw(android.graphics.Canvas(Bitmap.createBitmap(screenView().width, screenView().height, Bitmap.Config.ARGB_8888))) }
+        return android.graphics.RectF(field("fit").get(screenView()) as android.graphics.RectF)
+    }
+    private fun there(d: String) = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(d)).fetchSemanticsNodes().isNotEmpty()
+    private fun dock() = rule.onAllNodes(androidx.compose.ui.test.hasText("Deck")).fetchSemanticsNodes().isNotEmpty()
+    private fun bounds(d: String) = rule.onNode(androidx.compose.ui.test.hasContentDescription(d)).fetchSemanticsNode().boundsInRoot
+
+    /** A phone on its side: the picture has the full height, and the tools stand beside it rather than on it. */
+    @Test @Config(qualifiers = "w800dp-h360dp-land-480dpi") fun screenSideways() = shot("screen_wide", Tab.SCREEN) {
+        laptop()
+        org.junit.Assert.assertFalse("no tab bar", dock())
+        org.junit.Assert.assertEquals("the view is the whole display", rule.activity.window.decorView.height, screenView().height)
+        val p = picture()
+        org.junit.Assert.assertEquals(screenView().height.toFloat(), p.height(), 2f)
+        org.junit.Assert.assertTrue("tools start at ${bounds("Rotate").left}, picture ends at ${p.right}", bounds("Rotate").left >= p.right)
+        listOf("Hide tools", "Show bars", "Rotate", "Keyboard", "Extra keys", "Sharper picture").forEach {
+            val b = bounds(it); org.junit.Assert.assertTrue("$it is ${b.width / 3} by ${b.height / 3} dp", b.height / 3 >= 40 && b.bottom <= screenView().height)
+        }
+    }
+    @Test @Config(qualifiers = "w800dp-h360dp-land-480dpi") fun screenToolsFold() = shot("screen_wide_folded", Tab.SCREEN) {
+        laptop()
+        rule.onNodeWithContentDescriptionClick("Hide tools"); rule.waitForIdle()
+        org.junit.Assert.assertFalse(there("Rotate"))
+        rule.onNodeWithContentDescriptionClick("Show tools"); rule.waitForIdle()
+        org.junit.Assert.assertTrue(there("Rotate"))
+        rule.onNodeWithContentDescriptionClick("Show bars"); rule.waitForIdle()
+        org.junit.Assert.assertTrue("the tab bar comes back", dock())
+        rule.onNodeWithContentDescriptionClick("Full screen"); rule.waitForIdle()
+        org.junit.Assert.assertFalse(dock())
+        rule.onNodeWithContentDescriptionClick("Hide tools"); rule.waitForIdle()
+    }
+    @Test @Config(qualifiers = "w800dp-h360dp-land-480dpi") fun screenKeysSideways() = shot("screen_wide_keys", Tab.SCREEN) {
+        laptop()
+        rule.onNodeWithContentDescriptionClick("Extra keys"); rule.waitForIdle()
+        org.junit.Assert.assertTrue(there("Esc") && there("Left arrow"))
+        org.junit.Assert.assertTrue("one low row", (bounds("Esc").height / 3) <= 48)
+    }
+    /** The height a sideways phone has left above its keyboard: wide, readable, and around the pointer. */
+    @Test @Config(qualifiers = "w800dp-h170dp-land-480dpi") fun screenTypingSideways() = shot("screen_wide_typing", Tab.SCREEN) {
+        laptop(cursorY = .75f)
+        rule.onNodeWithContentDescriptionClick("Keyboard"); rule.waitForIdle()
+        val p = picture()
+        org.junit.Assert.assertEquals("fills the width", screenView().width.toFloat(), p.width(), 2f)
+        val at = p.top + .75f * p.height()
+        org.junit.Assert.assertTrue("pointer at $at of ${screenView().height}", at > 0 && at < screenView().height)
+        org.junit.Assert.assertTrue(there("Esc")); org.junit.Assert.assertFalse(there("Rotate"))
+        rule.onNodeWithContentDescriptionClick("Keyboard"); rule.waitForIdle()
+        org.junit.Assert.assertFalse("the keys leave with the keyboard", there("Esc"))
+        org.junit.Assert.assertTrue(there("Rotate")); org.junit.Assert.assertTrue(picture().height() <= screenView().height + 2)
+        rule.onNodeWithContentDescriptionClick("Keyboard"); rule.waitForIdle()
+    }
+    @Test @Config(qualifiers = "w360dp-h800dp-480dpi") fun screenUpright() = shot("screen_tall", Tab.SCREEN) {
+        laptop()
+        org.junit.Assert.assertTrue(dock())
+        org.junit.Assert.assertTrue("tools are under the picture", bounds("Rotate").top >= picture().bottom)
+    }
+    @Test @Config(qualifiers = "w360dp-h800dp-480dpi") fun screenUprightFull() = shot("screen_tall_full", Tab.SCREEN) {
+        laptop()
+        rule.onNodeWithContentDescriptionClick("Full screen"); rule.waitForIdle()
+        org.junit.Assert.assertFalse(dock())
+        org.junit.Assert.assertEquals(rule.activity.window.decorView.height, screenView().height)
+    }
+    @Test @Config(qualifiers = "w360dp-h800dp-480dpi") fun screenUprightTyping() = shot("screen_tall_typing", Tab.SCREEN) {
+        laptop()
+        rule.onNodeWithContentDescriptionClick("Keyboard"); rule.waitForIdle()
+        org.junit.Assert.assertTrue("the same keys as the pad", there("Esc") && there("Ctrl") && there("Up arrow"))
+    }
+    /** Leaving the tab gives the bars back. */
+    @Test @Config(qualifiers = "w800dp-h360dp-land-480dpi") fun screenGivesTheBarsBack() = shot("screen_wide_left", Tab.SCREEN) {
+        laptop()
+        rule.onNodeWithContentDescriptionClick("Show bars"); rule.waitForIdle()
+        rule.onNodeWithText("Deck").performClick(); rule.waitForIdle()
+        org.junit.Assert.assertTrue(dock()); org.junit.Assert.assertFalse(there("Rotate"))
+    }
     @Test fun extraKeys() = shot("extra_keys", Tab.PAD) { rule.onNodeWithContentDescriptionClick("Extra keys") }
     /** Exactly what was asked: the button is always there, and the keyboard brings the keys with it. */
     @Test fun extraKeysFollowTheKeyboard() = shot("extra_follow", Tab.PAD) {

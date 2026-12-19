@@ -241,6 +241,14 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private var panY = 0f
     private val m = Matrix()
 
+    /**
+     * Fills the width even where that leaves part of the height out of view: what is left above a keyboard is
+     * wide and low, and the whole screen in it would be too small to read. Starts around the pointer; drag to look elsewhere.
+     */
+    var fillWidth = false
+        set(v) { if (v != field) { field = v; if (v) aim = true; invalidate() } }
+    private var aim = false
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         alive = true
@@ -350,13 +358,22 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private val badgeBox = RectF()
 
     private fun layout(b: Bitmap) {
-        val s = min(width.toFloat() / b.width, height.toFloat() / b.height) * zoom
+        val across = width.toFloat() / b.width
+        val s = (if (fillWidth) across else min(across, height.toFloat() / b.height)) * zoom
         val w = b.width * s; val h = b.height * s
+        if (aim) {
+            aim = false
+            val (cx, cy) = cur
+            if (cx in 0f..1f && cy in 0f..1f && (cx < 1f || cy < 1f)) { panX = w * (.5f - cx); panY = h * (.5f - cy) }
+        }
         val mx = maxOf(0f, (w - width) / 2); val my = maxOf(0f, (h - height) / 2)
         panX = panX.coerceIn(-mx, mx); panY = panY.coerceIn(-my, my)
         val l = (width - w) / 2 + panX; val t = (height - h) / 2 + panY
         fit.set(l, t, l + w, t + h)
     }
+
+    /** Part of the picture is out of view, so a drag moves the picture instead of the pointer. */
+    private fun cropped() = fit.width() > width + 1 || fit.height() > height + 1
 
     private var x0 = 0f; private var y0 = 0f; private var lx = 0f; private var ly = 0f
     private var t0 = 0L
@@ -404,14 +421,14 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
                         zoom = z
                     }
                     span = s
-                    if (zoom > 1.02f) { panX += lx - px; panY += ly - py }
+                    if (cropped()) { panX += lx - px; panY += ly - py }
                     else hub.scroll(-(lx - px) * 1.4f, (ly - py) * 1.4f * if (hub.natural) 1 else -1)
                     invalidate()
                 }
                 !multi -> {
                     if (!moved && hypot(e.x - x0, e.y - y0) > slop) { moved = true; removeCallbacks(hold); lx = e.x; ly = e.y }
                     if (moved) {
-                        if (zoom > 1.02f) { panX += e.x - lx; panY += e.y - ly; invalidate() } else point(e.x, e.y)
+                        if (cropped()) { panX += e.x - lx; panY += e.y - ly; invalidate() } else point(e.x, e.y)
                         lx = e.x; ly = e.y
                     }
                 }

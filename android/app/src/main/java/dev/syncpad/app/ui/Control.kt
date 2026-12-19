@@ -1,12 +1,14 @@
 package dev.syncpad.app.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.HandlerThread
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -38,14 +40,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -58,61 +65,85 @@ private val Lead = RoundedCornerShape(24.dp, 8.dp, 8.dp, 24.dp)
 private val Mid = RoundedCornerShape(8.dp)
 private val Trail = RoundedCornerShape(8.dp, 24.dp, 24.dp, 8.dp)
 
+/** The phone's keyboard and the extra keys, the same wherever they are offered. */
+private class Typing(val shell: Shell, keyboard: MutableState<Boolean>, extras: MutableState<Boolean>, before: MutableState<Boolean>) {
+    var keyboard by keyboard; private set
+    var extras by extras; private set
+    private var extrasBefore by before
+    val mods = mutableStateListOf<String>()
+    var catcher: KeyCatcher? = null
+
+    fun press(k: String) {
+        if (mods.isEmpty()) shell.hub.combo(k) else { shell.hub.combo(*(mods + k).toTypedArray()); mods.clear() }
+    }
+
+    fun type(s: String) {
+        if (mods.isNotEmpty() && s.length == 1) press(s.lowercase()) else shell.hub.text(s)
+    }
+
+    fun toggleExtras() {
+        shell.haptic(8)
+        extras = !extras
+        extrasBefore = extras
+    }
+
+    fun toggleKeyboard() {
+        shell.haptic(8)
+        if (keyboard) closed() else { keyboard = true; extrasBefore = extras; extras = true }
+        catcher?.show(keyboard)
+    }
+
+    /** The extra keys come up with the keyboard, and go back to how they were after it. */
+    fun closed() { keyboard = false; extras = extrasBefore }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PadPage(shell: Shell) {
-    val hub = shell.hub
-    var keyboard by rememberSaveable { mutableStateOf(false) }
-    var extras by rememberSaveable { mutableStateOf(false) }
-    var extrasBefore by rememberSaveable { mutableStateOf(false) }
-    val mods = remember { mutableStateListOf<String>() }
-    val catcher = remember { arrayOfNulls<KeyCatcher>(1) }
+private fun rememberTyping(shell: Shell): Typing {
+    val keyboard = rememberSaveable { mutableStateOf(false) }
+    val extras = rememberSaveable { mutableStateOf(false) }
+    val before = rememberSaveable { mutableStateOf(false) }
+    val t = remember { Typing(shell, keyboard, extras, before) }
     val ime = WindowInsets.isImeVisible
     var wasUp by remember { mutableStateOf(false) }
     // Back closes the phone keyboard without telling us, so follow it.
-    LaunchedEffect(ime) { if (wasUp && !ime && keyboard) { keyboard = false; extras = extrasBefore }; wasUp = ime }
+    LaunchedEffect(ime) { if (wasUp && !ime && t.keyboard) t.closed(); wasUp = ime }
+    DisposableEffect(Unit) { onDispose { t.catcher?.show(false) } }
+    return t
+}
 
-    fun press(k: String) {
-        if (mods.isEmpty()) hub.combo(k) else { hub.combo(*(mods + k).toTypedArray()); mods.clear() }
-    }
-    fun type(s: String) {
-        if (mods.isNotEmpty() && s.length == 1) press(s.lowercase()) else hub.text(s)
-    }
+/** Takes what is typed on the phone's keyboard. Nothing to see. */
+@Composable
+private fun Catcher(t: Typing) = AndroidView({ c -> KeyCatcher(c, t::type, t::press).also { t.catcher = it } }, Modifier.size(1.dp))
 
+private val Grow = expandVertically(tween(160)) + fadeIn(tween(160))
+private val Shrink = shrinkVertically(tween(120)) + fadeOut(tween(90))
+
+@Composable
+fun PadPage(shell: Shell) {
+    val hub = shell.hub
+    val t = rememberTyping(shell)
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AnimatedVisibility(hub.laptopLocked && !keyboard, enter = expandVertically(tween(180)) + fadeIn(tween(180)), exit = shrinkVertically(tween(140)) + fadeOut(tween(100))) {
+        AnimatedVisibility(hub.laptopLocked && !t.keyboard, enter = expandVertically(tween(180)) + fadeIn(tween(180)), exit = shrinkVertically(tween(140)) + fadeOut(tween(100))) {
             LockedBar(shell)
         }
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(S1)) {
             PadSurface(shell, Modifier.fillMaxSize())
-            AndroidView({ c -> KeyCatcher(c, ::type, ::press).also { catcher[0] = it } }, Modifier.size(1.dp))
+            Catcher(t)
             androidx.compose.animation.AnimatedVisibility(hub.padHint, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
                 Text("Swipe to move. Tap to click.\nTwo fingers scroll.\nTap, then drag to select.", color = Dim, fontSize = 16.sp,
                     lineHeight = 25.sp, textAlign = TextAlign.Center)
             }
         }
-        AnimatedVisibility(extras, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(120)) + fadeOut(tween(90))) {
-            KeyRows(mods, ::press)
-        }
-        Row(Modifier.fillMaxWidth().height(if (keyboard) 54.dp else 72.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        AnimatedVisibility(t.extras, enter = Grow, exit = Shrink) { KeyRows(t.mods, t::press) }
+        Row(Modifier.fillMaxWidth().height(if (t.keyboard) 54.dp else 72.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             MouseKey(shell, "Left click", 0, Modifier.weight(1.5f), Lead)
             MouseKey(shell, "Middle click", 2, Modifier.weight(.55f), Mid)
             MouseKey(shell, "Right click", 1, Modifier.weight(1.5f), Mid)
-            Key("Extra keys", Modifier.weight(.8f).fillMaxHeight(), text = "Keys", lit = extras, shape = Mid, size = 14) {
-                shell.haptic(8)
-                extras = !extras
-                extrasBefore = extras
-            }
-            Key("Keyboard", Modifier.weight(.8f).fillMaxHeight(), Icons.Rounded.Keyboard, lit = keyboard, shape = Trail) {
-                shell.haptic(8)
-                keyboard = !keyboard
-                // The extra keys come up with the keyboard, and go back to how they were after it.
-                if (keyboard) { extrasBefore = extras; extras = true } else extras = extrasBefore
-                catcher[0]?.show(keyboard)
-            }
+            Key("Extra keys", Modifier.weight(.8f).fillMaxHeight(), text = "Keys", lit = t.extras, shape = Mid, size = 14) { t.toggleExtras() }
+            Key("Keyboard", Modifier.weight(.8f).fillMaxHeight(), Icons.Rounded.Keyboard, lit = t.keyboard, shape = Trail) { t.toggleKeyboard() }
         }
     }
-    DisposableEffect(Unit) { onDispose { catcher[0]?.show(false) } }
 }
 
 @Composable
@@ -142,6 +173,9 @@ private fun MouseKey(shell: Shell, label: String, b: Int, modifier: Modifier, sh
         Box(Modifier.align(Alignment.Center).size(if (b == 2) 5.dp else 26.dp, if (b == 2) 18.dp else 5.dp).clip(CircleShape).background(S3))
     }
 
+private val More = listOf("home" to "Home", "end" to "End", "pageup" to "PgUp", "pagedown" to "PgDn", "insert" to "Ins", "delete" to "Del",
+    "printscreen" to "PrtSc", "menu" to "Menu")
+
 @Composable
 private fun KeyRows(mods: MutableList<String>, press: (String) -> Unit) {
     var fn by rememberSaveable { mutableStateOf(false) }
@@ -149,8 +183,7 @@ private fun KeyRows(mods: MutableList<String>, press: (String) -> Unit) {
     val gap = Arrangement.spacedBy(5.dp)
     Column(verticalArrangement = gap) {
         Row(Modifier.clip(R12).horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
-            val keys = if (fn) (1..12).map { "f$it" to "F$it" } else listOf("home" to "Home", "end" to "End", "pageup" to "PgUp",
-                "pagedown" to "PgDn", "insert" to "Ins", "delete" to "Del", "printscreen" to "PrtSc", "menu" to "Menu")
+            val keys = if (fn) (1..12).map { "f$it" to "F$it" } else More
             keys.forEach { (k, l) ->
                 Box(Modifier.tap(R12, color = S1) { press(k) }.height(44.dp).widthIn(min = 56.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                     Text(l, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -173,6 +206,32 @@ private fun KeyRows(mods: MutableList<String>, press: (String) -> Unit) {
             Key("Enter", h.weight(1.4f), Icons.AutoMirrored.Rounded.KeyboardReturn, shape = R12, iconSize = 20) { press("enter") }
         }
     }
+}
+
+private val Arrows = listOf(Triple("left", "Left arrow", Icons.AutoMirrored.Rounded.ArrowBack), Triple("up", "Up arrow", Icons.Rounded.ArrowUpward),
+    Triple("down", "Down arrow", Icons.Rounded.ArrowDownward), Triple("right", "Right arrow", Icons.AutoMirrored.Rounded.ArrowForward))
+
+/** The same keys in one low row, for a phone held sideways: the rest slide in from the side. */
+@Composable
+private fun KeyStrip(t: Typing, modifier: Modifier) = Row(modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    val gap = Arrangement.spacedBy(5.dp)
+    Row(Modifier.weight(1f).clip(R12).horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
+        @Composable fun tapKey(label: String, lit: Boolean = false, onTap: () -> Unit) =
+            Box(Modifier.tap(R12, color = if (lit) Accent else S1, onTap = onTap).height(42.dp).widthIn(min = 48.dp).padding(horizontal = 10.dp)
+                .semantics { contentDescription = label; selected = lit }, contentAlignment = Alignment.Center) {
+                Text(label, color = if (lit) OnAccent else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        tapKey("Esc") { t.press("esc") }
+        tapKey("Tab") { t.press("tab") }
+        listOf("ctrl" to "Ctrl", "alt" to "Alt", "shift" to "Shift", "win" to "Win").forEach { (k, l) -> tapKey(l, k in t.mods) { if (!t.mods.remove(k)) t.mods.add(k) } }
+        Arrows.forEach { (k, l, i) ->
+            Box(Modifier.tap(R12) { t.press(k) }.size(46.dp, 42.dp).semantics { contentDescription = l }, contentAlignment = Alignment.Center) { Icon(i, null, tint = Ink, modifier = Modifier.size(20.dp)) }
+        }
+        tapKey("Enter") { t.press("enter") }
+        (More + (1..12).map { "f$it" to "F$it" }).forEach { (k, l) -> tapKey(l) { t.press(k) } }
+    }
+    // With the keyboard up the tools are gone, so the way to close it is here.
+    if (t.keyboard) Key("Keyboard", Modifier.size(52.dp, 42.dp), Icons.Rounded.KeyboardHide, lit = true, shape = R12) { t.toggleKeyboard() }
 }
 
 // ---- air mouse and slides
@@ -290,30 +349,80 @@ private fun ColumnScope.Slides(shell: Shell, works: Boolean, aiming: Boolean, ai
 
 // ---- laptop screen
 
+/**
+ * The laptop's screen. [full] means every bar is gone and the picture has the whole display; the tools then
+ * float over it, and can be folded away into a small handle.
+ */
 @Composable
-fun ScreenPage(shell: Shell) {
+fun ScreenPage(shell: Shell, full: Boolean = false, setFull: (Boolean) -> Unit = {}) {
     val view = remember { arrayOfNulls<ScreenView>(1) }
+    val t = rememberTyping(shell)
+    val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var monitors by remember { mutableIntStateOf(1) }
     var monitor by remember { mutableIntStateOf(0) }
     var sharp by remember { mutableStateOf(false) }
     var hint by rememberSaveable { mutableStateOf(true) }
     var wide by rememberSaveable { mutableStateOf(false) }
+    var folded by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(wide) { shell.landscape(wide); onDispose { shell.landscape(false) } }
-    Box(Modifier.fillMaxSize()) {
-        AndroidView({ c ->
-            ScreenView(c, shell.hub, shell::haptic).also { v -> view[0] = v; v.onMonitors = { monitors = it }; v.onTouch = { hint = false } }
-        }, Modifier.fillMaxSize().clip(R24))
-        AnimatedVisibility(hint && !wide, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
-            Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = Dim, fontSize = 14.sp, lineHeight = 21.sp,
-                textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp, start = 24.dp, end = 24.dp))
-        }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).clip(R24).background(S1).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Key("Rotate", Modifier.size(64.dp, 48.dp), Icons.Rounded.ScreenRotation, lit = wide) { wide = !wide }
-            Key("Sharper picture", Modifier.size(64.dp, 48.dp), Icons.Rounded.HighQuality, lit = sharp) { sharp = !sharp; view[0]?.quality = if (sharp) 85 else 60 }
-            if (monitors > 1) Key("Monitor ${monitor + 1}", Modifier.size(112.dp, 48.dp), size = 14) { monitor = (monitor + 1) % monitors; view[0]?.monitor = monitor }
+    BackHandler(full || wide) { if (wide) wide = false else setFull(false) }
+
+    val side = awayFromCamera()
+    val tools = buildList<@Composable (Modifier) -> Unit> {
+        if (full) add { Key("Hide tools", it, if (!sideways) Icons.Rounded.ExpandMore else if (side == Alignment.CenterEnd) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft, shape = R12) { shell.haptic(8); folded = true } }
+        add { Key(if (full) "Show bars" else "Full screen", it, if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, lit = full, shape = R12) { shell.haptic(8); folded = false; setFull(!full) } }
+        add { Key("Rotate", it, Icons.Rounded.ScreenRotation, lit = wide, shape = R12) { shell.haptic(8); wide = !wide } }
+        add { Key("Keyboard", it, Icons.Rounded.Keyboard, lit = t.keyboard, shape = R12) { t.toggleKeyboard() } }
+        add { Key("Extra keys", it, text = "Keys", lit = t.extras, shape = R12, size = 14) { t.toggleExtras() } }
+        add { Key("Sharper picture", it, Icons.Rounded.HighQuality, lit = sharp, shape = R12) { shell.haptic(8); sharp = !sharp; view[0]?.quality = if (sharp) 85 else 60 } }
+        if (monitors > 1) add { Key("Monitor ${monitor + 1}", it, text = "${monitor + 1}/$monitors", shape = R12, size = 14) { shell.haptic(8); monitor = (monitor + 1) % monitors; view[0]?.monitor = monitor } }
+    }
+    val bar: @Composable (Modifier) -> Unit = { m ->
+        Row(m.widthIn(max = 440.dp).fillMaxWidth().clip(R18).background(S1.copy(alpha = if (full) .86f else 1f)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            tools.forEach { it(Modifier.weight(1f).height(46.dp)) }
         }
     }
+    val floating = full && !t.keyboard
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView({ c ->
+                ScreenView(c, shell.hub, shell::haptic).also { v -> view[0] = v; v.onMonitors = { monitors = it }; v.onTouch = { hint = false } }
+            }, Modifier.fillMaxSize().clip(if (full) RectangleShape else R24), update = { it.fillWidth = sideways && t.keyboard })
+            Catcher(t)
+            androidx.compose.animation.AnimatedVisibility(hint && !sideways, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+                Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = Dim, fontSize = 14.sp, lineHeight = 21.sp,
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 46.dp, start = 24.dp, end = 24.dp))
+            }
+            if (full && folded && !t.keyboard) Handle(sideways, side) { shell.haptic(8); folded = false }
+            else if (sideways) {
+                // Beside the picture: a laptop's screen is less wide than a phone on its side, so this covers little or nothing.
+                if (!t.keyboard) Column(Modifier.align(side).padding(horizontal = 6.dp).clip(R18).background(S1.copy(alpha = .86f)).padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) { tools.forEach { it(Modifier.weight(1f, false).size(52.dp, 46.dp)) } }
+            } else if (floating) bar(Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        }
+        AnimatedVisibility(t.extras, enter = Grow, exit = Shrink) {
+            if (sideways) KeyStrip(t, Modifier.background(Bg).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).padding(horizontal = 8.dp))
+            else Box(Modifier.background(Bg).padding(horizontal = 12.dp, vertical = 4.dp)) { KeyRows(t.mods, t::press) }
+        }
+        if (!sideways && !floating) bar(Modifier.align(Alignment.CenterHorizontally).padding(start = 12.dp, end = 12.dp, top = 6.dp))
+    }
 }
+
+/** The long side of a sideways phone without the camera, so the tools never sit under it. */
+@Composable
+private fun awayFromCamera(): Alignment {
+    val d = LocalDensity.current
+    val cut = WindowInsets.displayCutout
+    return if (cut.getRight(d, LayoutDirection.Ltr) > cut.getLeft(d, LayoutDirection.Ltr)) Alignment.CenterStart else Alignment.CenterEnd
+}
+
+/** What is left of folded tools: small, see-through, at the edge. */
+@Composable
+private fun BoxScope.Handle(sideways: Boolean, side: Alignment, open: () -> Unit) =
+    Box(Modifier.align(if (sideways) side else Alignment.BottomEnd).padding(6.dp).size(44.dp).tap(CircleShape, color = S1.copy(alpha = .7f), onTap = open)
+        .semantics { contentDescription = "Show tools" }, contentAlignment = Alignment.Center) {
+        Icon(if (!sideways) Icons.Rounded.ExpandLess else if (side == Alignment.CenterEnd) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight, null, tint = Ink, modifier = Modifier.size(24.dp))
+    }
 
 // ---- media
 

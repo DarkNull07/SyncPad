@@ -1,5 +1,6 @@
 package dev.syncpad.app.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -11,8 +12,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -49,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +81,8 @@ interface Shell {
     fun confirm(reason: String, then: () -> Unit) {}
     /** Opens Android's page for letting SyncPad install its own updates. */
     fun allowInstalls() {}
+    /** Hides Android's status and navigation bars; a swipe from the edge shows them for a moment. */
+    fun immersive(on: Boolean) {}
 }
 
 enum class Tab(val label: String, val icon: ImageVector) {
@@ -96,6 +102,13 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
     val full = sub == "gamepad"
     var choosing by remember { mutableStateOf(false) }
     val ime = WindowInsets.isImeVisible
+    // The laptop's screen can have the whole display. Sideways it does from the start: there is no height to spare.
+    val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var fullTall by rememberSaveable { mutableStateOf(false) }
+    var fullWide by rememberSaveable { mutableStateOf(true) }
+    val fullScreen = if (sideways) fullWide else fullTall
+    val bare = tab == Tab.SCREEN && sub == null && paired && (fullScreen || sideways && ime)
+    DisposableEffect(bare) { shell.immersive(bare); onDispose { if (bare) shell.immersive(false) } }
     // Once per connection, and only if it lasts: a passing hiccup is not news.
     LaunchedEffect(hub.status.phase, hub.status.unsteady, hub.usingBt) {
         if (hub.status.phase == Phase.CONNECTED && hub.status.unsteady && !hub.usingBt && !hub.toldUnsteady) {
@@ -110,7 +123,9 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
     if (sub != null) BackHandler { sub = null }
     Box(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
-            if (!full) Header(hub, sub?.let { Titles[it] }, { sub = null }) { choosing = true }
+            if (!full) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
+                Header(hub, sub?.let { Titles[it] }, { sub = null }) { choosing = true }
+            }
             // Keyed on what is shown. Fades are short: switching must feel instant.
             AnimatedContent(sub ?: if (!paired && tab != Tab.MORE) "welcome" else tab.name, Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = { fadeIn(tween(130)) togetherWith fadeOut(tween(70)) }, label = "page") { page ->
@@ -125,12 +140,14 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     "speed" -> SpeedPage(hub)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)
-                    Tab.SCREEN.name -> ScreenPage(shell)
+                    Tab.SCREEN.name -> ScreenPage(shell, fullScreen) { if (sideways) fullWide = it else fullTall = it }
                     Tab.DECK.name -> DeckPage(shell)
                     else -> MorePage(shell) { sub = it }
                 }
             }
-            if (!full && !ime) Dock(tab) { tab = it; sub = null }
+            if (!full && !ime) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
+                Dock(tab) { tab = it; sub = null }
+            }
         }
         AnimatedVisibility(choosing, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
             Box(Modifier.fillMaxSize().background(Bg.copy(alpha = .7f)).clickable(remember { MutableInteractionSource() }, null) { choosing = false })
