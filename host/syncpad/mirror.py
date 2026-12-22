@@ -698,6 +698,13 @@ class Mirror:
         if s:
             s.send(t="mirror", a="stop")
 
+    def ask(self):
+        """The person here would like to control the phone, whose own switch is off: the phone asks its person."""
+        with self.lock:
+            live = self.live
+        if live:
+            live.tell({"t": "ask"})
+
     def setup(self):
         """Starts the helper on a phone that hangs on a cable, so that it can be controlled."""
         with self.lock:

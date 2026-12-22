@@ -177,6 +177,7 @@ Laptop to phone, frames up to 64 KiB:
 | `{"t":"key","k","m"}` | a key name with any of ctrl, shift, alt |
 | `{"t":"sync"}` | send a key picture, also when nothing changes |
 | `{"t":"pause","v"}` | true: nobody is looking; after false comes a `sync` |
+| `{"t":"ask"}` | `control` is `off` and the laptop's person would like it on: the phone asks its own person |
 | `{"t":"stop"}` | the end |
 
 The phone ignores all input unless its own switch for it is on. The laptop ends the session when the phone's control

@@ -16,6 +16,7 @@ import dev.syncpad.app.R
 object Notes {
     const val LIVE = 1
     const val ASK = 2
+    const val CONTROL = 3
 
     private fun channel(ctx: Context, id: String, name: String, importance: Int) =
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(id, name, importance).apply { setShowBadge(false) })
@@ -41,6 +42,22 @@ object Notes {
             .setContentIntent(open(ctx)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build()
         runCatching { NotificationManagerCompat.from(ctx).notify(ASK, n) }
     }
+
+    /** The laptop would like to touch and type here. */
+    @SuppressLint("MissingPermission")
+    fun control(ctx: Context, laptop: String) {
+        channel(ctx, "asking", "Laptop asks to see the screen", NotificationManager.IMPORTANCE_HIGH)
+        fun answer(code: Int, action: String) = PendingIntent.getService(ctx, code, Intent(ctx, MirrorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(ctx, "asking").setSmallIcon(R.drawable.ic_note)
+            .setContentTitle("Let $laptop control this phone?").setContentText("It can tap, type and open anything while the screen is shared.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("It can tap, type and open anything while the screen is shared."))
+            .setContentIntent(open(ctx)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(NotificationCompat.Action.Builder(0, "Allow", answer(2, MirrorService.ALLOW)).setAuthenticationRequired(true).build())
+            .addAction(0, "Not now", answer(3, MirrorService.REFUSE)).build()
+        runCatching { NotificationManagerCompat.from(ctx).notify(CONTROL, n) }
+    }
+
+    fun uncontrol(ctx: Context) { runCatching { NotificationManagerCompat.from(ctx).cancel(CONTROL) } }
 
     fun unask(ctx: Context) { runCatching { NotificationManagerCompat.from(ctx).cancel(ASK) } }
 }

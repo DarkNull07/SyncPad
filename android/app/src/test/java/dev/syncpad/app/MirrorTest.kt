@@ -216,7 +216,7 @@ class MirrorTest {
         assertEquals(1, laptop.hellos.last().getInt("mirror"))
         var on = false
         val c = FakeControl(); val p = Pictures(); val ends = CopyOnWriteArrayList<String>()
-        val cast = Cast(line, p, Hands({ on }, { c }), Wish("0a0b0c0d"), onEnd = { ends += it }).also { it.start() }
+        val cast = Cast(line, p, Hands({ on }, { c }), Wish("0a0b0c0d"), onEnd = { ends += it }, onAsk = { ends += "asked" }).also { it.start() }
         val v = laptop.view()
         val first = JSONObject(String(v.got.take()))
         assertEquals(listOf("mirror", "0a0b0c0d", 864, 1920, "off"), listOf("t", "rid", "w", "h", "control").map { first.get(it) })
@@ -227,6 +227,7 @@ class MirrorTest {
         v.ch.send(touch); v.ch.send(Wire.unhex("1200000001")); v.json("""{"t":"sync"}"""); v.json("""{"t":"pause","v":true}""")
         await("orders") { "pause true" in p.did }
         assertTrue("ack 1" in p.did && "key" in p.did); assertTrue("the switch is off", c.did.isEmpty())
+        v.json("""{"t":"ask"}"""); await("asked for control") { ends.remove("asked") }
         on = true; cast.poke()
         assertEquals("addon", v.said("control").getString("v"))
         v.ch.send(touch)

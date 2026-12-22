@@ -322,7 +322,7 @@ window.MirrorPage = (() => {
   }
   /* clicked, but this is only for looking: point to the card that says how to change that */
   function hint() { const c = U.cards.querySelector('.mctl'); if (!c || c.classList.contains('nudge')) return; c.classList.add('nudge'); setTimeout(() => c.classList.remove('nudge'), 700);
-    if (expanded) H.toast(D.control === 'off' ? 'View only. Turn on “Let my laptop control this phone” on the phone.' : 'View only. Set up control first.'); }
+    if (expanded) H.toast(D.control === 'off' ? 'View only. Press Ask the phone first.' : 'View only. Set up control first.'); }
 
   /* ================================================================ what is on the page */
   const start = () => call('mirror_start'), stop = () => call('mirror_stop');
@@ -359,7 +359,7 @@ window.MirrorPage = (() => {
     if (live) html += card('Right now', `<span class="mdot"></span>Live`, `<div class="m" data-line></div>`);
     if (c === 'none' && ['ready', 'live', 'stopped'].includes(D.state)) html += card('Control', 'Set up control', `<div class="mway"><b>With the cable</b><small>Feels best. Needs USB debugging, once after each phone restart.</small><button class="btn sm primary" data-do="setup">Set up over the cable</button></div>
       <div class="mway"><b>Without a cable</b><small>In SyncPad on the phone: More, Share screen, install the SyncPad Control add-on.</small></div>`, 'mctl');
-    else if (c === 'off' && live) html += card('Control', 'View only', '<div class="m">On the phone turn on: <b>Let my laptop control this phone</b>.</div>', 'mctl');
+    else if (c === 'off' && live) html += card('Control', 'View only', '<div class="m">To click and type here, allow it on the phone once.</div><button class="btn sm primary" data-do="ask">Ask the phone</button><div class="m masked" hidden>Look at the phone and tap <b>Allow</b>. No question there? Open SyncPad on the phone, then <b>More</b>, <b>Share screen</b>, and turn on <b>Let my laptop control this phone</b>.</div>', 'mctl');
     else if (live && drives()) html += card('Control', 'Use it like a touchscreen', `<div class="m mkeys"><span>Click, hold and drag</span><i>Tap, press, swipe</i><span>Right button</span><i>Back</i><span>Middle button</span><i>Home</i><span>Wheel</span><i>Scroll</i><span>Keyboard</span><i>Types on the phone</i></div>`);
     else if (!live && D.state !== 'none') html += card('How', 'Start here, agree on the phone', '<div class="m">Nothing is shown until you tap Start in Android’s own question. You can stop from either side.</div>');
     return html + '<p class="note mnote">Protected apps, such as banking and passwords, stay black.</p>';
@@ -419,6 +419,7 @@ window.MirrorPage = (() => {
       if (b.dataset.nav) nav(b.dataset.nav); else if ('expand' in b.dataset) expand(!expanded);
       else if (b.dataset.do === 'pair') window.SP && window.SP.go && window.SP.go('phones');
       else if (b.dataset.do === 'start') start(); else if (b.dataset.do === 'stop') stop(); else if (b.dataset.do === 'setup') call('mirror_setup');
+      else if (b.dataset.do === 'ask') { H.api('mirror_ask'); b.textContent = 'Ask again'; b.parentElement.querySelector('.masked').hidden = false; }
     });
     const on = (t, n, f, o) => { t.addEventListener(n, f, o); U.off.push(() => t.removeEventListener(n, f, o)); };
     on(window, 'blur', release); on(document, 'visibilitychange', watchPause);

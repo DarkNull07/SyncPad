@@ -52,6 +52,8 @@ class Cast(
     /** Once, when it is over by itself: "user" (the laptop stopped it), "replaced" (it shows something else now) or "error". */
     private val onEnd: (String) -> Unit = {},
     private val patience: Double = 30.0,
+    /** The laptop would like to control this phone, but may only look. */
+    private val onAsk: () -> Unit = {},
 ) {
     @Volatile private var over = false
     @Volatile private var moving = false
@@ -132,6 +134,7 @@ class Cast(
                     "sync" -> source.key()
                     "pause" -> source.pause(o.m.optBoolean("v"))
                     "stop" -> { end("user"); return true }
+                    "ask" -> onAsk()
                     else -> act { hands.json(o.m) }
                 }
                 null -> {}

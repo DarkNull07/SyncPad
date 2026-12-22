@@ -533,3 +533,14 @@ def test_real_pictures_and_priority(srv):
     p.show(True, data=data)
     flags, n, got = page.picture()
     assert flags == 1 and [t for t, _, _ in video.nals(got)] == [t for t, _, _ in video.nals(data)] and got == video.tidy_sps(data)
+
+
+def test_asking_the_phone_for_control(srv):
+    srv.mirror.ask()                                     # nothing is shown: nothing happens
+    home, screen, st = begin(srv)
+    srv.mirror.ask()
+    screen.expect({"t": "ask"})
+    screen.send(t="control", v="shell")
+    assert until(lambda: srv.mirror.state()["control"] == "shell")
+    screen.close()
+    home.close()

@@ -24,6 +24,11 @@ class MirrorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ALLOW || intent?.action == REFUSE) {
+            mirror.allowControl(intent.action == ALLOW)
+            if (!mirror.sharing) stopSelf()
+            return START_NOT_STICKY
+        }
         try {
             // Android 14 wants this order: the service in front with its type first, then the projection.
             ServiceCompat.startForeground(this, Notes.LIVE, Notes.live(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -48,6 +53,8 @@ class MirrorService : Service() {
 
     companion object {
         const val STOP = "dev.syncpad.app.STOP_SHARING"
+        const val ALLOW = "dev.syncpad.app.ALLOW_CONTROL"
+        const val REFUSE = "dev.syncpad.app.REFUSE_CONTROL"
         private const val CODE = "code"
         private const val DATA = "data"
 

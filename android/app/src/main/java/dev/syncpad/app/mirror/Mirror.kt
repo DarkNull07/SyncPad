@@ -1,5 +1,6 @@
 package dev.syncpad.app.mirror
 
+import android.os.SystemClock
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -56,6 +57,25 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
 
     private fun tell(state: String, why: String? = null) =
         hub.link.json(JSONObject().put("t", "mirror").put("state", state).put("rid", wish.rid).apply { if (why != null) put("why", why) })
+
+    // ---- control
+    /** The laptop asks to control this phone; the person has not answered yet. */
+    var wantsControl by mutableStateOf(false); private set
+    private var refusedAt = 0L
+
+    private fun askControl() {
+        if (hub.mirrorControl || wantsControl || SystemClock.elapsedRealtime() - refusedAt < 10_000) return
+        wantsControl = true
+        if (!hub.inFront) Notes.control(ctx, hub.laptopName)
+    }
+
+    /** The person's answer, from the question in SyncPad or the one in the notification. */
+    fun allowControl(yes: Boolean) {
+        if (!wantsControl) return
+        wantsControl = false
+        Notes.uncontrol(ctx)
+        if (yes) hub.mirrorControl = true else refusedAt = SystemClock.elapsedRealtime()
+    }
 
     // ---- asking
     /** From the laptop, on the control channel. */
@@ -132,7 +152,8 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         val hands = Hands({ hub.mirrorControl }, { if (from.partial) null else Controls.best() })
         cast = Cast(line, from, hands, wish,
             onLive = { on -> main.post { if (projection === p) stage(if (on) Stage.LIVE else Stage.STARTING) } },
-            onEnd = { why -> main.post { if (projection === p) stop(why) } }).also { it.start() }
+            onEnd = { why -> main.post { if (projection === p) stop(why) } },
+            onAsk = { main.post { if (projection === p) askControl() } }).also { it.start() }
         awake.run()
     }
 
@@ -166,6 +187,7 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         stage(Stage.OFF)
         main.removeCallbacks(tooLate); main.removeCallbacks(awake)
         Notes.unask(ctx)
+        wantsControl = false; Notes.uncontrol(ctx)
         tell(if (why == "error") "error" else "stopped", why)
         runCatching { if (wake.isHeld) wake.release() }
         if (why == "error") hub.notice = "Screen sharing stopped"

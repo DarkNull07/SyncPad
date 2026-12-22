@@ -396,6 +396,9 @@ class Api:
     def mirror_stop(self):
         self._app.mirror.stop()
 
+    def mirror_ask(self):
+        self._app.mirror.ask()
+
     def mirror_setup(self):
         self._app.mirror.setup()                   # returns at once; adb takes seconds
 
