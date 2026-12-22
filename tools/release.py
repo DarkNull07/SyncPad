@@ -6,11 +6,11 @@
 
 With --ci (the usual way): bumps the version in both apps and the changelog,
 runs the laptop tests, commits, tags v0.3.0 and pushes. GitHub Actions then
-builds, signs, checks and publishes both downloads and updates the website, so
+builds, signs, checks and publishes the downloads and updates the website, so
 nothing is built on this computer. See .github/workflows/release.yml.
 
 Without it, everything happens here instead: the same bump, then every test,
-both downloads built, signed and checked, the website updated, and a commit.
+the downloads built, signed and checked, the website updated, and a commit.
 That publishes nothing; --publish then pushes, releases and checks the live site.
 
 --build is what the workflow runs: it builds and checks the version already in
@@ -33,7 +33,11 @@ ROOT = Path(__file__).resolve().parent.parent
 HOST, ANDROID, WEB, OUT = ROOT / "host", ROOT / "android", ROOT / "web", ROOT / "dist" / "release"
 LOCAL = ROOT / "Syncpad executables"
 REPO, SITE = "DarkNull07/SyncPad", "https://syncpad-dark.vercel.app"
-ASSETS = ["SyncPad.exe", "SyncPad.apk", "SyncPad-windows.zip", "SHA256SUMS.txt"]
+ADDON = "SyncPad-Control.apk"            # the optional accessibility app; android/control, always SyncPad's own version
+APPS = ["SyncPad.exe", "SyncPad.apk", ADDON]                            # on the website
+FILES = [*APPS, "SyncPad-windows.zip"]                                  # with a checksum
+ASSETS = [*FILES, "SHA256SUMS.txt"]
+APKS = {"SyncPad.apk": "dev.syncpad.app", ADDON: "dev.syncpad.control"}
 SMARTSCREEN = ("The Windows app is not signed with a paid certificate, so SmartScreen may warn. Check the file against SHA256SUMS.txt, "
                "then choose More info, Run anyway.\n")
 # Anything here must never be published. Checked in the source and inside the downloads.
@@ -104,9 +108,10 @@ def check_downloads():
             if m:
                 die(f"private text inside {name}: {m.group()[:40]!r}")
 
-    with zipfile.ZipFile(OUT / "SyncPad.apk") as z:
-        for n in z.namelist():
-            look(f"SyncPad.apk/{n}", z.read(n), n.endswith(".dex") or n.startswith("res/"))
+    for apk in APKS:
+        with zipfile.ZipFile(OUT / apk) as z:
+            for n in z.namelist():
+                look(f"{apk}/{n}", z.read(n), n.endswith(".dex") or n.startswith("res/"))
     a = CArchiveReader(str(OUT / "SyncPad.exe"))
     for n in a.toc:
         d = a.extract(n)
@@ -125,8 +130,26 @@ def sdk_tool(name):
     return sorted((Path(sdk) / "build-tools").iterdir())[-1] / name
 
 
+def check_apk(name, version):
+    """Signed with the public key, the right app and version. The add-on must not gain a permission, SyncPad must not gain accessibility."""
+    if "CN=SyncPad" not in run(sdk_tool("apksigner.bat"), "verify", "--print-certs", OUT / name):
+        die(f"{name} is not signed with the public key")
+    badge = run(sdk_tool("aapt2.exe"), "dump", "badging", OUT / name)
+    if f"package: name='{APKS[name]}'" not in badge:
+        die(f"{name} is another app")
+    if f"versionName='{version}'" not in badge:
+        die(f"{name} has another version")
+    if name == ADDON:
+        asks = re.findall(r"uses-permission[^:]*: name='([^']+)'", badge)
+        if asks:
+            die(f"{name} asks for {', '.join(asks)}")
+    elif "BIND_ACCESSIBILITY_SERVICE" in run(sdk_tool("aapt2.exe"), "dump", "xmltree", OUT / name, "--file", "AndroidManifest.xml"):
+        die(f"{name} has an accessibility service; that belongs in {ADDON}")
+
+
 def size(n):
-    return f"{(OUT / n).stat().st_size / 1e6:.1f} MB"
+    b = (OUT / n).stat().st_size
+    return f"{b / 1e6:.1f} MB" if b >= 1e6 else f"{b / 1e3:.0f} KB"
 
 
 def sha(n):
@@ -136,15 +159,18 @@ def sha(n):
 def update_site(version, date):
     p = WEB / "index.html"
     s = p.read_text("utf-8")
-    values = {"version": version, "short": ".".join(version.split(".")[:2]), "date": date,
-              "exe-size": size("SyncPad.exe"), "apk-size": size("SyncPad.apk"),
-              "exe-sha": f"{sha('SyncPad.exe')[:12]}…{sha('SyncPad.exe')[-7:]}", "apk-sha": f"{sha('SyncPad.apk')[:12]}…{sha('SyncPad.apk')[-7:]}"}
+    values = {"version": version, "short": ".".join(version.split(".")[:2]), "date": date}
+    files = {"exe": "SyncPad.exe", "apk": "SyncPad.apk", "control": ADDON}
+    if not (OUT / ADDON).exists():            # a release from before the add-on
+        del files["control"]
+    for k, n in files.items():
+        values |= {f"{k}-size": size(n), f"{k}-sha": f"{sha(n)[:12]}…{sha(n)[-7:]}"}
     for k, v in values.items():
         s, n = re.subn(rf'(data-rel="{k}"[^>]*>)[^<]*', lambda m: m.group(1) + v, s)
         if not n:
             die(f"the site has no place for {k}")
-    for k in ("exe", "apk"):
-        s, n = re.subn(rf'data-full="{k}" data-sum="[0-9a-f]*"', f'data-full="{k}" data-sum="{sha("SyncPad." + k)}"', s)
+    for k, name in files.items():
+        s, n = re.subn(rf'data-full="{k}" data-sum="[0-9a-f]*"', f'data-full="{k}" data-sum="{sha(name)}"', s)
         if n != 1:
             die(f"the site has no checksum for {k}")
     # The newest few entries of the changelog, so the site never needs a second list.
@@ -216,24 +242,22 @@ def bump(version, notes):
 
 
 def make(version, date):
-    """Tests, builds, signs and checks both downloads, then puts them on the website."""
+    """Tests, builds, signs and checks the downloads, then puts them on the website."""
     py = HOST / ".venv/Scripts/python.exe"
-    print("phone app")
-    run(ANDROID / "gradlew.bat", "--console=plain", "-Ppublic", ":app:testDebugUnitTest", ":app:assembleRelease", cwd=ANDROID)
+    print("phone apps")
+    run(ANDROID / "gradlew.bat", "--console=plain", "-Ppublic", ":app:testDebugUnitTest", ":control:testDebugUnitTest", ":app:assembleRelease", ":control:assembleRelease", cwd=ANDROID)
     OUT.mkdir(parents=True, exist_ok=True)
     shutil.copy(ANDROID / "app/build/outputs/apk/release/app-release.apk", OUT / "SyncPad.apk")
-    if "CN=SyncPad" not in run(sdk_tool("apksigner.bat"), "verify", "--print-certs", OUT / "SyncPad.apk"):
-        die("the APK is not signed with the public key")
-    badge = run(sdk_tool("aapt2.exe"), "dump", "badging", OUT / "SyncPad.apk")
-    if f"versionName='{version}'" not in badge:
-        die("the APK has another version")
+    shutil.copy(ANDROID / "control/build/outputs/apk/release/control-release.apk", OUT / ADDON)
+    for n in APKS:
+        check_apk(n, version)
     print("laptop app")
     run(py, "build_release.py", cwd=HOST)
-    (OUT / "SHA256SUMS.txt").write_text("".join(f"{sha(n)}  {n}\n" for n in ASSETS[:3]), "utf-8", newline="\n")
+    (OUT / "SHA256SUMS.txt").write_text("".join(f"{sha(n)}  {n}\n" for n in FILES), "utf-8", newline="\n")
     check_downloads()
     defender = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Windows Defender/MpCmdRun.exe"
     if defender.exists() and not os.environ.get("CI"):          # build machines often run without it
-        for n in ASSETS[:2]:
+        for n in APPS:
             if "no threats" not in run(defender, "-Scan", "-ScanType", "3", "-File", OUT / n, "-DisableRemediation"):
                 die(f"Windows Defender has something to say about {n}")
         print("  Defender: no threats")
@@ -293,10 +317,10 @@ def publish(version):
     check_tree()
     sums = dict(reversed(l.split("  ")) for l in (OUT / "SHA256SUMS.txt").read_text("utf-8").splitlines())
     page = (WEB / "index.html").read_text("utf-8")
-    for n in ASSETS[:3]:
+    for n in FILES:
         if sha(n) != sums.get(n):
             die(f"{n} changed after it was prepared")
-    for n in ASSETS[:2]:
+    for n in APPS:
         if sums[n] not in page:
             die(f"the site has another checksum for {n}")
     notes = re.search(rf"^## {re.escape(version)}, .*?\n\n(.*?)(?=^## |\Z)", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.S | re.M).group(1).strip()
@@ -319,7 +343,7 @@ def publish(version):
         if time.time() > end:
             die("released, but the site has not updated after five minutes")
         time.sleep(6)
-    for n, o in (("SyncPad.exe", "windows"), ("SyncPad.apk", "android")):
+    for n, o in zip(APPS, ("windows", "android", "android-control")):
         with urllib.request.urlopen(f"{SITE}/download/{o}", timeout=120) as r:
             if hashlib.sha256(r.read()).hexdigest() != sums[n]:
                 die(f"the site serves another {n}")

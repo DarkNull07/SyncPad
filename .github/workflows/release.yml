@@ -3,7 +3,7 @@
 #   host/.venv/Scripts/python tools/release.py 0.3.0 "What changed" --ci
 #
 # bumps the version, commits, tags v0.3.0 and pushes; this then runs every test,
-# builds and signs SyncPad.exe, SyncPad.apk and the zip, checks them for private
+# builds and signs SyncPad.exe, both phone apps and the zip, checks them for private
 # text, creates the GitHub release and updates the website's downloads.
 #
 # It is off until the repository variable CI_RELEASES is set to true (Settings, Secrets and
@@ -92,7 +92,7 @@ jobs:
           v="${TAG#v}"
           cd dist/release
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "SyncPad $v" --notes-file notes.md --latest \
-            SyncPad.exe SyncPad.apk SyncPad-windows.zip SHA256SUMS.txt
+            SyncPad.exe SyncPad.apk SyncPad-Control.apk SyncPad-windows.zip SHA256SUMS.txt
 
       - name: Website downloads
         run: |
@@ -114,6 +114,8 @@ jobs:
           done
           curl -sL -o got.exe https://syncpad-dark.vercel.app/download/windows
           curl -sL -o got.apk https://syncpad-dark.vercel.app/download/android
-          sha256sum got.exe got.apk
+          curl -sL -o got-control.apk https://syncpad-dark.vercel.app/download/android-control
+          sha256sum got.exe got.apk got-control.apk
           grep -q "$(sha256sum got.exe | cut -c1-64)" dist/release/SHA256SUMS.txt
           grep -q "$(sha256sum got.apk | cut -c1-64)" dist/release/SHA256SUMS.txt
+          grep -q "$(sha256sum got-control.apk | cut -c1-64)" dist/release/SHA256SUMS.txt

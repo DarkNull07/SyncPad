@@ -43,6 +43,11 @@
       "source": "/download/android",
       "destination": "https://github.com/DarkNull07/SyncPad/releases/latest/download/SyncPad.apk",
       "permanent": false
+    },
+    {
+      "source": "/download/android-control",
+      "destination": "https://github.com/DarkNull07/SyncPad/releases/latest/download/SyncPad-Control.apk",
+      "permanent": false
     }
   ]
 }

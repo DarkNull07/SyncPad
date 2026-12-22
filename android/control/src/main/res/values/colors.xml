@@ -1,0 +1,11 @@
+<resources>
+    <color name="bg">#F4F5F3</color>
+    <color name="card">#FFFFFF</color>
+    <color name="quiet">#E4E7E3</color>
+    <color name="ink">#14171A</color>
+    <color name="dim">#5B6268</color>
+    <color name="lime">#C8F250</color>
+    <color name="on_lime">#12150A</color>
+    <color name="good">#4E7A00</color>
+    <color name="icon_bg">#0D0E10</color>
+</resources>

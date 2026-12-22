@@ -305,7 +305,8 @@ fun MirrorPage(shell: Shell) {
     val m = hub.mirror
     // Whether a way to control works can change in Android's settings or on the laptop, so look now and then.
     var ready by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(Unit) { while (true) { ready = Controls.all.filter { runCatching { it.ready }.getOrDefault(false) }.map { it.kind }.toSet(); delay(1000) } }
+    var addon by remember { mutableStateOf(hub.addon.progress to hub.addon.reason) }
+    LaunchedEffect(Unit) { while (true) { ready = Controls.all.filter { runCatching { it.ready }.getOrDefault(false) }.map { it.kind }.toSet(); addon = hub.addon.progress to hub.addon.reason; delay(if (addon.first != null) 200 else 1000) } }
     Page {
         Card {
             RowItem(when (m.stage) {
@@ -344,9 +345,14 @@ fun MirrorPage(shell: Shell) {
         Card {
             val on = "addon" in ready
             Way("Add-on app", on, "A small separate app that needs no cable. You switch it on in Android's accessibility settings.", Icons.Rounded.Extension)
-            if (!on) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Get it", Modifier.weight(1f)) { shell.installAddon() }
-                Action("Switch on", Modifier.weight(1f)) { shell.openAddonSettings() }
+            if (!on) {
+                val p = addon.first
+                if (hub.addon.installed) Body(addon.second.orEmpty(), modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                    if (hub.addon.needsInstall) Action(when { p == null -> "Get it"; p > 1f -> "Installing"; else -> "Downloading ${(p * 100).toInt()}%" },
+                        Modifier.fillMaxWidth(), enabled = p == null) { shell.installAddon() }
+                    else Action("Switch on", Modifier.fillMaxWidth()) { shell.openAddonSettings() }
+                }
             }
         }
         Section("Good to know")

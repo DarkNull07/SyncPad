@@ -162,6 +162,13 @@ class MainActivity : FragmentActivity(), Shell {
         runCatching { screenAnswer.launch(ask) }.onFailure { hub.mirror.answered(RESULT_CANCELED, null) }
     }
 
+    override fun installAddon() {
+        if (!hub.addon.mayInstall) { hub.notice = "Allow SyncPad to install apps, then tap Get it again"; return allowInstalls() }
+        hub.addon.install { why -> hub.notice = why ?: "SyncPad Control is installed. Now switch it on" }
+    }
+
+    override fun openAddonSettings() { if (!hub.addon.openSetup(this)) hub.addon.openSettings(this) }
+
     /** Android's list of battery exceptions, or App info, which every phone has. */
     override fun openBatterySettings() {
         runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }

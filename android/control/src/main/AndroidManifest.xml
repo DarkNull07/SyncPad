@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No internet permission, and none may be added: tools/release.py checks. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <permission
+        android:name="dev.syncpad.control.permission.DRIVE"
+        android:description="@string/drive_about"
+        android:label="@string/drive"
+        android:protectionLevel="signature" />
+
+    <queries>
+        <package android:name="dev.syncpad.app" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/name"
+        android:theme="@style/Control">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".ControlService"
+            android:exported="true"
+            android:label="@string/name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/control" />
+        </service>
+        <!-- Only SyncPad, signed with the same key, can reach this. It also checks who calls. -->
+        <service
+            android:name=".BridgeService"
+            android:exported="true"
+            android:permission="dev.syncpad.control.permission.DRIVE" />
+    </application>
+</manifest>

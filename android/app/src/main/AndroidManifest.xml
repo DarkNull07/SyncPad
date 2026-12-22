@@ -22,6 +22,9 @@
     <!-- Updating itself from its GitHub release (see SelfUpdate.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- The optional add-on "SyncPad Control": finding it, and passing it taps (control/AddonControl.kt). -->
+    <uses-permission android:name="dev.syncpad.control.permission.DRIVE" />
+    <queries><package android:name="dev.syncpad.control" /></queries>
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />

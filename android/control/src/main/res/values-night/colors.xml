@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg">#0D0E10</color>
+    <color name="card">#191B1E</color>
+    <color name="quiet">#30353B</color>
+    <color name="ink">#F1F3F2</color>
+    <color name="dim">#9AA1A7</color>
+    <color name="good">#C8F250</color>
+</resources>

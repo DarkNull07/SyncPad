@@ -1,5 +1,6 @@
 package dev.syncpad.app
 
+import dev.syncpad.app.control.AddonControl
 import dev.syncpad.app.control.Controls
 import dev.syncpad.app.control.ShellControl
 import android.app.Application
@@ -217,9 +218,10 @@ class Hub(private val ctx: Context) : Sink {
 
     /** This phone's screen on the laptop. */
     val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
+    val addon = AddonControl(ctx)
 
     init {
-        Controls.all = listOf(ShellControl(ctx))        // the ways to control this phone, best first
+        Controls.all = listOf(ShellControl(ctx), addon)        // the ways to control this phone, best first
         link.uid = phoneId()
         link.mode = mode
         link.remote = remote
@@ -280,6 +282,8 @@ class Hub(private val ctx: Context) : Sink {
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
         link.nudge()
         mirror.resumed()
+        addon.refresh()                            // back from Android's settings or its installer
+        addon.forgetInstall()
         if (hidOn || mode == Mode.BT) hidLink.start()
         checkForUpdate()
         // Back from Android's "install unknown apps" page: carry on with the update.

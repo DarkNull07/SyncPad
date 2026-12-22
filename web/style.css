@@ -206,6 +206,9 @@ summary::-webkit-details-marker { display: none; }
 summary::after { content: ""; flex: none; width: 11px; height: 11px; margin-top: .42em; border: solid var(--dim); border-width: 0 2px 2px 0; rotate: 45deg; transition: rotate .3s var(--ease); }
 details[open] summary::after { rotate: 225deg; }
 details p { padding: 0 0 14px; color: #c3c9cc; max-width: 62ch; }
+.pair .extra p { font-size: .94em; }
+.extra .sum { margin-top: 0; padding-top: 0; }
+.sum:has(code:empty) { display: none; }      /* until the first release that has it */
 .sum { font: inherit; font-size: .82em; color: var(--dim); background: none; border: 0; padding: 12px 0; margin-top: auto; cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; text-align: left; }
 .sum code { font-family: ui-monospace, Consolas, monospace; }
 .sum em { font-style: normal; color: var(--ink); text-decoration: underline; text-underline-offset: .2em; text-decoration-color: var(--s3); }
