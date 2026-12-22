@@ -918,8 +918,11 @@ class App:
             self.root.withdraw()
 
     def show(self):
-        self.root.deiconify()
+        if self.root.state() in ("withdrawn", "iconic"):
+            self.root.deiconify()
         self.root.lift()
+        self.root.update_idletasks()
+        ctypes.windll.user32.SetForegroundWindow(int(self.root.frame(), 16))
         self.root.after(400, self.refresh)        # offers a waiting update now that the window is open
 
     def quit(self):

@@ -48,7 +48,12 @@ def main():
             agent.agent()
         return 0
 
-    from syncpad import wire
+    from syncpad import single, wire
+    port = wire.TCP_PORT if a.port is None else a.port
+    windowed = not (a.console or a.dry_run or a.config)
+    if windowed and not a.after_update and single.show_running(port, a.hidden):
+        return 0
+
     from syncpad.config import Config
     from syncpad.server import Server
     from syncpad.usb import Usb
@@ -56,7 +61,6 @@ def main():
     set_dpi_aware()
     full_speed()
 
-    port = wire.TCP_PORT if a.port is None else a.port
     config = Config(a.config)
     server = Server(config, DryInput(echo=True) if a.dry_run else None, port=port,
                     discovery_port=0 if a.local_only else wire.DISCOVERY_PORT,
@@ -70,8 +74,14 @@ def main():
             break
         except OSError:
             time.sleep(0.5)
+    if not started and windowed:
+        for _ in range(20):                 # started twice in a row: the first one is still opening
+            if single.show_running(port, a.hidden):
+                return 0
+            time.sleep(0.25)
     if not started:
-        msg = f"SyncPad is already running, or port {port} is in use."
+        # The usual second start never gets here: it was passed on above.
+        msg = f"SyncPad cannot start: another program, or an older SyncPad, is using port {port}."
         if a.console:
             print(msg)
         else:
@@ -102,6 +112,8 @@ def main():
     usb = Usb(server.port)
     usb.enabled = config.settings["usb"]
     app = App(config, server, usb, hidden=a.hidden)
+    if windowed:
+        single.listen(port, lambda: app.q.put("show"))
     usb.start()
     app.run()
     return 0

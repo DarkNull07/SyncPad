@@ -370,6 +370,15 @@ class Server:
 
     # ---- lifecycle
     def start(self):
+        # "Any port" (0) gives a free TCP number, whose UDP twin Windows may have set aside. Then try the next.
+        for _ in range(0 if self.port else 300):
+            try:
+                return self._start()
+            except PermissionError:
+                pass
+        return self._start()
+
+    def _start(self):
         t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
