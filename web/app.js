@@ -368,6 +368,12 @@
     }, { passive: true });
   }
 
+  // ---- the drawings move only while they can be seen
+  if (!calm) {
+    const io = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle("go", e.isIntersecting)));
+    $$(".pic").forEach((p) => io.observe(p));
+  }
+
   // ---- a deck whose keys run this page
   {
     const HUES = ["#c8f250", "#7fe0c3", "#9db8ff", "#e3b7ff", "#ff9e8a", "#ffd27a"];
