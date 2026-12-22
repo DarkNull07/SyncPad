@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3, 22 December 2026
+
+- Pair two laptops that are not on the same network: one shows a code, you type it on the other
+- Laptops paired by code connect over the internet by themselves afterwards, with no address to type
+- Choose what the other laptop may do right beside the code
+
 ## 0.8.2, 22 December 2026
 
 - A phone that pairs again, also after a reinstall, replaces its old entry instead of showing twice (the phone needs this version too). Phones show when they were last used, and likely old pairings are pointed out
