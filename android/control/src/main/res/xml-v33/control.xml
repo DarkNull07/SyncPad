@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13 and newer: types like a keyboard does, so it never asks to see what is on the screen. No events. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagInputMethodEditor"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/service_about"
+    android:isAccessibilityTool="false"
+    android:settingsActivity="dev.syncpad.control.MainActivity"
+    android:summary="@string/service_summary" />

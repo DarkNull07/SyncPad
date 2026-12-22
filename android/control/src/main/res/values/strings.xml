@@ -1,0 +1,36 @@
+<resources>
+    <string name="name">SyncPad Control</string>
+    <string name="drive">control this phone through SyncPad Control</string>
+    <string name="drive_about">Lets SyncPad pass taps and typing from your own laptop. Only SyncPad itself can have this.</string>
+
+    <string name="service_summary">Your own laptop taps and types on this phone, through SyncPad</string>
+    <string name="service_about">Lets your own laptop tap, scroll and type on this phone, only while SyncPad shares your screen with it.\n\nIt performs the taps, swipes, buttons and typing that SyncPad passes on from your paired laptop. It does not read your screen, stores nothing and has no internet access. Only SyncPad can use it.\n\nYou can turn it off here at any time.</string>
+    <string name="service_about_old">Lets your own laptop tap, scroll and type on this phone, only while SyncPad shares your screen with it.\n\nIt performs the taps, swipes, buttons and typing that SyncPad passes on from your paired laptop. On this Android version, typing needs access to window content: it looks at the text field you are typing in, puts your letters at the cursor, and keeps nothing. It has no internet access. Only SyncPad can use it.\n\nYou can turn it off here at any time.</string>
+
+    <string name="what">Lets your own laptop tap and type on this phone, only while SyncPad shares your screen.</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="on_about">Ready. You can close this and go back to SyncPad.</string>
+    <string name="off_about">Turn on SyncPad Control in Accessibility settings. On some phones it is under Downloaded or Installed apps.</string>
+    <string name="no_app">SyncPad is not on this phone, so this does nothing yet.</string>
+    <string name="other_app">This SyncPad comes from another place than SyncPad Control, so they do not work together. Get both from the same release.</string>
+    <string name="open_settings">Open Accessibility settings</string>
+    <string name="open_syncpad">Open SyncPad</string>
+
+    <string name="stuck">It says \"Restricted setting\"?</string>
+    <string name="stuck_about">Android does this for apps from outside the Play Store. If you want to allow it:</string>
+    <string name="step1">Try to turn on SyncPad Control once and close the message.</string>
+    <string name="step2">Open App info with the button below.</string>
+    <string name="step3">Tap the three dots at the top right, then Allow restricted settings.</string>
+    <string name="step4">Come back and turn on SyncPad Control.</string>
+    <string name="open_info">Open App info</string>
+
+    <string name="does">What it does</string>
+    <string name="does1">Taps, swipes, scrolls, types and presses Back, Home and volume when your laptop does.</string>
+    <string name="does2">Takes orders only from SyncPad on this phone.</string>
+    <string name="does3">Has no internet access and stores nothing.</string>
+    <string name="does3_old">Looks at the text field you type in, to put letters at the cursor. Password fields are left alone on this Android version.</string>
+    <string name="does3_new">Does not read your screen.</string>
+    <string name="stop">To stop it, turn it off in Accessibility settings or uninstall it. SyncPad keeps working without it.</string>
+    <string name="settings_missing">Open Settings and look for Accessibility</string>
+</resources>
