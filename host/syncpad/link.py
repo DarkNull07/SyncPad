@@ -1102,7 +1102,7 @@ class LinkController:
                         x.close()
             threading.Thread(target=later, daemon=True).start()
             self._tell()
-        elif not self.entered:
+        elif not self.entered and self.state in ("searching", "offline"):      # not over a "locked" it already heard
             self._set("connected")
         return True
 
@@ -1342,7 +1342,8 @@ class LinkController:
             x, y = at if at else (self.entry_point(edge, pos) if pos is not None else (KEEP, KEEP))
             if not self._begin(edge, x, y, mods):
                 return False
-        self._set("controlling")
+        if self.entered:                    # unless the answer was a quick no
+            self._set("controlling")
         self._wake.set()
         return True
 
