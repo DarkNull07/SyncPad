@@ -249,8 +249,10 @@ def test_control_resumes_after_a_dropout_but_not_after_letting_go(window):
     post(w, remotewin.WM_LBUTTONDOWN, 1, x + 50, y + 50)
     post(w, remotewin.WM_LBUTTONUP, 0, x + 50, y + 50)
     assert wait(lambda: b.link.target.active is not None)
-    window.c.ch.close()                                          # the link drops
-    assert wait(lambda: not window.ib.buttons and window.c.connected and w.control.active and b.link.target.active, 8)
+    old = window.c.ch
+    old.close()                                                  # the link drops
+    assert wait(lambda: window.c.connected and w.control.session not in (None, old) and w.control.active and b.link.target.active, 8)
+    assert window.a.link.current is window.c and not window.ib.buttons
     window.a.link.release()                                      # Scroll Lock
     assert wait(lambda: not w.control.active)
     time.sleep(0.4)

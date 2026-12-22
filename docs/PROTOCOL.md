@@ -254,7 +254,21 @@ welcome is the phone's screen protocol above (`stream`, H.264 pictures, `12 | nu
 and through the iroh bridge (127.0.0.2) only with the internet permission too. Control uses
 the ordinary session: `L_ENTER` at the clicked pixel, then `M_LABS` (`>BIiiI`: epoch, x, y
 on B's virtual desktop, buttons) for the pointer, and `L_BTN`, `L_KEY` and wheel totals as usual.
-Code: `host/syncpad/remotewin.py`.
+Code: `host/syncpad/remotewin.py`, on B's side `host/syncpad/viewers.py`.
+
+Between two laptops the channel also carries these JSON messages. Everything in them may be missing, and a side that
+does not know one ignores it:
+
+- A's hello, `stream` and `view` carry `only`: true for a view only window. B then refuses that laptop's `L_ENTER`
+  (`ST_DENIED`) and ends control it has.
+- B's welcome carries `lock: 1` when A may send `{"t":"lock"}`, which locks B (Windows takes Win+L from nobody else).
+- `{"t":"refused","why":...}` in place of the welcome: `off`, `permission`, `internet` or `stopped`.
+- `{"t":"lost","locked":bool,"picture":bool}`: B cannot show its screen now (lock screen, security prompt).
+- `{"t":"bye","why":...}` before B hangs up on purpose: `stopped` (its person pressed Stop or Ctrl+Alt+Esc; that laptop
+  is kept out for 30 seconds) or one of the reasons above.
+
+Monitor numbers count the main monitor first, then from left to right. In a picture message that only moves the pointer
+(number 0) the width field is the pointer's shape: a Windows `IDC_` number, 1 for a program's own shape, 0 for hidden.
 
 ### Discovery
 
