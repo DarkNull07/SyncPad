@@ -64,6 +64,12 @@
             android:name=".mirror.MirrorService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- The helper started over the cable hands itself in here (ShellControl.kt). Only Android's shell user may. -->
+        <provider
+            android:name=".control.ShellDoor"
+            android:authorities="dev.syncpad.app.control"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <receiver android:name=".SelfUpdate$Done" android:exported="false" />
     </application>
 </manifest>

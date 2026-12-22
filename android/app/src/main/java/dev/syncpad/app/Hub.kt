@@ -1,5 +1,7 @@
 package dev.syncpad.app
 
+import dev.syncpad.app.control.Controls
+import dev.syncpad.app.control.ShellControl
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipDescription
@@ -217,8 +219,7 @@ class Hub(private val ctx: Context) : Sink {
     val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
 
     init {
-        // INTEGRATION: the ways to control this phone, best first. Replace this comment with
-        // dev.syncpad.app.control.Controls.all = listOf(dev.syncpad.app.control.ShellControl(ctx), dev.syncpad.app.control.AddonControl(ctx))
+        Controls.all = listOf(ShellControl(ctx))        // the ways to control this phone, best first
         link.uid = phoneId()
         link.mode = mode
         link.remote = remote

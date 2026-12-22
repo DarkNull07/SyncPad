@@ -196,7 +196,7 @@ fun RowItem(title: String, note: String? = null, icon: ImageVector? = null, tint
         Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (note != null) Text(note, color = Dim, fontSize = 13.sp, lineHeight = 18.sp)
     }
     if (trailing != null) trailing() else if (onTap != null) Icon(Icons.Rounded.ChevronRight, null, tint = Dim, modifier = Modifier.size(22.dp))
