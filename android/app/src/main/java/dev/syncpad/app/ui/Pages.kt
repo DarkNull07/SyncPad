@@ -34,6 +34,7 @@ import dev.syncpad.app.Hub
 import dev.syncpad.app.Transfer
 import dev.syncpad.app.control.Controls
 import dev.syncpad.app.control.ShellControl
+import dev.syncpad.app.control.ShellReason
 import dev.syncpad.app.mirror.Mirror
 import dev.syncpad.app.net.HidPhase
 import dev.syncpad.app.net.Phase
@@ -338,7 +339,7 @@ fun MirrorPage(shell: Shell) {
         Card {
             Way("Over the cable", "shell" in ready, "Connect the USB cable and press \"With the cable\" on the laptop's Phone screen page. Lasts until the phone restarts.", Icons.Rounded.Usb)
             val why = Controls.all.filterIsInstance<ShellControl>().firstOrNull()?.reason.orEmpty()
-            if ("shell" !in ready && why.isNotEmpty()) Body(why, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+            if ("shell" !in ready && why.isNotEmpty() && why != ShellReason.NEVER) Body(why, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
         }
         Card {
             val on = "addon" in ready
