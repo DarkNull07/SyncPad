@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1, 22 December 2026
+
+- Zooming: the pointer stays on the picture, and a pinch no longer scrolls the laptop
+- The Screen tab comes back at once, with the zoom as you left it
+- A much sharper picture, above all on slow connections; Sharper picture is remembered
+- Opening SyncPad on the laptop while it runs shows its window instead of a message
+
 ## 0.7.0, 19 December 2026
 
 - The laptop's screen is now video from its graphics chip: about twice as smooth, and half the data.

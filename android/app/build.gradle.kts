@@ -27,8 +27,8 @@ android {
         applicationId = "dev.syncpad.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.7.0"
+        versionCode = 16
+        versionName = "0.7.1"
     }
     buildTypes {
         release {
