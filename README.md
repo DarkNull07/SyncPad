@@ -2,12 +2,14 @@
 
 Your Android phone as a trackpad, keyboard, air mouse, presenter, gamepad, shortcut deck,
 file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or Bluetooth.
+The laptop can show and control the phone too.
 And with **Laptop Link**, one Windows laptop's touchpad, mouse and keyboard control another.
 
 **Download: [syncpad-dark.vercel.app](https://syncpad-dark.vercel.app)**, or from [Releases](https://github.com/DarkNull07/SyncPad/releases).
 
 - Laptop: `SyncPad.exe`, Windows 10 or 11, 64-bit
 - Phone: `SyncPad.apk`, Android 9 or newer
+- Optional: `SyncPad-Control.apk`, lets the laptop control the phone without a cable (see below)
 
 ## Set up
 
@@ -40,6 +42,20 @@ Run SyncPad on two Windows laptops and one drives the other like a second monito
 Limits: Windows to Windows only; the Ctrl+Alt+Del screen and UAC prompts on the controlled laptop are out of reach;
 programs running as administrator there need SyncPad's *Lock screen and admin windows* switch, and SyncPad says when one is in front. Design notes:
 [docs/LAPTOP_LINK_PLAN.md](docs/LAPTOP_LINK_PLAN.md), wire format: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Your phone's screen on the laptop (0.9)
+
+Open *Phone screen* in the laptop window and press *Start*, then agree on the phone. The phone's screen shows live, over USB,
+Wi-Fi or the internet, and turns when the phone turns. The page has Back, Home, Recent apps, Notifications, Expand and Stop.
+
+- **Control it:** click to tap, hold, drag to swipe, wheel to scroll, right-click for Back, and type with the laptop's keyboard.
+  It is off until you turn on *Let my laptop control this phone* in More > Share screen on the phone, and works only while sharing.
+- **Two ways to set that up,** either is enough. *With the cable:* USB debugging, then the button on the Phone screen page starts
+  a small helper from SyncPad's own app; needed again after the phone restarts or SyncPad updates. Some phones also need *USB debugging (Security settings)* or
+  *Disable permission monitoring* in Developer options. *Without a cable:* `SyncPad-Control.apk`, a separate small app that holds only an
+  accessibility service, has no internet access, and takes orders only from SyncPad. SyncPad itself never asks for accessibility.
+- **Limits set by Android:** it asks every time; protected apps (banking, some video) stay black; newer versions stop sharing when
+  the phone locks. The phone's sound is not sent.
 
 ## The laptop window
 
