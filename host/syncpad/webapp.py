@@ -109,9 +109,21 @@ def mon_dict(m: Monitor) -> dict:
     return {"id": m.id, "x": m.x, "y": m.y, "w": m.w, "h": m.h, "dpi": m.dpi, "primary": m.primary, "label": m.label()}
 
 
+def last_used(t: float) -> str:
+    if not t:
+        return "Paired"
+    then, now = time.localtime(t), time.localtime()
+    clock = time.strftime("%H:%M", then)
+    if then[:3] == now[:3]:
+        return f"Last used today, {clock}"
+    if then[:3] == time.localtime(time.time() - 86400)[:3]:
+        return f"Last used yesterday, {clock}"
+    return "Last used " + time.strftime("%d %b", then).lstrip("0") + ("" if then[0] == now[0] else f" {then[0]}")
+
+
 def peer_dict(p: PeerInfo) -> dict:
     return {"id": p.id, "name": p.name, "host": p.host, "status": p.status, "paired": p.paired, "rtt": p.rtt_ms,
-            "perms": dict(p.perms), "monitors": [mon_dict(m) for m in p.monitors]}
+            "perms": dict(p.perms, files={True: "yes", False: "no"}.get(p.perms.get("files", "ask"), "ask")), "monitors": [mon_dict(m) for m in p.monitors]}
 
 
 def arr_dict(arr: Arrangement) -> list:
@@ -218,6 +230,10 @@ class Api:
         a = self._app
         a.page_ready = True
         log("page ready")
+        a._link_seen = None                      # what changed while the page was starting
+        a.dirty |= {"link", "status", "devices", "settings"}
+        for kind, data in list(a.waiting.values()):
+            a.emit(kind, data)
         w = a.window
         if w:
             a.title_colors(a.dark)
@@ -369,8 +385,9 @@ class Api:
 
     def link_confirm_pair(self, peer_id, accept, perms=None):
         a = self._app
-        a.link.confirm_pair(str(peer_id), bool(accept), perms if accept else None)
-        a.say("Pairing allowed" if accept else "Declined")
+        a.waiting.pop(str(peer_id), None)
+        ok = a.link.confirm_pair(str(peer_id), bool(accept), perms if accept else None)
+        a.say("Declined" if not accept else "That laptop stopped waiting. Pair again from there" if ok is False else "Pairing allowed")
 
     def link_connect(self, peer_id):
         self._app.link.connect(str(peer_id))
@@ -441,6 +458,7 @@ class WebApp:
         self.link_q: queue.Queue = queue.Queue()
         self.link.set_listener(self.link_q.put)
         self.asks: dict = {}
+        self.waiting: dict = {}                 # questions the page has not answered: shown again when it opens
         self.dark = False
         clip = getattr(self.link, "clip", None)
         if clip is not None and hasattr(clip, "on_ask"):
@@ -450,6 +468,8 @@ class WebApp:
             self.overlay.call(lambda o: self.link.attach_ui(o.root, o.k))
         self.peers = {p.id: p for p in self.link.peers()}
         self.arr = self._load_layout()
+        if self.peers:
+            self.link.set_layout(self.arr)      # one arrangement for the page and the crossing edges
         self.window = None
         self.page_ready = False
         self.maximized = bool(config.settings.get("zoomed"))
@@ -461,6 +481,7 @@ class WebApp:
         self.event_until = 0.0
         self._seen_transfers = None
         self._link = None
+        self._link_seen = None
         self._status = None
         self.load_failed = None
         self.want_show = threading.Event()
@@ -740,6 +761,7 @@ class WebApp:
     def snapshot(self):
         self._seen_transfers = None
         self._status = None
+        self._link_seen = None
         return {
             "version": __version__,
             "theme": self.config.settings.get("theme", "system"),
@@ -792,9 +814,16 @@ class WebApp:
 
     def devices_state(self):
         live = {s.device_id for s in self.server.all_sessions()}
+        phones = [(d, v) for d, v in list(self.config.devices.items()) if v.get("kind") != "host"]
+        newest: dict = {}
+        for _, v in phones:
+            newest[v.get("name")] = max(newest.get(v.get("name"), 0), v.get("seen", 0))
         # The ids are bytes and the page speaks JSON: they travel as hex (see forget).
-        return [{"id": did.hex(), "name": d.get("name", "Phone")[:40], "live": did in live} for did, d in list(self.config.devices.items())
-                if d.get("kind") != "host"]        # paired laptops have their own page
+        return [{"id": did.hex(), "name": d.get("name", "Phone")[:40], "live": did in live,
+                 "last": last_used(d.get("seen", 0)),
+                 # Phones from before they said who they are: the same model, not used since the other one was.
+                 "old": did not in live and not d.get("uid") and newest[d.get("name")] - d.get("seen", 0) > 3600}
+                for did, d in sorted(phones, key=lambda p: -p[1].get("seen", 0))]     # paired laptops have their own page
 
     def transfers_state(self):
         out = []
@@ -812,7 +841,7 @@ class WebApp:
     def link_state(self):
         s = self.config.settings
         return {"peers": [peer_dict(p) for p in self.peers.values()], "arrangement": arr_dict(self.arr),
-                "options": {"mode": s.get("link_mode", "Edge"), "wait": s.get("link_wait", "40 ms"),
+                "options": {"mode": str(s.get("link_mode", "edge")).capitalize(), "wait": f"{int(s.get('link_wait_ms', 40))} ms",
                             "clipboard": s.get("link_clip", True), "files": s.get("link_files", True),
                             "paused": bool(s.get("link_paused"))},
                 "real": not isinstance(self.link, NullBackend)}
@@ -891,7 +920,10 @@ class WebApp:
         if "settings" in self.dirty:
             self.emit("settings", self.settings_state())
         if "link" in self.dirty:
-            self.emit("link", self.link_state())
+            ls = self.link_state()
+            if ls != self._link_seen:            # status repeats every second
+                self._link_seen = ls
+                self.emit("link", ls)
         self.dirty.clear()
         self._flush()
 
@@ -913,7 +945,7 @@ class WebApp:
         arr = None
         if raw:
             try:
-                arr = Arrangement.from_json(raw)
+                arr = Arrangement.from_json(raw) if isinstance(raw, str) else Arrangement.from_dict(raw)     # the classic window's
             except (ValueError, KeyError, TypeError):
                 arr = None
         try:
@@ -960,10 +992,10 @@ class WebApp:
     def set_link_option(self, key, value):
         s = self.config.settings
         if key == "mode" and value in ("Edge", "Hotkey", "Window"):
-            s["link_mode"] = value
+            s["link_mode"] = value.lower()
             self.link.set_options({"mode": value.lower()})
         elif key == "wait" and value in ("0 ms", "40 ms", "120 ms"):
-            s["link_wait"] = value
+            s["link_wait_ms"] = int(value.split()[0])
             self.link.set_options({"wait_ms": int(value.split()[0])})
         elif key == "clipboard":
             s["link_clip"] = bool(value)
@@ -996,15 +1028,20 @@ class WebApp:
             self.peers[p.id] = p
             if p.monitors and (not old or old.monitors != p.monitors):
                 self.arr.put(Laptop(p.id, p.name, p.monitors))
-            if old and old.status != "locked" and p.status == "locked":
-                self.say(f"{p.name} locked, control returned", "warn")
         elif e.kind == "forgotten":
             self.peers.pop(p.id, None)
             self.arr.remove(p.id)
             self._save_layout()
             self.say(f"Forgot {p.name}")
+        elif e.kind == "screens":
+            self.arr.put(Laptop("local", "This laptop", e.data or [DEFAULT_MON], local=True))
+        elif e.kind == "request_gone":
+            self.waiting.pop(p.id, None)
+            self.emit("link_request_gone", p.id)
         elif e.kind == "request":
-            self.emit("link_request", {"peer": peer_dict(p), "code": str(e.data)})
+            data = {"peer": peer_dict(p), "code": str(e.data)}
+            self.waiting[p.id] = ("link_request", data)
+            self.emit("link_request", data)
             if not self.window:
                 self.notify(f"{p.name} wants to pair. Open SyncPad to answer.")
                 self.q.put("show")
@@ -1013,7 +1050,9 @@ class WebApp:
             self.emit("link_sas", {"peer": peer_dict(p) if p else None, "code": str(e.data or "")})
             return
         elif e.kind == "file_offer":
-            self.emit("file_offer", e.data)
+            if e.data["id"] in self.asks:
+                self.waiting[e.data["id"]] = ("file_offer", e.data)
+                self.emit("file_offer", e.data)
             if not self.window:
                 self.notify(f"{p.name if p else 'A laptop'} is sending files. Open SyncPad to answer.")
                 self.q.put("show")
@@ -1035,12 +1074,15 @@ class WebApp:
             "id": ask_id, "from": p.name if p else "A laptop", "names": [str(f.get("name", "file")) for f in files][:6],
             "count": len(files), "size": size_text(sum(int(f.get("size", 0) or 0) for f in files))}))
         ev.wait(timeout)
+        if self.waiting.pop(ask_id, None) and not ev.is_set():
+            self.emit("file_offer_gone", ask_id)
         return bool(self.asks.pop(ask_id, [None, False])[1])
 
     def answer_file(self, ask_id, accept):
         a = self.asks.get(ask_id)
         if not a:
             return False
+        self.waiting.pop(ask_id, None)
         a[1] = accept
         a[0].set()
         return True

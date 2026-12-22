@@ -26,7 +26,8 @@ class StubConfig:
     def __init__(self, theme):
         self.settings = {"usb": True, "clipsync": True, "remote": True, "updates": False, "theme": theme,
                          "window": "1040x700", "zoomed": False}
-        self.devices = {b"\x01" * 16: {"name": "Pixel 8"}, b"\x02" * 16: {"name": "Galaxy S24"}}     # bytes, as in Config
+        self.devices = {b"\x01" * 16: {"name": "Pixel 8", "seen": time.time()}, b"\x02" * 16: {"name": "Pixel 8", "seen": time.time() - 200000},
+                        b"\x03" * 16: {"name": "Galaxy S24", "seen": time.time() - 90000}}     # bytes, as in Config
 
     def pair_link(self, port):
         return f"syncpad://pair?h=demo-laptop&p={port}&k=0123456789abcdef"
@@ -57,7 +58,7 @@ class StubServer:
     viewers: list = []
 
     def __init__(self, link):
-        self.link = link
+        self.link_backend = link
         self.on_change = self.on_event = self.on_record = self.on_alert = lambda *a: None
         mb = 1 << 20
         self.transfers = [StubTransfer("Holiday video.mp4", "active", 210 * mb, 512 * mb, True),

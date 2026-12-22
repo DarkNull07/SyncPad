@@ -233,6 +233,8 @@ class FallbackLinkInput:
         self._btn_remote: set[int] = set()
         self._mods = {"ctrl": False, "alt": False, "esc": False}
         self._panic_since = 0.0
+        self._panic_done = False
+        self._edge_hold = False
         self._hb = time.monotonic()
         self._edge_cur = None
         self._edge_since = 0.0
@@ -257,6 +259,7 @@ class FallbackLinkInput:
         if self._captured:
             self._captured = False
             _u32.ClipCursor(None)
+            self._edge_hold = True
             self._push(RELEASED, reason)
         self._panic_since = 0.0
 
@@ -310,6 +313,11 @@ class FallbackLinkInput:
                 ln = e.end - e.start
                 hit = (e.id, ((along - e.start) << 16) // ln if ln > 0 else 0)
                 break
+        if self._edge_hold:                   # just came back: leave the edge first
+            if hit:
+                hit = None
+            else:
+                self._edge_hold = False
         if (hit[0] if hit else None) != (self._edge_cur[0] if self._edge_cur else None):
             self._edge_since = time.monotonic()
             self._edge_fired = False
@@ -338,6 +346,7 @@ class FallbackLinkInput:
                     self._panic_since = self._panic_since or time.monotonic()
                 else:
                     self._panic_since = 0.0
+                    self._panic_done = False
                 sc = (k.scanCode & 0xFF) | (0x100 if k.flags & 1 else 0)
                 if vk == 0x13:
                     sc = 0x245
@@ -367,11 +376,12 @@ class FallbackLinkInput:
 
     def _tick(self):
         now = time.monotonic()
-        if self._captured:
-            if self._panic_since and (now - self._panic_since) * 1000 >= self.cfg["panic_ms"]:
-                self._release(R_PANIC)
-                self._push(PANIC)
-            elif (now - self._hb) * 1000 >= self.cfg["watchdog_ms"]:
+        if self._panic_since and not self._panic_done and (now - self._panic_since) * 1000 >= self.cfg["panic_ms"]:
+            self._panic_done = True
+            self._release(R_PANIC)
+            self._push(PANIC)
+        elif self._captured:
+            if (now - self._hb) * 1000 >= self.cfg["watchdog_ms"]:
                 self._release(R_WATCHDOG)
             else:
                 self._apply_clip()

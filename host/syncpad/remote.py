@@ -17,7 +17,7 @@ import time
 
 ALPN = b"syncpad/1"
 FROM = "127.0.0.2"          # source address of bridged connections, so the server can say "Internet"
-PRIORITY = {1: 10, 2: 0, 3: -10, 4: 10}      # control, screen, file, laptop link: higher is sent first
+PRIORITY = {1: 10, 2: 0, 3: -10, 4: 10, 5: -10}     # control, screen, file, laptop link, its bulk stream: higher goes first
 
 
 def available() -> bool:
@@ -399,7 +399,6 @@ class Dial:
         try:
             bi = await self.conn.open_bi()
             send, recv = bi.send(), bi.recv()
-            await send.set_priority(10)
 
             async def down():
                 try:
@@ -416,10 +415,14 @@ class Dial:
                     pass
             back = loop.create_task(down())
             try:
+                first = True
                 while True:
                     d = await loop.sock_recv(s, 65536)
                     if not d:
                         break
+                    if first:            # the greeting says what the stream carries: files wait for input
+                        first = False
+                        await send.set_priority(PRIORITY.get(d[4], 0) if len(d) > 4 else 0)
                     await send.write_all(d)
             except Exception:
                 pass

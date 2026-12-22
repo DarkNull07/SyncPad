@@ -187,6 +187,13 @@ class Hub(private val ctx: Context) : Sink {
         return k
     }
 
+    /** Stays the same when the app is installed again. Hashed, so a laptop never sees Android's own id. */
+    private fun phoneId(): String = runCatching {
+        val id = android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        if (id.isNullOrEmpty()) "" else java.security.MessageDigest.getInstance("SHA-256")
+            .digest("syncpad phone $id".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
+
     val link = Link(
         model = listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).distinct().joinToString(" "),
         bindTcp = { s, a -> networkFor(a)?.bindSocket(s) },
@@ -205,6 +212,7 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     init {
+        link.uid = phoneId()
         link.mode = mode
         link.remote = remote
         tunnel?.onId = { link.tellRemote() }

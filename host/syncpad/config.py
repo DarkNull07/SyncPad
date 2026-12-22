@@ -71,8 +71,12 @@ class Config:
             except (OSError, ValueError):
                 continue   # config copied from another Windows account
             rec = {"key": key, "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
+            if v.get("uid"):
+                rec["uid"] = str(v["uid"])
             if v.get("kind") == "host":
-                rec.update(kind="host", perms={**LINK_PERMS, **v.get("perms", {})},
+                perms = {**LINK_PERMS, **v.get("perms", {})}
+                perms["files"] = {"yes": True, "no": False}.get(perms["files"], perms["files"])     # 0.8.0 saved the words
+                rec.update(kind="host", perms=perms,
                            fp=v.get("fp", ""), addrs=list(v.get("addrs", [])), port=int(v.get("port", wire.TCP_PORT)))
             self.devices[bytes.fromhex(d)] = rec
         try:
@@ -87,6 +91,8 @@ class Config:
     @staticmethod
     def _record(v):
         out = {"key": _dpapi(v["key"], True).hex(), "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
+        if v.get("uid"):
+            out["uid"] = v["uid"]
         if v.get("kind") == "host":
             out.update(kind="host", perms=v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
                        addrs=v.get("addrs", []), port=v.get("port", wire.TCP_PORT))
@@ -171,7 +177,7 @@ class Config:
             d = self.devices.get(device_id)
             if d and d.get("kind") == "host":
                 d["seen"] = time.time()
-                if addr and addr not in d["addrs"]:
+                if addr and addr != "127.0.0.2" and addr not in d["addrs"]:      # that one is the internet bridge
                     d["addrs"] = [addr] + d["addrs"][:5]
 
     def key_for(self, device_id: bytes):
@@ -182,8 +188,11 @@ class Config:
                 return self.pair_key
             return None
 
-    def confirm(self, device_id: bytes, key: bytes, name: str) -> bool:
-        """Called once a device proved it has its key. True if newly paired."""
+    def confirm(self, device_id: bytes, key: bytes, name: str, uid: str = "") -> bool:
+        """Called once a device proved it has its key. True if newly paired.
+
+        uid tells one phone from another of the same model and outlives a reinstall: a phone that
+        pairs again replaces its old entry instead of standing in the list twice."""
         with self.lock:
             new = device_id not in self.devices
             if new:
@@ -195,6 +204,11 @@ class Config:
                 self.new_pairing()
             else:
                 self.devices[device_id].update(name=name, seen=time.time())
+            uid = uid if len(uid) == 32 and all(c in "0123456789abcdef" for c in uid) else ""
+            if uid:
+                self.devices[device_id]["uid"] = uid
+                for d in [d for d, v in self.devices.items() if d != device_id and v.get("uid") == uid and v.get("kind") != "host"]:
+                    del self.devices[d]
             self.save()
             return new
 

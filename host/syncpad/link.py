@@ -194,6 +194,8 @@ class _TSession:
         self.spans = None          # return edges from the controller's layout: [side, coord, start, end]
         self.monitors = []         # the controller's monitors, from its L_HELLO
         self.elevated = False
+        self.held = set()          # buttons the controller holds down here
+        self.late = None           # a push that overtook the button's release: looked at again then
         self.bulk = None           # the second stream (clipboard data, files), once A opened it
 
     def send(self, data: bytes):
@@ -222,6 +224,7 @@ class LinkTarget:
                  on_message=lambda device_id, data, reply: None, monitors=local_monitors, elevated=foreground_elevated,
                  on_hello=lambda device_id, hello: None):
         self.on_edge_out = lambda s: None       # called just before L_EDGE goes out (drag back)
+        self.dragging_files = lambda: False     # True while an Explorer drag is on this laptop's edge
         if inj is None:
             from .winput import ScanInput
             inj = ScanInput()
@@ -236,6 +239,7 @@ class LinkTarget:
         self._lock = threading.RLock()
         self._stop = False
         self._flags = 0
+        self._told_locked = set()     # sids that heard "locked" and not yet "unlocked"
         threading.Thread(target=self._watch, daemon=True, name="syncpad-link-watch").start()
 
     # ---- status
@@ -311,6 +315,8 @@ class LinkTarget:
         s.last_rx = time.monotonic()
         if t == M_LSTATE:
             self._lstate(s, data)
+        elif t == M_LABS:
+            self._labs(s, data)
         elif t == L_KEY:
             _, epoch, seq, sc, down = L_KEY_S.unpack(data)
             with self._lock:
@@ -322,7 +328,11 @@ class LinkTarget:
             with self._lock:
                 if self.active is s and epoch == s.epoch and seq > s.kseq:
                     s.kseq = seq
+                    (s.held.add if down else s.held.discard)(b)
                     self.inj.button(b, bool(down))
+                    push, s.late = s.late, None
+                    if push and not down and not s.held:
+                        self._edge_check(s, *push)
         elif t == L_ENTER:
             self._enter(s, *L_ENTER_S.unpack(data)[1:])
         elif t == L_LEAVE:
@@ -333,6 +343,7 @@ class LinkTarget:
         elif t == L_RELEASE_ALL:
             with self._lock:
                 if self.active is s:
+                    s.held.clear()
                     self.inj.release_all()
         elif t == L_PING:
             _, reply, ts, _ = L_PING_S.unpack(data)
@@ -369,15 +380,18 @@ class LinkTarget:
             if msg[0] == M_LSTATE and len(msg) == LSTATE.size:
                 self._lstate(s, msg)
             elif msg[0] == M_LABS and len(msg) == LABS.size:
-                _, epoch, x, y, _ = LABS.unpack(msg)
-                with self._lock:
-                    if self.active is s and epoch == s.epoch:
-                        self.inj.move_to(x, y)
+                self._labs(s, msg)
             elif msg[0] == wire.M_UPING and len(msg) == 9:
                 sock.sendto(s.udp.seal(msg), addr)
         except (OSError, struct.error):
             pass
         return True
+
+    def _labs(self, s, msg):
+        _, epoch, x, y, _ = LABS.unpack(msg)
+        with self._lock:
+            if self.active is s and epoch == s.epoch:
+                self.inj.move_to(x, y)
 
     # ---- control
     def _enter(self, s, epoch, edge, x, y, mods):
@@ -392,6 +406,8 @@ class LinkTarget:
                 flags |= wire.ST_BLOCKED
             if flags:
                 s.epoch = epoch
+                if flags & (wire.ST_LOCKED | wire.ST_SECURE):
+                    self._told_locked.add(s.sid)
                 s.send(L_STATE_S.pack(L_STATE, epoch, flags))
                 return
             old = self.active
@@ -403,6 +419,8 @@ class LinkTarget:
             s.totals.reset(epoch)
             s.q = None
             s.kseq = 0
+            s.held.clear()
+            s.late = None
             s.last_rx = time.monotonic()
             self.active = s
             if x != KEEP and y != KEEP:
@@ -439,14 +457,16 @@ class LinkTarget:
                 s.stalled = False
             if px or py:
                 self.inj.move_rel(px, py)
-                self._edge_check(s, px, py)
+                s.late = (px, py) if s.held and not bq & 0xFF else None
+                if not bq & 0xFF or self.dragging_files():       # a press may still be behind this packet
+                    self._edge_check(s, px, py)
             if dw:
                 self.inj.wheel_hr(dw)
             if dh:
                 self.inj.wheel_hr(dh, True)
 
     def _edge_check(self, s, px, py):
-        if s.edge_sent:
+        if s.edge_sent or (s.held and not self.dragging_files()):
             return
         at = self.inj.cursor()
         if at is None:
@@ -508,6 +528,8 @@ class LinkTarget:
             time.sleep(0.05)
             tick += 1
             s = self.active
+            if tick % 10 == 0 and self._told_locked:
+                self._unlocked()
             if s is None:
                 continue
             now = time.monotonic()
@@ -531,8 +553,27 @@ class LinkTarget:
                 if flags:
                     with self._lock:
                         if self.active is s:
+                            self._told_locked.add(s.sid)
                             s.send(L_STATE_S.pack(L_STATE, s.epoch, flags))
                             self._end(s, "locked")
+
+    def send_screens(self):
+        m = {"screen": list(self.inj.screen()), "monitors": self.monitors()}
+        for s in list(self.sessions.values()):
+            s.send(pack_json(L_HELLO, m))
+
+    def _unlocked(self):
+        """Laptops that were told this one is locked hear when it is not any more."""
+        if self.desktop() & (wire.ST_LOCKED | wire.ST_SECURE):
+            return
+        with self._lock:
+            sids, self._told_locked = self._told_locked, set()
+            told = [s for s in self.sessions.values() if s.sid in sids and self.active is not s]
+        for s in told:
+            s.send(L_STATE_S.pack(L_STATE, s.epoch, 0))
+        if self._flags:
+            self._flags = 0
+            self.on_status(self.status())
 
     def stop(self):
         self._stop = True
@@ -555,6 +596,14 @@ def _set_remote(config, device_id: bytes, rid: str):
         if d is not None and d.get("kind") == "host" and rid and d.get("remote") != rid:
             d["remote"] = rid
             config.save()
+
+
+def _find_host(device_id: bytes):
+    """(address, port) of that laptop if it answers discovery on this network."""
+    from .linkpair import discover
+    h = device_id.hex()
+    f = next((f for f in discover(0.6) if f["h"] == h), None)
+    return (f["addr"], f["port"]) if f else None
 
 
 def diff32(new, old):
@@ -619,8 +668,10 @@ class LinkController:
     def __init__(self, config, device_id: bytes, on_status=lambda device_id, st: None,
                  on_return=lambda device_id, side, pos: None, on_message=lambda device_id, data, reply: None,
                  on_notice=lambda s: None, addrs=None, port=None, hello=None, on_hello=lambda device_id, m: None,
-                 dialer=None):
+                 dialer=None, finder=None):
         self.config, self.device_id = config, device_id
+        self.finder = finder           # device id -> (address, port) on this network now, or None
+        self._wake_conn = threading.Event()
         rec = config.devices.get(device_id, {})
         self.name = rec.get("name", "Laptop")
         self.addrs = list(addrs or rec.get("addrs", []))
@@ -646,6 +697,7 @@ class LinkController:
         self._tot = [0, 0, 0, 0]
         self._q = 0
         self._mask = 0
+        self._abs = None               # the last absolute position (remote window)
         self._dirty = False
         self._last_send = 0.0
         self._lock = threading.RLock()
@@ -670,6 +722,7 @@ class LinkController:
         if ch:
             ch.close()
         self._wake.set()
+        self._wake_conn.set()
         self._set("offline")
 
     @property
@@ -716,14 +769,34 @@ class LinkController:
                 self.via = "internet" if udp else "lan"
                 self._session(ch, keys, welcome, host, udp)
                 break
+            if not ok and self._run and self._look_around():
+                continue
             if not ok:
-                time.sleep(delay)
+                self._wake_conn.wait(delay)
+                self._wake_conn.clear()
                 delay = min(delay * 2, 15.0)
+
+    def _look_around(self):
+        """That laptop's address changed: ask the network where it is. True when a new address turned up."""
+        if not self.finder:
+            return False
+        try:
+            at = self.finder(self.device_id)
+        except OSError:
+            return False
+        if not at or (at[0] in self._candidates() and at[1] in (0, self.port)):
+            return False
+        if at[0] in self.addrs:
+            self.addrs.remove(at[0])
+        self.addrs.insert(0, at[0])
+        del self.addrs[6:]
+        self.port = at[1] or self.port
+        return True
 
     def _candidates(self):
         """LAN addresses first, then the internet route if both laptops allow it."""
-        out = [a for a in self.addrs if not a.startswith("iroh:")]
         rec = self.config.devices.get(self.device_id, {})
+        out = list(dict.fromkeys(a for a in [*self.addrs, *rec.get("addrs", [])] if a and not a.startswith("iroh:")))
         if self.dialer and rec.get("remote") and rec.get("perms", {}).get("internet"):
             out.append("iroh:" + rec["remote"])
         return out
@@ -854,7 +927,6 @@ class LinkController:
             _, epoch, flags = L_STATE_S.unpack(data)
             self.flags = flags
             if flags & STOP_FLAGS and epoch == self.epoch:
-                was = self.entered
                 self._local_leave()
                 if flags & wire.ST_LOCKED or flags & wire.ST_SECURE:
                     self._set("locked")
@@ -863,8 +935,9 @@ class LinkController:
                     self.on_notice(f"{self.name} stopped control for 30 seconds")
                 elif flags & wire.ST_DENIED:
                     self.on_notice(f"Turn on \"Can control this laptop\" on {self.name}")
-                if was or flags:
-                    self.on_return(self.device_id, None, None)
+                self.on_return(self.device_id, None, None)     # also when it refused before enter() returned
+            elif not flags and self.state == "locked":
+                self._set("connected")
             elif flags & wire.ST_ELEVATED:
                 self.on_notice(f"Can't control admin window on {self.name}")
         elif t == L_LEAVE:
@@ -906,8 +979,7 @@ class LinkController:
     def send_layout(self, spans):
         """Return edges on the target, [side, coord, start, end] in its pixels; None: its whole screen."""
         self.spans = None if spans is None else [list(map(int, e)) for e in spans]
-        if self.spans is not None:
-            self._tcp(pack_json(L_LAYOUT, {"edges": self.spans}))
+        self._tcp(pack_json(L_LAYOUT, {} if self.spans is None else {"edges": self.spans}))
 
     def entry_point(self, edge: int, pos: float):
         """Where the cursor lands on the target, entering through its edge `edge` at 0..1 along it."""
@@ -930,6 +1002,7 @@ class LinkController:
             self._tot = [0, 0, 0, 0]
             self._q = 0
             self._mask = 0
+            self._abs = None
             self.kseq = 0
             self.down.clear()
             x, y = at if at else (self.entry_point(edge, pos) if pos is not None else (KEEP, KEEP))
@@ -1024,6 +1097,8 @@ class LinkController:
                 self.down.discard(k)
                 self._mask &= ~(1 << b)
             self._flush_tcp()            # the click lands where the pointer was
+            if self._abs:
+                self._tcp(LABS.pack(M_LABS, self.epoch, *self._abs, self._mask & 0xFF))
             self.kseq += 1
             self._tcp(L_BTN_S.pack(L_BTN, self.epoch, self.kseq, b, 1 if down else 0))
             return True
@@ -1031,6 +1106,7 @@ class LinkController:
     def absolute(self, x: int, y: int):
         """Remote window mode: a position on the target's virtual desktop."""
         with self._lock:
+            self._abs = (x, y)
             if self.entered and self.udp and self.uaddr:
                 try:
                     self._sendto(self.udp.seal(LABS.pack(M_LABS, self.epoch, x, y, self._mask & 0xFF)), self.uaddr)
@@ -1124,9 +1200,11 @@ class Link:
         self.pairing = Pairing(config, on_request=lambda r: self.on_pair_request(r),
                                on_paired=self._paired, port=port)
         self.target.on_edge_out = lambda s: self._drag_out(s.device_id)
+        self.target.dragging_files = lambda: self.drag is not None and self.drag.on_edge()
         self.clip = None
         self.drag = None                    # linkdrag.DragManager: files dragged across the edge
         self._lock = threading.RLock()
+        self._take_lock = threading.RLock()
         self._running = False
 
     # ---- lifecycle
@@ -1196,7 +1274,7 @@ class Link:
                 c = LinkController(self.config, device_id, on_status=self._status, on_return=self._returned,
                                    on_message=self._message, on_notice=lambda s: self.on_notice(s),
                                    on_hello=lambda d, m: self.on_hello(d.hex(), m),
-                                   dialer=lambda rid: self.dialer(rid) if self.dialer else None)
+                                   dialer=lambda rid: self.dialer(rid) if self.dialer else None, finder=_find_host)
                 self.controllers[device_id] = c
                 c.start()
             return c
@@ -1308,13 +1386,31 @@ class Link:
         ctl = self.target.controlled_by()
         if ctl and ctl[0] == c.device_id:
             return False                       # loop guard: never drive the laptop that drives us
-        if self.current and self.current is not c:
-            self.current.leave()
-        self._drag_out(c.device_id)
-        if not c.enter(edge, pos):
-            return False
-        self.current = self.last = c
-        self._capture(True)
+        return self._take(c, lambda: c.enter(edge, pos))
+
+    def _take(self, c, enter) -> bool:
+        """Control goes to c. It may refuse (locked, not allowed) before enter() even returns, so c is
+        current first, and the mouse is only captured while c really has control."""
+        with self._take_lock:
+            old = self.current
+            if old is not None and old is not c:
+                old.leave()
+            self._drag_out(c.device_id)
+            self.current = c
+            if not enter():
+                self.current = None             # the old one was left above
+                self._capture(False)
+                self._changed()
+                return False
+            self.last = c
+            self._capture(True)
+            if self.current is not c or not c.entered:
+                if self.current is c:
+                    self.current = None
+                if self.current is None:
+                    self._capture(False)
+                self._changed()
+                return False
         self._changed()
         return True
 
@@ -1335,18 +1431,9 @@ class Link:
         ctl = self.target.controlled_by()
         if ctl and ctl[0] == d:
             return False
-        if self.current and self.current is not c:
-            self.current.leave()
-        with c._lock:
-            if c.ch is None:
-                return False
-        self._drag_out(c.device_id)
-        if not c.enter(edge, at=(int(x), int(y))):
+        if c.ch is None:
             return False
-        self.current = self.last = c
-        self._capture(True)
-        self._changed()
-        return True
+        return self._take(c, lambda: c.enter(edge, at=(int(x), int(y))))
 
     def _returned(self, device_id, side, pos, mon=None):
         if self.current and (device_id is None or self.current.device_id == device_id):
@@ -1373,11 +1460,13 @@ class Link:
         if kind == "panic":
             if self.target.active is not None:
                 self.target.panic()             # B's own person pressed it
+            elif c is None:
+                return False                    # nobody controls anything: the keys mean nothing here
             if c:
                 c.release_all()
                 c.leave(wire.LEAVE_PANIC)
             self._returned(None, None, None)
-            self.paused_until = time.monotonic() + PANIC_PAUSE
+            self.paused_until = max(self.paused_until, time.monotonic() + PANIC_PAUSE)
             return True
         if kind == "released":
             if c:
@@ -1388,7 +1477,8 @@ class Link:
             return self._hotkey(a[0])
         if kind == "edge":
             edge = EDGE_NAMES.get(a[0], a[0])
-            peer = self.config.settings.get("link_layout", {}).get("edges", {}).get(
+            layout = self.config.settings.get("link_layout")
+            peer = (layout if isinstance(layout, dict) else {}).get("edges", {}).get(
                 {v: k for k, v in EDGE_NAMES.items()}.get(edge, ""), "")
             if c is None and peer:
                 d = bytes.fromhex(peer)
@@ -1416,12 +1506,10 @@ class Link:
         if action == "switch":
             if self.current:
                 self.release()
-            elif self.last:
-                self._enter(self.last, wire.EDGE_LEFT, 0.5)
             else:
-                ready = [c for c in self.controllers.values() if c.connected]
-                if ready:
-                    self._enter(ready[0], wire.EDGE_LEFT, 0.5)
+                ready = [c for c in list(self.controllers.values()) if c.connected]
+                if ready:                       # the last one used, if it is still there
+                    self._enter(self.last if self.last in ready else ready[0], wire.EDGE_LEFT, 0.5)
             return True
         if action in ("next", "prev"):
             ready = [c for c in self.controllers.values() if c.connected]
@@ -1436,6 +1524,13 @@ class Link:
                 self._enter(nxt, wire.EDGE_LEFT if action == "next" else wire.EDGE_RIGHT, 0.5)
             return True
         return False
+
+    def screens_changed(self):
+        """A monitor was plugged in, removed or changed here: linked laptops get the new picture."""
+        for c in list(self.controllers.values()):
+            if c.connected:
+                c.send(pack_json(L_HELLO, c.hello()))
+        self.target.send_screens()
 
     # ---- clipboard, files and other messages, either direction
     def send_to(self, device_id: bytes, data: bytes, bulk: bool = True) -> bool:

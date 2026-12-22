@@ -275,6 +275,7 @@ class Badge:
         self.win = _bare(root, key=True)
         self.rect = monitor_rect
         self.fade = _Fade(self.win, ticker)
+        self.dot = None
         self.lbl = tk.Label(self.win, bd=0, bg=KEY, compound="center", fg=INK, font=(SEMI, 10))
         self.lbl.place(x=0, y=0)
 
@@ -285,7 +286,9 @@ class Badge:
         self._img = _pill_image(w, h, self.k)
         self.lbl.config(image=self._img, text="     " + text)
         # A lime dot drawn into the label via a small canvas overlay.
-        dot = tk.Canvas(self.win, width=round(10 * self.k), height=round(10 * self.k), bg=S1, highlightthickness=0, bd=0)
+        if self.dot is not None:
+            self.dot.destroy()
+        self.dot = dot = tk.Canvas(self.win, width=round(10 * self.k), height=round(10 * self.k), bg=S1, highlightthickness=0, bd=0)
         dot.create_oval(1, 1, round(9 * self.k), round(9 * self.k), fill=ACCENT, outline="")
         dot.place(x=round(16 * self.k), y=(h - round(10 * self.k)) // 2)
         mx, my, mw, mh = self.rect
@@ -307,6 +310,7 @@ class Dim:
 
     def __init__(self, root, ticker, monitor_rects, amount=0.12):
         self.amount = amount
+        self.rects = tuple(monitor_rects)
         self.wins = []
         self.fades = []
         for (x, y, w, h) in monitor_rects:
@@ -340,6 +344,7 @@ class Overlays:
         self.ticker = motion.Ticker(root)
         self.glows: dict[tuple, EdgeGlow] = {}
         self.pill = self.badge = self.dim = None
+        self._driving = self._driven = None      # what is on screen now: status repeats every second
 
     def set_edges(self, spans):
         """spans: [(key, (x, y, w, h), side)] for each shared edge span on this laptop."""
@@ -358,6 +363,16 @@ class Overlays:
             g.flash()
 
     def controlling(self, name, monitor_rect, monitors=(), dim=True, back="Scroll Lock"):
+        now = (name, tuple(monitor_rect), tuple(monitors), dim, back)
+        if now == self._driving:
+            return
+        old, self._driving = self._driving, now
+        if old and old[1] != now[1] and self.pill:        # the screens changed under them
+            self.pill.destroy()
+            self.pill = None
+        if self.dim and (not dim or self.dim.rects != now[2]):
+            self.dim.destroy()
+            self.dim = None
         if self.pill is None:
             self.pill = CapturePill(self.root, self.ticker, monitor_rect, self.k)
         self.pill.show(name, back)
@@ -371,17 +386,28 @@ class Overlays:
             self.pill.hold(progress)
 
     def released(self):
+        if self._driving is None:
+            return
+        self._driving = None
         if self.pill:
             self.pill.hide()
         if self.dim:
             self.dim.hide()
 
     def controlled_by(self, name, monitor_rect):
+        now = (name, tuple(monitor_rect))
+        if now == self._driven:
+            return
+        self._driven = now
+        if self.badge is not None and tuple(self.badge.rect) != now[1]:
+            self.badge.destroy()
+            self.badge = None
         if self.badge is None:
             self.badge = Badge(self.root, self.ticker, monitor_rect, self.k)
         self.badge.show(name)
 
     def free(self):
+        self._driven = None
         if self.badge:
             self.badge.hide()
 

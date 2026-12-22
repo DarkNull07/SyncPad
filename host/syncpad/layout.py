@@ -124,6 +124,7 @@ class Arrangement:
             if l.id == laptop.id:
                 laptop.ox, laptop.oy = l.ox, l.oy
                 self.laptops[i] = laptop
+                self._keep_touching(laptop, l.bounds(), laptop.bounds())
                 return
         if self.laptops and not laptop.local:
             # New laptops go to the right of everything, tops aligned.
@@ -133,6 +134,33 @@ class Arrangement:
             laptop.ox += r - b[0]
             laptop.oy += t - b[1]
         self.laptops.append(laptop)
+
+    def _keep_touching(self, laptop, old, new) -> None:
+        """Its screens changed size: whoever sat against an edge stays against that edge."""
+        if old == new:
+            return
+        near = 0.05
+        if laptop.local:
+            for o in self.laptops:
+                b = o.bounds()
+                if o is laptop:
+                    continue
+                if b[0] >= old[2] - near:
+                    o.ox += new[2] - old[2]
+                elif b[2] <= old[0] + near:
+                    o.ox += new[0] - old[0]
+                elif b[1] >= old[3] - near:
+                    o.oy += new[3] - old[3]
+                elif b[3] <= old[1] + near:
+                    o.oy += new[1] - old[1]
+            return
+        me = next((l.bounds() for l in self.laptops if l.local), None)
+        if me is None:
+            return
+        if old[2] <= me[0] + near:                # it sits on the left: its right side stays put
+            laptop.ox += old[2] - new[2]
+        elif old[3] <= me[1] + near and old[0] < me[2] - near:
+            laptop.oy += old[3] - new[3]
 
     def remove(self, lid: str) -> None:
         self.laptops = [l for l in self.laptops if l.id != lid]

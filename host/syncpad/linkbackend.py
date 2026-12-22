@@ -60,6 +60,14 @@ def _set_cursor(x, y):
         pass
 
 
+def _buttons_down():
+    """A mouse button is held on this laptop."""
+    try:
+        return any(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000 for vk in (1, 2, 4))
+    except (OSError, AttributeError):
+        return False
+
+
 ASK_TIMEOUT = 60.0
 
 
@@ -107,8 +115,9 @@ class LinkBackend:
     """
 
     def __init__(self, link, input_factory=None, monitors=enumerate_monitors, cursor=_cursor,
-                 set_cursor=_set_cursor):
+                 set_cursor=_set_cursor, buttons=_buttons_down):
         self.link, self.config = link, link.config
+        self._buttons = buttons
         self.settings = self.config.settings
         self.cb = lambda e: None
         self.input_factory, self._monitors, self._cursor, self._set_cursor = input_factory, monitors, cursor, set_cursor
@@ -133,9 +142,12 @@ class LinkBackend:
         link.on_target = self._on_target
         link.on_notice = lambda s: self._emit(LinkEvent("warn", data=s))
         link.on_pair_request = self._on_request
+        link.pairing.on_cancel = self._on_request_gone
         link.on_paired = self._on_paired
         link.on_hello = self._on_hello
         link.on_returned = self._on_returned
+        if self.settings.get("link_paused"):
+            link.paused_until = float("inf")
         self.clip = AskHook()
         link.on_ask = self._ask
         self._load_layout()
@@ -145,7 +157,29 @@ class LinkBackend:
         """Starts the input layer when Link is on and a laptop is paired."""
         self._run = True
         self._input_update()
+        threading.Thread(target=self._watch_screens, daemon=True, name="syncpad-link-screens").start()
         return self
+
+    def _watch_screens(self, every=3.0):
+        """Docking, a new resolution, another monitor: the shared edges move with it."""
+        known = self.local_monitors()
+        while self._run:
+            time.sleep(every)
+            mons = self.local_monitors()
+            if mons and mons != known and self.link.current is None:
+                known = mons
+                self.screens_changed(mons)
+
+    def screens_changed(self, mons):
+        if self.arr is not None:
+            try:
+                name = self.arr.laptop(LOCAL).name
+            except KeyError:
+                name = "This laptop"
+            self.arr.put(Laptop(LOCAL, name, mons, local=True))
+        self._edges_update()
+        self.link.screens_changed()
+        self._emit(LinkEvent("screens", data=mons))
 
     def stop(self):
         self._run = False
@@ -264,14 +298,16 @@ class LinkBackend:
 
         def run():
             from .linkpair import PairError
-            ok = False
+            ok, why = False, ""
             try:
                 self.link.pair_start(f["addr"], f.get("port", wire.TCP_PORT), on_sas=sas, cancel=cancel)
                 ok = True
-            except (PairError, OSError):
-                pass
+            except (PairError, OSError) as err:
+                why = str(err)
             self._pairs.pop(peer_id, None)
             p = next((x for x in self.peers() if x.id == peer_id), None) or PeerInfo(peer_id, f.get("name", "Laptop"))
+            if why.startswith("Update SyncPad"):
+                self._emit(LinkEvent("warn", data=why))
             self._emit(LinkEvent("paired", p, ok))
             self._input_update()
         threading.Thread(target=run, daemon=True, name="syncpad-link-pair").start()
@@ -287,7 +323,7 @@ class LinkBackend:
         if accept:
             self._pending_perms[peer_id] = dict(perms or {})
         self._requests.pop(peer_id, None)
-        self.link.pair_confirm(peer_id, accept)
+        return self.link.pair_confirm(peer_id, accept)
 
     def connect(self, peer_id):
         self.stopped.discard(peer_id)
@@ -341,6 +377,8 @@ class LinkBackend:
 
     def set_perms(self, peer_id, perms):
         known = {k: v for k, v in perms.items() if k in ("control", "clipboard", "files", "internet")}
+        if "files" in known:                   # the windows say "yes" / "no"
+            known["files"] = {"yes": True, "no": False}.get(known["files"], known["files"])
         self.link.set_permissions(peer_id, **known)
 
     def set_layout(self, layout):
@@ -429,7 +467,9 @@ class LinkBackend:
             self._emit(LinkEvent("status", p))
         c = self.link.controllers.get(bytes.fromhex(pid))
         if c is not None and pid in self.returns:
-            c.spans = self._return_spans(pid)
+            spans = self._return_spans(pid)
+            if spans != c.spans:
+                c.send_layout(spans)
 
     def _on_target(self, st):
         rect = self._primary_rect()
@@ -446,7 +486,13 @@ class LinkBackend:
 
     def _on_request(self, req):
         self._requests[req.id] = req
-        self._emit(LinkEvent("request", PeerInfo(req.id, req.name, req.addr[0] if req.addr else ""), req.sas))
+        self._emit(LinkEvent("request", PeerInfo(req.id, req.name, req.addr or ""), req.sas))
+
+    def _on_request_gone(self, req):
+        """The other laptop gave up, or nobody answered in time."""
+        if self._requests.pop(req.id, None) is not None:
+            self._pending_perms.pop(req.id, None)
+            self._emit(LinkEvent("request_gone", PeerInfo(req.id, req.name)))
 
     def _on_paired(self, pid, name, request_id=None):
         perms = self._pending_perms.pop(request_id, None) if request_id else None
@@ -497,12 +543,24 @@ class LinkBackend:
             out.append([SIDE[side], edge_coord(m, side), a, z])
         return out
 
+    def _mode(self):
+        return str(self.settings.get("link_mode", "edge")).lower()
+
+    def _hotkeys_update(self):
+        """Window mode leaves Ctrl+Alt+arrows to the programs here; Scroll Lock still brings control back."""
+        fn = getattr(self.source, "set_hotkeys", None)
+        if fn is not None:
+            try:
+                fn(cycle=self._mode() != "window", panic_ms=PANIC_MS)
+            except Exception:
+                pass
+
     def _edges_update(self):
         """Recomputes this laptop's crossing edges and every peer's return edges."""
         from .linkinput import Edge
         self.edges, self.returns = {}, {}
         arr = self.arr
-        mode = str(self.settings.get("link_mode", "edge")).lower()
+        mode = self._mode()
         if arr is not None and mode == "edge":
             try:
                 spans = arr.edge_pixels(LOCAL)
@@ -528,6 +586,7 @@ class LinkBackend:
                 src.set_edges(self._input_edges())
             except Exception:
                 pass
+            self._hotkeys_update()
         self._push_glows()
 
     def _input_edges(self):
@@ -578,6 +637,7 @@ class LinkBackend:
         if not ok:
             return False
         self.source = src
+        self._hotkeys_update()
         self.link.attach_source(self)
         self._poller = threading.Thread(target=self._poll, args=(src,), daemon=True, name="syncpad-link-input")
         self._poller.start()
@@ -650,18 +710,20 @@ class LinkBackend:
         elif k == li.EDGE:
             self.crossed(ev.a, ev.b / li.POS_ONE)
         elif k == li.HOTKEY:
+            if self._mode() == "window" and self.link.current is None:
+                return                        # control only starts by clicking into a remote window
             action = {li.HK_TOGGLE: "switch", li.HK_NEXT: "next", li.HK_PREV: "prev"}.get(ev.a)
             if action:
                 self.link.feed(("hotkey", action))
         elif k == li.PANIC:
             self._panic_t = None
-            self.link.feed(("panic",))
-            self.ui(lambda o: (o.panic(0), o.released()))
-            self._emit(LinkEvent("warn", data="Panic: control returned, Link paused for 10 seconds"))
-        elif k == li.RELEASED:
-            if ev.a == li.R_PANIC:
-                self.link.feed(("panic",))
-            elif ev.a in (li.R_WATCHDOG, li.R_LOCK) and self.link.current is not None:
+            controlled = self.link.target.active is not None
+            if self.link.feed(("panic",)):
+                self.ui(lambda o: (o.panic(0), o.released()))
+                self._emit(LinkEvent("warn", data="Control stopped. That laptop is kept out for 30 seconds" if controlled
+                                     else "Panic: control returned, Link paused for 10 seconds"))
+        elif k == li.RELEASED:                # R_PANIC: the PANIC event comes right behind it
+            if ev.a in (li.R_WATCHDOG, li.R_LOCK) and self.link.current is not None:
                 self.link.feed(("released", "watchdog"))
         elif k == li.LOCK:
             if self.link.current is not None:
@@ -672,6 +734,8 @@ class LinkBackend:
         e = self.edges.get(edge_id)
         if e is None or self.arr is None or self.link.current is not None:
             return False
+        if self._buttons() and not self._files_dragged():
+            return False                      # selecting text or moving a window: that stays on this laptop
         mid, side, a, z = e
         px = a + round(frac * (z - a))
         land = self.arr.cross(LOCAL, mid, side, px)
@@ -681,6 +745,18 @@ class LinkBackend:
         if ok:
             self.ui(lambda o: o.crossed(edge_id))
         return ok
+
+    def _files_dragged(self, wait=0.25):
+        """An Explorer drag is on our edge. Its drop target hears of it a moment after the cursor is there."""
+        d = self.link.drag
+        end = time.monotonic() + wait
+        while d is not None and self._buttons():
+            if d.on_edge():
+                return True
+            if time.monotonic() > end:
+                break
+            time.sleep(0.01)
+        return False
 
     def _on_returned(self, pid, side, pos, mon):
         """The target says the cursor pushed through one of its return edges."""
@@ -703,7 +779,8 @@ class LinkBackend:
         rect = self._primary_rect()
         mons = [(m.x, m.y, m.w, m.h) for m in self.local_monitors()]
         name = p.name
-        self.ui(lambda o: o.controlling(name, rect, mons, dim=True, back="Scroll Lock"))
+        dim = self.link.window is None            # a remote window's own picture must stay bright
+        self.ui(lambda o: o.controlling(name, rect, mons, dim=dim, back="Scroll Lock"))
 
 
 def install(server, input_factory="auto"):

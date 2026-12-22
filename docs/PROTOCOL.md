@@ -48,7 +48,8 @@ the AAD. Max frame 4 MiB (64 KiB for the phone's frames on control).
 
 Plaintext starting with `{` is JSON, anything else is binary.
 
-First phone frame: `{"t":"hello","model":...}`. Host answers
+First phone frame: `{"t":"hello","model":...,"uid":...}` (`uid`: 32 hex, a hash that stays the same when the
+app is installed again; a phone that pairs again replaces its old entry; older apps leave it out). Host answers
 `{"t":"welcome","sid":u32,"name":...,"udp":47800,"h":hostId,"ips":[...],"r":remoteId,"link":{"peer":name,"role":role}}`.
 `r` is the laptop's iroh endpoint id, or empty when it is not reachable from other networks.
 `link` says whom this laptop is Linked with: `role` is `controller` (this laptop drives `peer`), `target`
@@ -213,13 +214,16 @@ pairing fingerprint, 16 hex) and `name`. Phones ignore the extra fields.
 
 ### Pairing (TCP 47800, before any session)
 
-    A -> B   "SPDP" | version u8 (1) | mode u8 (0 = 6-digit code, 1 = 8-char code) | A hostId 8 | 15 zero
+    A -> B   "SPDP" | version u8 (2) | mode u8 (0 = 6-digit code, 1 = 8-char code) | A hostId 8 | 15 zero
     B -> A   01 (go on) or 00 (refused: busy, or no code is showing)
-    A -> B   ephA 32 | staticA 32 | len u16 | JSON {"name","h":hostIdHex,"p":port}
+    A -> B   SHA-256("syncpad-link1 commit" | A's part) 32
     B -> A   ephB 32 | staticB 32 | len u16 | JSON {"name","h","p"}
+    A -> B   A's part: ephA 32 | staticA 32 | len u16 | JSON {"name","h":hostIdHex,"p":port}
 
 `eph` are fresh X25519 keys, `static` each laptop's kept X25519 key (fingerprint =
-first 16 hex of SHA-256("syncpad-link1 fp" | static)). T = SHA-256 of everything above.
+first 16 hex of SHA-256("syncpad-link1 fp" | static)). B hangs up when A's part does not fit the hash.
+A is bound to its key before it sees B's, so someone in the middle cannot try keys until both 6-digit
+codes match: one guess in a million per attempt. T = SHA-256(the 29-byte head | A's part | B's part).
 With `shared` = X25519(eph) and `code` = the normalised 8-char code (empty in mode 0):
 
     sas   = HKDF(shared, T, "syncpad-link1 sas", 4) as u32 mod 1 000 000, 6 digits
@@ -273,7 +277,7 @@ the session.
 | 0x4B | L_PING | reply u8, sender ns u64, responder ns u64 | both |
 | 0x4C | L_DRAG | JSON, see Dragging files | both, control stream |
 | 0x30 | M_LSTATE | epoch u32, dx i64, dy i64, wheel i64, hwheel i64, bq u32 | A→B, UDP or TCP |
-| 0x31 | M_LABS | epoch u32, x i32, y i32, buttons u32 | A→B, UDP |
+| 0x31 | M_LABS | epoch u32, x i32, y i32, buttons u32 | A→B, UDP; TCP before a button |
 | 0x20 | M_DATA | offer id 6 ASCII, index u16 (file, or 0xFF01 text, 0xFF02 html, 0xFF03 image), bytes | both, bulk stream |
 
 Edges: 0 left, 1 right, 2 top, 3 bottom, always B's own side. `x = y = -2^31` in L_ENTER keeps

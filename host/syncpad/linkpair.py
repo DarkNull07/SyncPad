@@ -21,6 +21,7 @@ from . import wire
 
 MAGIC = b"SPDP"
 HEAD = struct.Struct(">4sBB8s15s")       # magic, version, mode, A's host id, zero: 29 bytes, like a session head
+VERSION = 2                               # 2: A commits to its keys first, so nobody in the middle can pick matching codes
 MODE_SAS, MODE_CODE = 0, 1
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 32 symbols, no I O 0 1
 CODE_TTL, CODE_TRIES = 120, 5
@@ -51,10 +52,15 @@ def _mac(key, label, t):
     return hmac.new(key, wire.LINK_LABEL + label + t, hashlib.sha256).digest()
 
 
-def _send_part(sock, eph, static, info):
-    body = json.dumps(info).encode()[:2048]
-    sock.sendall(eph + static + struct.pack(">H", len(body)) + body)
+def _part(eph, static, info) -> bytes:
+    body = json.dumps(info).encode()
+    if len(body) > 2048:
+        raise PairError("bad message")
     return eph + static + struct.pack(">H", len(body)) + body
+
+
+def _commit(part: bytes) -> bytes:
+    return hashlib.sha256(wire.LINK_LABEL + b"commit" + part).digest()
 
 
 def _recv_part(sock):
@@ -153,12 +159,19 @@ class _Secrets:
 
 def _exchange(sock, head, mine_eph, my_static_pub, my_info, initiator):
     eph_pub = mine_eph.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    mine = _part(eph_pub, my_static_pub, my_info)
     if initiator:
-        a = _send_part(sock, eph_pub, my_static_pub, my_info)
+        sock.sendall(_commit(mine))
         peer_eph, peer_static, peer_info, b = _recv_part(sock)
+        sock.sendall(mine)
+        a = mine
     else:
+        commit = wire.recv_exact(sock, 32)
+        sock.sendall(mine)
         peer_eph, peer_static, peer_info, a = _recv_part(sock)
-        b = _send_part(sock, eph_pub, my_static_pub, my_info)
+        if not hmac.compare_digest(commit, _commit(a)):
+            raise PairError("bad key")
+        b = mine
     shared = mine_eph.exchange(X25519PublicKey.from_public_bytes(peer_eph))
     if shared == bytes(32):
         raise PairError("bad key")
@@ -215,7 +228,7 @@ class Pairing:
         try:
             sock.settimeout(10)
             _, ver, mode, peer_id, _ = HEAD.unpack(head)
-            if ver != 1 or mode not in (MODE_SAS, MODE_CODE):
+            if ver != VERSION or mode not in (MODE_SAS, MODE_CODE):
                 return
             if mode == MODE_CODE and not self.code_left():
                 sock.sendall(b"\x00")
@@ -299,7 +312,7 @@ def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp
     if code and len(code) != 8:
         raise PairError("The code has 8 letters and digits")
     mode = MODE_CODE if code else MODE_SAS
-    head = HEAD.pack(MAGIC, 1, mode, config.host_id, bytes(15))
+    head = HEAD.pack(MAGIC, VERSION, mode, config.host_id, bytes(15))
     try:
         sock = socket.create_connection((host, port), 5)
     except OSError as e:
@@ -307,7 +320,11 @@ def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp
     try:
         sock.settimeout(10)
         sock.sendall(head)
-        if wire.recv_exact(sock, 1) != b"\x01":
+        try:
+            go = wire.recv_exact(sock, 1)
+        except (OSError, wire.WireError) as e:
+            raise PairError("Update SyncPad on both laptops, then pair again") from e
+        if go != b"\x01":
             raise PairError("That laptop is not taking pairing codes now" if code else "That laptop refused")
         secret = config.link_secret()
         info = {"name": socket.gethostname(), "h": config.host_id.hex(), "p": my_port}

@@ -228,10 +228,13 @@ $('#scrim').addEventListener('click', () => scrimClose && scrimClose());
 
 /* ================================================================ sheets (pairing, permission, peer, update) */
 const Sheet = {
-  onClose: null,
+  onClose: null, next: [],
+  /* a question that may wait its turn behind an open sheet */
+  later(fn) { if (this.isOpen) this.next.push(fn); else fn(); },
   open(html, onClose) { const b = $('#sheetbox'); b.innerHTML = html; this.onClose = onClose || null; $('#sheet').classList.add('open'); scrim(true, () => this.close()); setTimeout(() => { const f = $('[autofocus]', b) || $('.btn', b); f && f.focus(); }, 60); return b; },
   step(html) { const b = $('#sheetbox'); b.innerHTML = `<div class="step">${html}</div>`; return b; },
-  close(silent) { if (!$('#sheet').classList.contains('open')) return; $('#sheet').classList.remove('open'); scrim(false); const f = this.onClose; this.onClose = null; if (f && !silent) f(); },
+  close(silent) { if (!$('#sheet').classList.contains('open')) return; $('#sheet').classList.remove('open'); scrim(false); const f = this.onClose; this.onClose = null; if (f && !silent) f();
+    const n = this.next.shift(); if (n) setTimeout(() => this.later(n), 280); },
   get isOpen() { return $('#sheet').classList.contains('open'); },
 };
 const closeX = '<button class="ibtn x" data-close aria-label="Close">' + svg('x') + '</button>';
@@ -246,7 +249,7 @@ const Pair = {
     this.peer = null; S.found.clear();
     Sheet.open(`${closeX}<div class="step"><h2>Add a laptop</h2><p class="sub">Open SyncPad on the other laptop. Laptops on this network show up here.</p>
       <div class="scan"><span class="radar"></span><span id="scanline">Looking for laptops…</span></div><div class="found" id="found"></div>
-      <p class="note">Both laptops need SyncPad 0.8 or later and the same Wi-Fi or network.</p></div>`, () => this.cancel());
+      <p class="note">Both laptops need SyncPad 0.8.2 or later and the same Wi-Fi or network.</p></div>`, () => this.cancel());
     api('link_discover');
     clearTimeout(this._slow); this._slow = setTimeout(() => { const l = $('#scanline'); if (l && !S.found.size) l.textContent = 'Still looking. Is SyncPad open on the other laptop?'; }, 9000);
   },
@@ -287,10 +290,13 @@ const Pair = {
   cancel() { api('link_stop_discover'); if (this.peer) api('link_cancel_pair', this.peer.id); this.peer = null; clearTimeout(this._slow); },
 };
 
+let askId = null;                 // the pairing request or file offer on screen
 /* files another laptop sends with "Ask before receiving files" on */
 function fileOffer(d) {
   const what = d.count === 1 ? esc(d.names[0]) : `${d.count} files`;
   const list = d.count > 1 ? `<div class="found">${d.names.map(n => `<div class="li"><span class="fi">${svg('file')}</span><div><b>${esc(n)}</b></div></div>`).join('')}${d.count > d.names.length ? `<p class="note">and ${d.count - d.names.length} more</p>` : ''}</div>` : '';
+  if (gone.has(d.id)) return;
+  askId = d.id;
   const box = Sheet.open(`<div class="step"><div class="done"><div class="check">${svg('down')}</div><h2>${esc(d.from)} is sending ${what}</h2>
     <p class="sub">${esc(d.size)} · saved to Downloads\\SyncPad</p></div>${list}
     <div class="acts"><button class="btn ghost" data-deny>Decline</button><button class="btn primary" data-ok autofocus>Accept</button></div></div>`, () => api('answer_file', d.id, false));
@@ -299,7 +305,11 @@ function fileOffer(d) {
 }
 
 /* permission on the other laptop (B) */
+const gone = new Set();
+function askGone(id, text) { gone.add(id); if (askId === id && Sheet.isOpen) { Sheet.close(true); toast(text); } }
 function permission(peer, code) {
+  if (Sheet.isOpen) Sheet.close();       // someone is waiting in front of the other laptop
+  askId = peer.id;
   const box = Sheet.open(`<div class="step"><h2>${esc(peer.name)} wants to pair</h2><p class="sub">Check that this code matches the one on ${esc(peer.name)}.</p>${codeHtml(code)}
     <div class="perms">${switchHtml('control', 'Can control this laptop', 'Its mouse and keyboard work here', false)}${switchHtml('clipboard', 'Share clipboard', '', true)}${switchHtml('files', 'Ask before receiving files', '', true)}</div>
     <p class="note">Control stays off until you turn it on. You can change this later in Laptops.</p>
@@ -320,10 +330,10 @@ const Peer = {
     const p = S.link.peers.find(q => q.id === id); if (!p) return;
     const perms = p.perms || {};
     const box = Sheet.open(`${closeX}<div class="step"><h2>${esc(p.name)}</h2><p class="sub">${chip(p.status)} ${esc(p.host || '')}${p.rtt != null ? ' · ' + Math.round(p.rtt) + ' ms' : ''}</p>
-      <div class="perms">${switchHtml('control', 'Can control this laptop', '', !!perms.control)}${switchHtml('clipboard', 'Share clipboard', '', perms.clipboard !== false)}${switchHtml('files', 'Ask before receiving files', '', perms.files !== 'yes')}</div>
+      <div class="perms">${switchHtml('control', 'Can control this laptop', '', !!perms.control)}${switchHtml('clipboard', 'Share clipboard', '', perms.clipboard !== false)}${switchHtml('files', 'Ask before receiving files', '', perms.files !== 'yes')}${switchHtml('internet', 'Link over the internet', 'When it is on another network. Turn it on there too', !!perms.internet)}</div>
       <div class="acts"><button class="btn danger" data-forget>Forget</button><button class="btn" data-win>Remote window</button><button class="btn primary" data-act>${actLabel(p)}</button></div></div>`);
     box.addEventListener('change', e => { if (!e.target.dataset.perm) return; const v = k => box.querySelector(`[data-perm="${k}"]`).checked;
-      api('link_set_perms', p.id, { control: v('control'), clipboard: v('clipboard'), files: v('files') ? 'ask' : 'yes' }); });
+      api('link_set_perms', p.id, { control: v('control'), clipboard: v('clipboard'), files: v('files') ? 'ask' : 'yes', internet: v('internet') }); });
     const f = box.querySelector('[data-forget]');
     f.addEventListener('click', () => { if (!f.classList.contains('armed')) { f.classList.add('armed'); f.textContent = 'Forget for good?'; return; } api('link_forget', p.id); Sheet.close(); });
     box.querySelector('[data-win]').addEventListener('click', () => { api('link_open_window', p.id); Sheet.close(); });
@@ -479,6 +489,8 @@ const Arr = {
 addEventListener('resize', () => { placeIndicator(true); if (cur === 'laptops') Arr.fit(true); });
 
 /* ================================================================ rendering each part of the state */
+/* only when it differs: replacing the same rows again would replay their entrance and drop the focus */
+const put = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
 const R = {
   status() {
     const st = S.status; if (!$('#h-title')) return;
@@ -509,8 +521,8 @@ const R = {
   qr() { const img = $('#qr'); if (img && S.qr && img.src !== S.qr) { img.classList.remove('on'); img.onload = () => img.classList.add('on'); img.src = S.qr; } },
   devices() {
     const box = $('#devlist'); if (!box) return;
-    box.innerHTML = S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : 'Paired'}</small></div><button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
-      : '<div class="empty">No phone paired yet. Scan the code with SyncPad on the phone.</div>';
+    put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}</small></div><button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
+      : '<div class="empty">No phone paired yet. Scan the code with SyncPad on the phone.</div>');
   },
   transfers() {
     const box = $('#translist'); const t0 = S.transfers[0];
@@ -545,13 +557,13 @@ const R = {
     const s = S.settings; $$('[data-set]').forEach(i => { i.checked = i.dataset.set === 'ui' ? s.ui !== 'classic' : !!s[i.dataset.set]; });
   },
   link() {
-    const L = S.link; Arr.render(); if (cur === 'laptops') Arr.fit(false);
+    const L = S.link; Arr.render(); if (cur === 'laptops' && !Arr.drag) Arr.fit(false);
     const box = $('#peerlist'); if (!box) return;
-    box.innerHTML = L.peers.length ? L.peers.map((p, i) => `<div class="li enter" style="--i:${i}"><span class="fi">${svg('laptop')}</span><div><b>${esc(p.name)}</b><small>${chip(p.status)}</small></div><div class="acts"><button class="btn sm ${p.status === 'control' ? 'primary' : ''}" data-act="${esc(p.id)}">${actLabel(p)}</button><button class="ibtn" data-win="${esc(p.id)}" aria-label="Open remote window" title="Open remote window">${svg('remote')}</button><button class="ibtn" data-peer="${esc(p.id)}" aria-label="Details">${svg('settings')}</button></div></div>`).join('')
-      : '<div class="empty">No laptop paired yet.<br><button class="btn sm primary" data-addlap style="margin-top:10px">Add laptop</button></div>';
+    put(box, L.peers.length ? L.peers.map((p, i) => `<div class="li enter" style="--i:${i}"><span class="fi">${svg('laptop')}</span><div><b>${esc(p.name)}</b><small>${chip(p.status)}</small></div><div class="acts"><button class="btn sm ${p.status === 'control' ? 'primary' : ''}" data-act="${esc(p.id)}">${actLabel(p)}</button><button class="ibtn" data-win="${esc(p.id)}" aria-label="Open remote window" title="Open remote window">${svg('remote')}</button><button class="ibtn" data-peer="${esc(p.id)}" aria-label="Details">${svg('settings')}</button></div></div>`).join('')
+      : '<div class="empty">No laptop paired yet.<br><button class="btn sm primary" data-addlap style="margin-top:10px">Add laptop</button></div>');
     const rw = $('#rwlist');
-    if (rw) rw.innerHTML = L.peers.length ? L.peers.map((p, i) => `<div class="li enter" style="--i:${i}"><span class="fi">${svg('remote')}</span><div><b>${esc(p.name)}</b><small>${chip(p.status)}</small></div><button class="btn sm primary" data-win="${esc(p.id)}" ${p.status === 'offline' ? 'disabled' : ''}>Open</button></div>`).join('')
-      : '<div class="empty">Pair a laptop first, then open any of its windows here.<br><button class="btn sm primary" data-addlap style="margin-top:10px">Add laptop</button></div>';
+    if (rw) put(rw, L.peers.length ? L.peers.map((p, i) => `<div class="li enter" style="--i:${i}"><span class="fi">${svg('remote')}</span><div><b>${esc(p.name)}</b><small>${chip(p.status)}</small></div><button class="btn sm primary" data-win="${esc(p.id)}" ${p.status === 'offline' ? 'disabled' : ''}>Open</button></div>`).join('')
+      : '<div class="empty">Pair a laptop first, then open any of its windows here.<br><button class="btn sm primary" data-addlap style="margin-top:10px">Add laptop</button></div>');
     const o = L.options; Ctl.mode && Ctl.mode(o.mode); Ctl.wait && Ctl.wait(o.wait);
     $('#lclip').checked = o.clipboard !== false; $('#lfiles').checked = o.files !== false;
     const ctl = L.peers.find(p => p.status === 'control');
@@ -665,12 +677,14 @@ window.SP = {
           case 'link_found': Pair.found(d); break;
           case 'link_paired': Pair.paired(d.peer, d.ok); break;
           case 'link_request': permission(d.peer, d.code); break;
+          case 'link_request_gone': askGone(d, 'The other laptop stopped pairing'); break;
+          case 'file_offer_gone': askGone(d, 'Not received: nobody answered in time'); break;
           case 'link_sas': Pair.sas(d.peer && d.peer.id, d.code); break;
-          case 'file_offer': fileOffer(d); break;
+          case 'file_offer': Sheet.later(() => fileOffer(d)); break;
           case 'phone_list': R.phone(d); break;
           case 'phone_error': if ($('#pmsg')) { $('#pmsg').textContent = d; $('#plist').innerHTML = ''; } break;
           case 'toast': toast(d.text, d.tone); break;
-          case 'offer_update': offerUpdate(d); break;
+          case 'offer_update': Sheet.later(() => offerUpdate(d)); break;
           case 'go': go(d); break;
         }
       } catch (err) { console.error(k, err); }

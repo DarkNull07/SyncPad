@@ -35,7 +35,7 @@ def test_struct_layouts():
 
 def test_dll_loads_and_version():
     d = li.LinkInput()
-    assert d.version() == 0x00010000
+    assert d.version() == 0x00010100
     for name in ("si_start", "si_stop", "si_capture", "si_set_edges", "si_poll",
                  "si_heartbeat", "si_set_hotkeys", "si_version", "si_captured"):
         assert hasattr(d._dll, name)

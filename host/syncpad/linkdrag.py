@@ -94,6 +94,25 @@ class DragManager:
         self.out = None             # (peer, offer id): our drag went across
         self.inc = None             # {peer, id, offer, dropped, t}: a drag that came here
         self.on_event = lambda s: None
+        self._stop = threading.Event()
+
+    def on_edge(self) -> bool:
+        """Files are being dragged and the drag is on this laptop's edge right now."""
+        over = self.over
+        return bool(over and over[0] and time.monotonic() - over[1] <= FRESH)
+
+    def _allowed(self, peer) -> bool:
+        cfg = self.link.config
+        return bool(cfg.settings.get("link_files", True)) and bool(cfg.host_perms(peer).get("files", "ask"))
+
+    def _controls_us(self, peer) -> bool:
+        t = getattr(self.link, "target", None)
+        by = t.controlled_by() if t is not None else None
+        return bool(by and by[0] == peer)
+
+    def _we_control(self, peer) -> bool:
+        c = getattr(self.link, "controllers", {}).get(peer)
+        return c is not None and bool(getattr(c, "entered", False))
 
     def start(self):
         self.native.start(self._strip_enter, self._strip_leave, self._strip_drop)
@@ -101,6 +120,7 @@ class DragManager:
         return self
 
     def stop(self):
+        self._stop.set()
         self.native.stop()
         self.native.ghost_hide()
 
@@ -134,7 +154,7 @@ class DragManager:
             over = self.over
             if not over or not over[0] or time.monotonic() - over[1] > FRESH:
                 return
-            if self.link.config.host_perms(peer).get("files") is False:
+            if not self._allowed(peer):
                 return
             clip = getattr(self.link, "clip", None)
             if clip is None:
@@ -161,18 +181,19 @@ class DragManager:
             if not files:
                 return
             clip = getattr(self.link, "clip", None)
-            if clip is None or self.link.config.host_perms(peer).get("files") is False:
+            if clip is None or not self._allowed(peer):
                 return
             offer = {"id": oid, "formats": ["files"], "files": files, "size": sum(f["size"] for f in files)}
             with clip._lock:
                 clip._pending[(peer, oid)] = offer
             with self._lock:
-                self.inc = {"peer": peer, "id": oid, "offer": offer, "dropped": False, "t": time.monotonic()}
+                self.inc = {"peer": peer, "id": oid, "offer": offer, "dropped": False, "t": time.monotonic(),
+                            "ours": self._we_control(peer)}
             title, size = summary(files)
             self.native.ghost_show(title, size, len(files))
             self.native.watch_up(self._local_up)
         elif m.get("drop"):
-            self.drop(peer, oid)
+            self.drop(peer, oid, sure=self._controls_us(peer))
         elif m.get("cancel"):
             with self._lock:
                 if self.inc and self.inc["id"] == oid and not self.inc["dropped"]:
@@ -182,7 +203,8 @@ class DragManager:
         """The left button came up here while the ghost was showing."""
         with self._lock:
             inc = self.inc
-        if inc and not inc["dropped"]:
+        # Only a drag that crossed with the person's own mouse: a click must never accept anybody's files.
+        if inc and not inc["dropped"] and (inc["ours"] or self._controls_us(inc["peer"])):
             self.drop(inc["peer"], inc["id"])
 
     def controlled(self, st):
@@ -201,7 +223,8 @@ class DragManager:
             self.native.watch_up(None)
             self.native.ghost_hide()
 
-    def drop(self, peer, oid):
+    def drop(self, peer, oid, sure=True):
+        """sure: the drop came from whoever has the mouse here. Otherwise the "ask" permission decides."""
         with self._lock:
             inc = self.inc
             if not inc or inc["id"] != oid or inc["peer"] != peer or inc["dropped"]:
@@ -214,18 +237,28 @@ class DragManager:
         except Exception:
             folder = None
         folder = folder or self.native.desktop()
-        threading.Thread(target=self._fetch, args=(inc, folder), daemon=True, name="syncpad-link-dropfetch").start()
+        threading.Thread(target=self._fetch, args=(inc, folder, sure), daemon=True, name="syncpad-link-dropfetch").start()
         return True
 
-    def _fetch(self, inc, folder):
+    def _fetch(self, inc, folder, sure=True):
         clip = self.link.clip
+        if not sure and self.link.config.host_perms(inc["peer"]).get("files") is not True:
+            if not clip.on_ask(inc["peer"].hex(), inc["offer"]):
+                self.native.ghost_hide()
+                with self._lock:
+                    if self.inc is inc:
+                        self.inc = None
+                return
         title, size = summary(inc["offer"]["files"])
         where = Path(folder).name or str(folder)
         self.native.ghost_progress(0.0, f"Copying to {where}")
 
         def progress(done, total):
             self.native.ghost_progress(done / max(total, 1), f"{human_size(done)} of {human_size(total)}")
-        paths = clip.fetch(inc["peer"], inc["id"], folder=folder, clipboard=False, on_progress=progress)
+        try:
+            paths = clip.fetch(inc["peer"], inc["id"], folder=folder, clipboard=False, on_progress=progress)
+        except OSError:                     # the folder is read-only, the disk is full
+            paths = None
         n = len(inc["offer"]["files"])
         if paths:
             text = f"Copied {title if n == 1 else f'{n} files'} to {where}"
@@ -239,8 +272,7 @@ class DragManager:
         self.last = paths
 
     def _reaper(self):
-        while True:
-            time.sleep(1.0)
+        while not self._stop.wait(1.0):
             with self._lock:
                 inc = self.inc
                 if inc and not inc["dropped"] and time.monotonic() - inc["t"] > GHOST_WAIT:

@@ -43,6 +43,7 @@ def test_file_offer_waits_for_the_answer():
     class A:
         peers = {}
         asks = {}
+        waiting = {}
         link_q = __import__("queue").Queue()
     a = A()
     ask = webapp.WebApp.ask_file.__get__(a)

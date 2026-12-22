@@ -100,6 +100,7 @@ class Session:
         self.clipsync = True
         self.cable = False
         self.closed = False
+        self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
     @property
     def via(self):
@@ -109,8 +110,18 @@ class Session:
         return "USB" if self.addr[0] == "127.0.0.1" or self.cable else "Wi-Fi"
 
     def send(self, **m):
+        data = json.dumps(m).encode()
         try:
-            self.ch.send(json.dumps(m).encode())
+            with self._early_lock:
+                if self._early is not None:
+                    if m.get("t") != "welcome":        # the phone hangs up if anything comes before it
+                        self._early.append(data)
+                        return
+                    rest, self._early = self._early, None
+                    for d in [data, *rest]:
+                        self.ch.send(d)
+                    return
+            self.ch.send(data)
         except OSError:
             pass
 
@@ -563,7 +574,7 @@ class Server:
                     ch.max_recv = wire.MAX_FRAME
                     self.link.target.serve(ch, keys, device_id, self.config.devices[device_id]["name"], addr)
                 return
-            if not host and self.config.confirm(device_id, key, model):
+            if not host and self.config.confirm(device_id, key, model, str(hello.get("uid", ""))):
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:

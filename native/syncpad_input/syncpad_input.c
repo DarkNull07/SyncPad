@@ -23,7 +23,7 @@
 #include <string.h>
 
 #define SI_EXPORT __declspec(dllexport)
-#define SI_VERSION 0x00010000 /* 1.0.0 */
+#define SI_VERSION 0x00010100 /* 1.1.0 */
 
 /* ---- public types (mirrored in host/syncpad/linkinput.py) ---- */
 typedef struct {
@@ -108,6 +108,8 @@ static unsigned char g_remote[512]; /* key pressed while captured */
 static unsigned char g_btn_remote[5];
 static int g_ctrl, g_alt, g_esc;    /* physical modifier state for panic */
 static DWORD g_panic_since;
+static int g_panic_done;            /* reported once per hold */
+static int g_edge_hold;             /* just came back: leave the edge before crossing again */
 static int g_abs_have; static LONG g_abs_x, g_abs_y; /* absolute devices */
 
 static int key_index(const KBDLLHOOKSTRUCT *k) {
@@ -126,6 +128,7 @@ static void apply_clip(void) {
 static void release(int reason) {
     if (InterlockedExchange(&g_captured, 0)) {
         ClipCursor(NULL);
+        g_edge_hold = 1;
         push(SI_RELEASED, reason, 0, 0);
     }
     g_panic_since = 0;
@@ -133,7 +136,8 @@ static void release(int reason) {
 
 static void do_capture(int on, int x, int y) {
     if (on) {
-        memset(g_remote, 0, sizeof g_remote);
+        /* bit 2 (a hotkey still held down) stays, or its autorepeat would fire again */
+        for (int i = 0; i < (int)sizeof g_remote; i++) g_remote[i] &= 2;
         memset(g_btn_remote, 0, sizeof g_btn_remote);
         g_clip_pt.x = x; g_clip_pt.y = y;
         g_abs_have = 0;
@@ -168,6 +172,9 @@ static void edge_check(POINT pt) {
         }
     }
     LeaveCriticalSection(&g_edge_cs);
+    if (g_edge_hold) {
+        if (hit >= 0) hit = -1; else g_edge_hold = 0;
+    }
     if (hit != g_edge_cur) {
         g_edge_cur = hit; g_edge_since = GetTickCount(); g_edge_fired = 0;
     }
@@ -214,7 +221,10 @@ static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp) {
             /* button-up for a press that started locally: let it through */
             return CallNextHookEx(NULL, code, wp, lp);
         }
-        return 1; /* moves and wheel come from Raw Input */
+        /* The wheel comes from here: precision touchpads scroll through the hook but not Raw Input. */
+        if (wp == WM_MOUSEWHEEL) push(SI_WHEEL, (short)HIWORD(m->mouseData) * 8, 0, 0);
+        else if (wp == WM_MOUSEHWHEEL) push(SI_WHEEL, 0, (short)HIWORD(m->mouseData) * 8, 0);
+        return 1; /* moves come from Raw Input */
     }
     if (btn >= 0 && !down && g_btn_remote[btn]) {
         g_btn_remote[btn] = 0;
@@ -238,7 +248,7 @@ static LRESULT CALLBACK key_proc(int code, WPARAM wp, LPARAM lp) {
     else if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU) g_alt = down;
     else if (vk == VK_ESCAPE) g_esc = down;
     if (g_ctrl && g_alt && g_esc) { if (!g_panic_since) g_panic_since = GetTickCount() | 1; }
-    else g_panic_since = 0;
+    else { g_panic_since = 0; g_panic_done = 0; }
 
     int idx = key_index(k);
     int sc = idx;
@@ -250,9 +260,16 @@ static LRESULT CALLBACK key_proc(int code, WPARAM wp, LPARAM lp) {
         g_remote[idx] = down ? (g_remote[idx] | 2) : (g_remote[idx] & ~2);
         return 1;
     }
-    if ((g_cfg.flags & 1) && g_ctrl && g_alt && (vk == VK_LEFT || vk == VK_RIGHT)) {
-        if (down) push(SI_HOTKEY, vk == VK_LEFT ? 2 : 3, 0, 0);
-        return 1;
+    if (vk == VK_LEFT || vk == VK_RIGHT) {
+        if (g_remote[idx] & 2) {                /* held since the hotkey: once per press */
+            if (!down) g_remote[idx] &= ~2;
+            return 1;
+        }
+        if ((g_cfg.flags & 1) && g_ctrl && g_alt && down) {
+            g_remote[idx] |= 2;
+            push(SI_HOTKEY, vk == VK_LEFT ? 2 : 3, 0, 0);
+            return 1;
+        }
     }
 
     if (g_captured) {
@@ -298,25 +315,35 @@ static void on_raw(HRAWINPUT h) {
         dx = m->lLastX * 256; dy = m->lLastY * 256;
     }
     if (dx || dy) push(SI_MOVE, dx, dy, 0);
-    if (m->usButtonFlags & RI_MOUSE_WHEEL)
-        push(SI_WHEEL, (short)m->usButtonData * 8, 0, 0);
-    if (m->usButtonFlags & RI_MOUSE_HWHEEL)
-        push(SI_WHEEL, 0, (short)m->usButtonData * 8, 0);
 }
 
 /* ---- window / thread ---- */
 static void tick(void) {
     DWORD now = GetTickCount();
+    /* Also without capture: on the laptop being controlled the chord throws the other one out. */
+    if (g_panic_since && !g_panic_done && (int)(now - g_panic_since) >= g_cfg.panic_ms) {
+        g_panic_done = 1;
+        release(R_PANIC);
+        push(SI_PANIC, 0, 0, 0);
+        return;
+    }
     if (g_captured) {
-        if (g_panic_since && (int)(now - g_panic_since) >= g_cfg.panic_ms) {
-            release(R_PANIC);
-            push(SI_PANIC, 0, 0, 0);
-            return;
-        }
         if ((int)(now - (DWORD)g_last_hb) >= g_cfg.watchdog_ms) { release(R_WATCHDOG); return; }
         apply_clip();
     }
     edge_tick();
+}
+
+/* Ctrl+Alt+Del, a UAC prompt or the lock screen: the hooks see no key-ups there, so forget what is held. */
+static void CALLBACK on_desktop(HWINEVENTHOOK h, DWORD ev, HWND w, LONG o, LONG c, DWORD t, DWORD ms) {
+    (void)h; (void)ev; (void)w; (void)o; (void)c; (void)t; (void)ms;
+    int was = g_captured;
+    g_ctrl = g_alt = g_esc = 0;
+    g_panic_done = 0;
+    release(R_LOCK);
+    memset(g_remote, 0, sizeof g_remote);
+    memset(g_btn_remote, 0, sizeof g_btn_remote);
+    if (was) push(SI_LOCK, 0, 0, 0);
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -353,6 +380,8 @@ static DWORD WINAPI thread_main(LPVOID arg) {
     WTSRegisterSessionNotification(g_hwnd, NOTIFY_FOR_THIS_SESSION);
     g_mh = SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, g_mod, 0);
     g_kh = SetWindowsHookExW(WH_KEYBOARD_LL, key_proc, g_mod, 0);
+    HWINEVENTHOOK dh = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, NULL,
+                                       on_desktop, 0, 0, WINEVENT_OUTOFCONTEXT);
     SetTimer(g_hwnd, TIMER_ID, 50, NULL);
     InterlockedExchange(&g_running, (g_hwnd && g_mh && g_kh) ? 1 : -1);
     SetEvent(g_ready);
@@ -365,6 +394,7 @@ static DWORD WINAPI thread_main(LPVOID arg) {
     }
     release(R_STOP);
     KillTimer(g_hwnd, TIMER_ID);
+    if (dh) UnhookWinEvent(dh);
     if (g_mh) UnhookWindowsHookEx(g_mh);
     if (g_kh) UnhookWindowsHookEx(g_kh);
     g_mh = g_kh = NULL;
@@ -390,7 +420,7 @@ SI_EXPORT int si_start(const si_config *cfg) {
     g_head = g_tail = 0; g_dropped = 0;
     memset(g_remote, 0, sizeof g_remote);
     memset(g_btn_remote, 0, sizeof g_btn_remote);
-    g_ctrl = g_alt = g_esc = 0; g_panic_since = 0;
+    g_ctrl = g_alt = g_esc = 0; g_panic_since = 0; g_panic_done = 0; g_edge_hold = 0;
     g_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     g_running = 0;
     g_thread = CreateThread(NULL, 0, thread_main, NULL, 0, &g_tid);
