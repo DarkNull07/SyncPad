@@ -138,7 +138,8 @@ class OverlayThread:
         """Runs fn(self) on the Tk thread."""
         if not self._started:
             self._started = True
-            threading.Thread(target=self._run, daemon=True, name="syncpad-overlays").start()
+            self._thread = threading.Thread(target=self._run, daemon=True, name="syncpad-overlays")
+            self._thread.start()
         self.q.put(fn)
 
     def _run(self):
@@ -194,9 +195,11 @@ class OverlayThread:
                 pass
         self.call(go)
 
-    def stop(self):
+    def stop(self, wait=0):
         if self._started:
             self.q.put(None)
+            if wait:
+                self._thread.join(wait)
 
 
 # ================================================================ the bridge
@@ -510,8 +513,11 @@ class WebApp:
                 self.tray.stop()
             except Exception:
                 pass
+        self.overlay.stop(wait=5)       # its hidden Tk root would own the classic window's pictures
         from .ui import App
-        App(self.config, self.server, self.usb).run()
+        app = App(self.config, self.server, self.usb)
+        self.q = app.q                  # a second start still asks here for the window
+        app.run()
 
     def _open_window(self, webview):
         theme = self.config.settings.get("theme", "system")
@@ -763,7 +769,7 @@ class WebApp:
 
     def status_state(self):
         live = self.server.all_sessions()
-        st = {"connected": bool(live), "paired": bool(self.config.devices), "phone": "", "via": "", "viewing": bool(self.server.viewers)}
+        st = {"connected": bool(live), "paired": any(d.get("kind") != "host" for d in list(self.config.devices.values())), "phone": "", "via": "", "viewing": bool(self.server.viewers)}
         if live:
             s = live[0]
             via = s.via
@@ -786,7 +792,9 @@ class WebApp:
 
     def devices_state(self):
         live = {s.device_id for s in self.server.all_sessions()}
-        return [{"id": did, "name": d.get("name", "Phone")[:40], "live": did in live} for did, d in list(self.config.devices.items())]
+        # The ids are bytes and the page speaks JSON: they travel as hex (see forget).
+        return [{"id": did.hex(), "name": d.get("name", "Phone")[:40], "live": did in live} for did, d in list(self.config.devices.items())
+                if d.get("kind") != "host"]        # paired laptops have their own page
 
     def transfers_state(self):
         out = []
@@ -1169,6 +1177,11 @@ class WebApp:
             self.say(f"Sending {len(files)} file{'s' if len(files) > 1 else ''} to the phone")
 
     def forget(self, did):
+        """`did` is the id as the page has it: hex."""
+        try:
+            did = bytes.fromhex(did)
+        except ValueError:
+            return
         peer = self.config.devices.get(did, {}).get("remote", "")
         self.config.forget(did)
         if peer and self.server.remote:

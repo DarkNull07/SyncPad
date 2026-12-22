@@ -170,7 +170,7 @@ class App:
         w, h = (int(v) for v in size.split("x")) if "x" in size else (W, H)
         self.size = (max(W, w), max(H, h))
         r.geometry(f"{self.s(self.size[0])}x{self.s(self.size[1])}")
-        self._ico = [ImageTk.PhotoImage(icon_image(n)) for n in (64, 32, 16)]
+        self._ico = [ImageTk.PhotoImage(icon_image(n), master=r) for n in (64, 32, 16)]
         r.iconphoto(True, *self._ico)
         r.protocol("WM_DELETE_WINDOW", self.hide)
 

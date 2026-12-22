@@ -26,7 +26,7 @@ class StubConfig:
     def __init__(self, theme):
         self.settings = {"usb": True, "clipsync": True, "remote": True, "updates": False, "theme": theme,
                          "window": "1040x700", "zoomed": False}
-        self.devices = {"d1": {"name": "Pixel 8"}, "d2": {"name": "Galaxy S24"}}
+        self.devices = {b"\x01" * 16: {"name": "Pixel 8"}, b"\x02" * 16: {"name": "Galaxy S24"}}     # bytes, as in Config
 
     def pair_link(self, port):
         return f"syncpad://pair?h=demo-laptop&p={port}&k=0123456789abcdef"
@@ -39,7 +39,7 @@ class StubConfig:
 
 
 class StubSession:
-    device_id, model, via = "d1", "Pixel 8", "Wi-Fi"
+    device_id, model, via = b"\x01" * 16, "Pixel 8", "Wi-Fi"
 
     def close(self):
         pass
