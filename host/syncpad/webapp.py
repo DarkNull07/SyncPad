@@ -397,7 +397,7 @@ class Api:
         self._app.mirror.stop()
 
     def mirror_setup(self):
-        threading.Thread(target=self._app.mirror.setup, daemon=True).start()       # adb takes seconds
+        self._app.mirror.setup()                   # returns at once; adb takes seconds
 
     def link_show_code(self, perms=None):
         """This laptop shows a code for one on another network; it arrives as a link_code event."""
