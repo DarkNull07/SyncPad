@@ -18,7 +18,7 @@ import time
 ALPN = b"syncpad/1"
 PAIR_ALPN = b"syncpad-pair/1"       # the short-lived meeting point of two laptops that pair by a typed code
 FROM = "127.0.0.2"          # source address of bridged connections, so the server can say "Internet"
-PRIORITY = {1: 10, 2: 0, 3: -10, 4: 10, 5: -10}     # control, screen, file, laptop link, its bulk stream: higher goes first
+PRIORITY = {1: 10, 2: 0, 3: -10, 4: 10, 5: -10, 6: 0}   # control, screen, file, laptop link, its bulk stream, the phone's screen: higher goes first
 
 
 def meeting_key(code: str) -> bytes:

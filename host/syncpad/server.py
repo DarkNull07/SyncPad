@@ -19,8 +19,8 @@ from .fsapi import FsSession
 from .recorder import Recorder
 from .system import tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
-from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME, M_STATE,
-                   M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
+from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_MIRROR, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME,
+                   M_STATE, M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
 
 IDLE_LIMIT = 4.0
 MAX_PEERS, MAX_PER_PEER = 64, 16       # connections at once, in all and from one address
@@ -99,6 +99,7 @@ class Session:
         self.pad = None
         self.clipsync = True
         self.cable = False
+        self.mirror = False         # this phone's app can show its screen here
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -234,6 +235,8 @@ class Session:
             self.server.unlock(str(m.get("s", ""))[:128], self)
         elif t == "remote":
             self.server.config.set_remote(self.device_id, m.get("id", ""))
+        elif t == "mirror" and self.server.mirror:
+            self.server.mirror.told(self, m)
 
     def _record(self):
         show = self.server.on_record
@@ -309,6 +312,7 @@ class Server:
         self.agent_eye = None                # a second connection to it, for pictures, so they never delay typing
         self.link_backend = None             # linkbackend.LinkBackend: what the Laptops tab and tray use
         self.link = None                     # link.Link, once enable_link() ran: laptops controlling laptops
+        self.mirror = None                   # set by the app: mirror.Mirror, the phone's screen on this laptop
         from .agent import session_locked
         self.session_locked = session_locked
 
@@ -451,6 +455,8 @@ class Server:
             self.link_backend.stop()
         if self.link:
             self.link.stop()
+        if self.mirror:
+            self.mirror.close()
         for s in self._socks:
             s.close()
         for s in self.all_sessions():
@@ -541,8 +547,10 @@ class Server:
                 self.link.pairing.serve(sock, head, addr)
                 return
             key = self.config.key_for(device_id) if head[:4] == MAGIC else None
-            if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK, KIND_LINK_BULK):
+            if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_MIRROR):
                 return
+            if kind == KIND_MIRROR and (not self.mirror or device_id not in self.config.devices):
+                return                          # pairing happens on the control channel only
             host = self.config.is_host(device_id)
             linkish = kind in (KIND_LINK, KIND_LINK_BULK)
             if host and kind == KIND_SCREEN:    # a paired laptop's remote window: see remotewin.py
@@ -578,7 +586,11 @@ class Server:
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr)
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True))
+            elif kind == KIND_MIRROR:
+                ch.max_recv = wire.MAX_FRAME
+                ch.send(b'{"t":"welcome","mirror":1}')
+                self.mirror.serve(ch, device_id, model, addr)
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
@@ -603,8 +615,9 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False):
         s = Session(self, ch, keys, device_id, model, addr)
+        s.mirror = mirror
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
