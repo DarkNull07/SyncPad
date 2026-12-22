@@ -81,6 +81,14 @@ interface Shell {
     fun confirm(reason: String, then: () -> Unit) {}
     /** Opens Android's page for letting SyncPad install its own updates. */
     fun allowInstalls() {}
+    /** Shows Android's own question about sharing the screen. The answer goes to hub.mirror. */
+    fun askScreen() {}
+    /** Gets the add-on app that lets the laptop control this phone. */
+    fun installAddon() {}
+    /** Opens the place where Android lets the person switch the add-on on. */
+    fun openAddonSettings() {}
+    /** Opens Android's page where the person can let SyncPad run in the background. */
+    fun openBatterySettings() {}
     /** Hides Android's status and navigation bars; a swipe from the edge shows them for a moment. */
     fun immersive(on: Boolean) {}
 }
@@ -90,7 +98,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DECK("Deck", Icons.Rounded.GridView), MORE("More", Icons.Rounded.MoreHoriz)
 }
 
-private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed")
+private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -140,6 +148,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     "connect" -> ConnectPage(shell)
                     "settings" -> SettingsPage(shell)
                     "speed" -> SpeedPage(hub)
+                    "mirror" -> MirrorPage(shell)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)
                     Tab.SCREEN.name -> ScreenPage(shell, fullScreen, keep, transition.targetState == androidx.compose.animation.EnterExitState.PostExit) { if (sideways) fullWide = it else fullTall = it }

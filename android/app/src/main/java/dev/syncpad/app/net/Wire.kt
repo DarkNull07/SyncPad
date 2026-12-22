@@ -20,12 +20,16 @@ object Wire {
     const val CONTROL = 1
     const val SCREEN = 2
     const val FILE = 3
+    /** This phone's screen, to the laptop. */
+    const val MIRROR = 6
     const val STATE: Byte = 1
     const val BUTTON: Byte = 2
     const val UPING: Byte = 9
     const val DATA: Byte = 0x20
     const val VIDEO: Byte = 0x11
     const val ACK: Byte = 0x12
+    const val TOUCH: Byte = 0x13
+    const val SCROLL: Byte = 0x14
     const val TAG = 16
     const val MAX_FRAME = 4 * 1024 * 1024
     val MAGIC = "SPD1".toByteArray()

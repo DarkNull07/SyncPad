@@ -150,6 +150,8 @@ class Hub(private val ctx: Context) : Sink {
     var checkUpdates: Boolean by pref("updates", true) { if (checkUpdates) checkForUpdate(force = true) else update = null }
     var remote: Boolean by pref("remote", true) { link.remote = remote; if (remote) link.tellRemote() }
     var sharp: Boolean by pref("sharp", false)
+    /** Whether the laptop may touch and type here while it sees the screen. */
+    var mirrorControl: Boolean by pref("mirrorcontrol", false) { mirror.poke() }
     var toldUnsteady = false
 
     val version: String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -211,7 +213,12 @@ class Hub(private val ctx: Context) : Sink {
         h.onHost = { prefs.edit().putString("hidHost", it).apply() }
     }
 
+    /** This phone's screen on the laptop. */
+    val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
+
     init {
+        // INTEGRATION: the ways to control this phone, best first. Replace this comment with
+        // dev.syncpad.app.control.Controls.all = listOf(dev.syncpad.app.control.ShellControl(ctx), dev.syncpad.app.control.AddonControl(ctx))
         link.uid = phoneId()
         link.mode = mode
         link.remote = remote
@@ -262,7 +269,8 @@ class Hub(private val ctx: Context) : Sink {
         if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SyncPad")
         ?.apply { setReferenceCounted(false) }
 
-    private var front = false
+    @Volatile private var front = false
+    val inFront get() = front
 
     fun foreground() {
         front = true
@@ -270,6 +278,7 @@ class Hub(private val ctx: Context) : Sink {
         runCatching { wifiLock?.acquire() }       // stops Wi-Fi power saving, the main source of jitter
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
         link.nudge()
+        mirror.resumed()
         if (hidOn || mode == Mode.BT) hidLink.start()
         checkForUpdate()
         // Back from Android's "install unknown apps" page: carry on with the update.
@@ -343,10 +352,19 @@ class Hub(private val ctx: Context) : Sink {
     fun background() {
         front = false
         releaseHeld()
-        runCatching { wifiLock?.release() }
-        if (transfers.none { it.running }) io.execute { link.stop(); tunnel?.close() }
         hidLink.stop()
+        rest()
     }
+
+    /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way, no shared screen. */
+    private fun rest() {
+        if (front || mirror.busy) return
+        runCatching { wifiLock?.release() }
+        if (transfers.none { it.running }) io.execute { if (!front && !mirror.busy) { link.stop(); tunnel?.close() } }
+    }
+
+    /** A moment later, so the laptop still hears that it ended. */
+    fun mirrorEnded() { main.postDelayed({ rest() }, 700) }
 
     // ---- laptops
     private fun loadLaptops(): List<Laptop> = runCatching {
@@ -371,6 +389,7 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     fun select(l: Laptop) {
+        if (l.hostId != current) mirror.stop("user")          // the person agreed to show it to the other one
         current = l.hostId
         prefs.edit().putString("current", l.hostId).apply()
         io.execute { link.stop(); link.start(l) }
@@ -380,7 +399,7 @@ class Hub(private val ctx: Context) : Sink {
 
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
-        if (current == l.hostId) { current = null; io.execute { link.stop() } }
+        if (current == l.hostId) { mirror.stop("user"); current = null; io.execute { link.stop() } }
     }
 
     // ---- Sink: goes to whichever transport is in use
@@ -457,6 +476,7 @@ class Hub(private val ctx: Context) : Sink {
                 if (m.has("keys")) recorded = Link.strings(m.getJSONArray("keys")) else if (!cancelledRecording) notice = m.optString("err")
                 cancelledRecording = false
             }
+            "mirror" -> main.post { mirror.told(m) }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
     }
@@ -667,7 +687,7 @@ class Hub(private val ctx: Context) : Sink {
             t.cancelled -> "Cancelled"
             else -> "Failed: " + (r.exceptionOrNull()?.message ?: "connection lost")
         }
-        if (!front && transfers.none { it.running }) io.execute { if (!front) link.stop() }
+        rest()
     }
 
     // ---- deck
