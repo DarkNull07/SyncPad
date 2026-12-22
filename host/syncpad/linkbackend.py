@@ -129,6 +129,9 @@ class LinkBackend:
         self._pending_perms = {}     # B: request id -> perms chosen when its person accepted
         self._requests = {}
         self._pairs = {}             # peer hex -> cancel Event
+        self.remote = None           # remote.Remote, for pairing with a laptop on another network
+        self._code = None            # the code on screen here: {code, until, meeting}
+        self._typing = None          # cancel Event of a code typed here
         self._discovering = threading.Event()
         self.source = None
         self._poller = None
@@ -143,6 +146,7 @@ class LinkBackend:
         link.on_notice = lambda s: self._emit(LinkEvent("warn", data=s))
         link.on_pair_request = self._on_request
         link.pairing.on_cancel = self._on_request_gone
+        link.pairing.on_code_dead = lambda: self._code_over("tries")
         link.on_paired = self._on_paired
         link.on_hello = self._on_hello
         link.on_returned = self._on_returned
@@ -315,6 +319,98 @@ class LinkBackend:
 
     def cancel_pair(self, peer_id):
         ev = self._pairs.pop(peer_id, None)
+        if ev:
+            ev.set()
+
+    # ---- pairing by a typed code, also from another network
+    def anywhere(self) -> bool:
+        return bool(self.remote and self.remote.id and self.settings.get("remote", True))
+
+    def show_code(self, perms=None):
+        """This laptop shows a code. It arrives as LinkEvent("code", data={code, seconds, anywhere}) once the
+        other laptop can find it; "code_gone" says why it ended (used, time, tries)."""
+        self.cancel_code()
+        self.set_code_perms(perms)
+        mine = self._code = {"code": "", "until": 0.0, "meeting": None}
+
+        def run():
+            from .linkpair import CODE_TTL, norm_code
+            code = self.link.pair_code()
+            meeting = self.remote.meet(norm_code(code)) if self.anywhere() else None
+            if self._code is not mine:                 # cancelled meanwhile
+                if meeting:
+                    meeting.close()
+                return
+            left = self.link.pairing.code_left()
+            mine.update(code=code, until=time.time() + left, meeting=meeting)
+            self._emit(LinkEvent("code", data={"code": code, "seconds": round(left), "of": CODE_TTL, "anywhere": meeting is not None}))
+            while self._code is mine and time.time() < mine["until"]:
+                time.sleep(0.25)
+            if self._code is mine:
+                self._code_over("time")
+        threading.Thread(target=run, daemon=True, name="syncpad-link-code").start()
+
+    def set_code_perms(self, perms):
+        """What the laptop that types the code may do here."""
+        self._pending_perms["code"] = dict(perms or {})
+
+    def cancel_code(self):
+        now, self._code = self._code, None
+        self.link.pairing.cancel_code()
+        if now and now["meeting"]:
+            threading.Timer(2, now["meeting"].close).start()       # the last bytes of a pairing still pass through it
+
+    def _code_over(self, why):
+        if self._code is not None:
+            self.cancel_code()
+            self._emit(LinkEvent("code_gone", data=why))
+
+    def type_code(self, code):
+        """The code another laptop shows was typed here. Ends in LinkEvent("paired") or ("code_failed", data=why)."""
+        from .linkpair import CODE_LEN, PairError, norm_code
+        code = norm_code(code)
+        self.cancel_type()
+        cancel = self._typing = threading.Event()
+
+        def attempt(host, port, bridged=False):
+            return self.link.pair_start(host, port, code=code, cancel=cancel, bridged=bridged)
+
+        def run():
+            pid, why = None, ""
+            try:
+                if len(code) != CODE_LEN:
+                    raise PairError(f"The code has {CODE_LEN} letters and digits")
+                for f in self.link.discover(0.8):              # on the same network it is quicker, and needs no internet
+                    try:
+                        pid = attempt(f["addr"], f["port"])
+                        break
+                    except PairError as e:
+                        why = str(e) if str(e) == "Wrong code" else why
+                if pid is None and not cancel.is_set():
+                    if not self.anywhere():
+                        raise PairError(why or "That laptop is not on this network. Turn on Connect from anywhere to reach it")
+                    d = self.remote.find(code, cancel)
+                    if d is None:
+                        raise PairError(why or "No laptop is showing this code. Check it, and that the other laptop is online")
+                    try:
+                        pid = attempt("127.0.0.1", d.tcp_port, bridged=True)
+                    finally:
+                        d.close()
+            except (PairError, OSError) as e:
+                why = str(e)
+            if self._typing is cancel:
+                self._typing = None
+            if cancel.is_set() and pid is None:
+                return
+            if pid is None:
+                self._emit(LinkEvent("code_failed", data=why))
+                return
+            self._emit(LinkEvent("paired", self._peer_by_id(pid) or PeerInfo(pid, "Laptop", paired=True), True))
+            self._input_update()
+        threading.Thread(target=run, daemon=True, name="syncpad-link-type").start()
+
+    def cancel_type(self):
+        ev, self._typing = self._typing, None
         if ev:
             ev.set()
 
@@ -498,6 +594,8 @@ class LinkBackend:
         perms = self._pending_perms.pop(request_id, None) if request_id else None
         if perms:
             self.set_perms(pid, perms)
+        if request_id == "code":
+            self._code_over("used")
         p = self._peer_by_id(pid) or PeerInfo(pid, name, paired=True)
         self._emit(LinkEvent("paired", p, True))
         self._input_update()
@@ -792,5 +890,6 @@ def install(server, input_factory="auto"):
         from .linkinput import create
         input_factory = create
     backend = LinkBackend(link, input_factory=input_factory)
+    backend.remote = server.remote
     server.link_backend = backend
     return backend.start()

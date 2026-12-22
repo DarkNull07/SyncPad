@@ -16,8 +16,21 @@ import threading
 import time
 
 ALPN = b"syncpad/1"
+PAIR_ALPN = b"syncpad-pair/1"       # the short-lived meeting point of two laptops that pair by a typed code
 FROM = "127.0.0.2"          # source address of bridged connections, so the server can say "Internet"
 PRIORITY = {1: 10, 2: 0, 3: -10, 4: 10, 5: -10}     # control, screen, file, laptop link, its bulk stream: higher goes first
+
+
+def meeting_key(code: str) -> bytes:
+    """The iroh key both laptops get from a pairing code: one listens with it, the other dials its public id.
+    scrypt, so that nobody can work back from that id to the code while it is good."""
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+    return Scrypt(salt=b"syncpad-pair/1 meeting point", length=32, n=2 ** 16, r=8, p=1).derive(code.encode())
+
+
+def meeting_id(key: bytes) -> str:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    return Ed25519PrivateKey.from_private_bytes(key).public_key().public_bytes_raw().hex()
 
 
 def available() -> bool:
@@ -83,6 +96,38 @@ class Remote:
         except Exception:
             return None
         return ("127.0.0.1", d.tcp_port, d.udp_port)
+
+    # ---- two laptops that only share a code
+    def meet(self, code: str, timeout=15.0):
+        """Listens at the code's meeting point. Returns a Meeting once others can find it, or None.
+        close() it when the code is used, cancelled or too old."""
+        loop = self._loop
+        if not loop or not self._ep or loop.is_closed():
+            return None
+        m = Meeting(self, meeting_key(code))
+        try:
+            if asyncio.run_coroutine_threadsafe(m.open(), loop).result(timeout):
+                return m
+        except Exception:
+            pass
+        m.close()
+        return None
+
+    def find(self, code: str, cancel=None, timeout=25.0):
+        """The laptop showing this code, as a Dial whose tcp_port reaches its pairing, or None."""
+        loop = self._loop
+        if not loop or not self._ep or loop.is_closed():
+            return None
+        rid, end = meeting_id(meeting_key(code)), time.time() + timeout
+        while time.time() < end and not (cancel is not None and cancel.is_set()):
+            d = Dial(self, rid, PAIR_ALPN)
+            try:
+                if asyncio.run_coroutine_threadsafe(d.ready(), loop).result(12):
+                    return d
+            except Exception:
+                d.close()
+            time.sleep(0.7)
+        return None
 
     def drop(self, remote_id: str):
         """Close a phone's connection, for example after it was forgotten."""
@@ -325,13 +370,91 @@ class Link:
             pass
 
 
+class PairLink(Link):
+    """Someone who came to the meeting point: may do the typed-code exchange and nothing else."""
+
+    def trusted(self):
+        return False
+
+    def may_open(self, head: bytes) -> bool:
+        from .linkpair import MODE_CODE
+        return head[:4] == b"SPDP" and head[5] == MODE_CODE
+
+
+class Meeting:
+    """The laptop that shows a code waits here: a second iroh endpoint, with the key the code gives."""
+
+    MOST = 3                         # visitors at a time
+
+    def __init__(self, remote, key):
+        self.remote, self.key = remote, key
+        self.ep = None
+        self.closed = False
+        self.links = set()
+
+    async def open(self) -> bool:
+        from iroh import iroh_ffi as f
+        ep = await f.Endpoint.bind(f.EndpointOptions(preset=f.preset_n0(), alpns=[PAIR_ALPN], secret_key=self.key))
+        self.ep = ep
+        if self.closed:
+            await ep.close()
+            return False
+        # Only once it is online can others look it up; asking earlier makes their "not found" stick for a while.
+        await asyncio.wait_for(ep.online(), 14)
+        asyncio.get_running_loop().create_task(self._serve(ep))
+        return True
+
+    async def _serve(self, ep):
+        try:
+            while not self.closed:
+                inc = await ep.accept_next()
+                if inc is None:
+                    return
+                asyncio.get_running_loop().create_task(self._take(inc))
+        except Exception:
+            pass
+
+    async def _take(self, inc):
+        try:
+            conn = await (await inc.accept()).connect()
+        except Exception:
+            return
+        if self.closed or len(self.links) >= self.MOST:
+            conn.close(1, b"busy")
+            return
+        link = PairLink(self.remote, conn, str(conn.remote_id()))
+        self.links.add(link)
+        try:
+            await link.run()
+        finally:
+            self.links.discard(link)
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+
+        async def end():
+            for link in list(self.links):
+                link.close()
+            if self.ep:
+                try:
+                    await self.ep.close()
+                except Exception:
+                    pass
+        try:
+            asyncio.run_coroutine_threadsafe(end(), self.remote._loop)
+        except Exception:
+            pass
+
+
 class Dial:
     """The outgoing side, for laptops: a loopback TCP listener whose every connection becomes a
     stream to the other laptop, and a loopback UDP socket whose packets become datagrams.
     The link session inside is SyncPad's own encrypted protocol, as on a LAN."""
 
-    def __init__(self, remote, rid):
-        self.remote, self.rid = remote, rid
+    def __init__(self, remote, rid, alpn=ALPN):
+        self.remote, self.rid, self.alpn = remote, rid, alpn
         self.conn = None
         self.closed = False
         self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -356,7 +479,7 @@ class Dial:
             from iroh import iroh_ffi as f
             try:
                 addr = f.EndpointAddr(f.EndpointId.from_string(self.rid), None, [])
-                self.conn = await self.remote._ep.connect(addr, ALPN)
+                self.conn = await self.remote._ep.connect(addr, self.alpn)
             except Exception:
                 self.close()
                 return False

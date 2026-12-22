@@ -147,11 +147,11 @@ class Config:
         with self.lock:
             return self.devices.get(device_id, {}).get("kind") == "host"
 
-    def add_host(self, device_id: bytes, key: bytes, name: str, fp: str, addrs=(), port=wire.TCP_PORT):
+    def add_host(self, device_id: bytes, key: bytes, name: str, fp: str, addrs=(), port=wire.TCP_PORT, remote=""):
         with self.lock:
             old = self.devices.get(device_id, {})
             perms = old.get("perms", dict(LINK_PERMS)) if old.get("kind") == "host" else dict(LINK_PERMS)
-            self.devices[device_id] = {"key": key, "name": str(name)[:60], "seen": time.time(), "remote": old.get("remote", ""),
+            self.devices[device_id] = {"key": key, "name": str(name)[:60], "seen": time.time(), "remote": remote or old.get("remote", ""),
                                        "kind": "host", "perms": perms, "fp": fp, "addrs": list(addrs)[:6], "port": int(port)}
             self.settings["link_enabled"] = True        # Link stays off until the first pairing
             self.save()

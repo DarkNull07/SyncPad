@@ -1288,11 +1288,12 @@ class Link:
         self.on_paired(device_id.hex(), name, request_id)
 
     # ---- pairing (UI)
-    def pair_start(self, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp: None, cancel=None):
+    def pair_start(self, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp: None, cancel=None,
+                   bridged=False):
         """On A: pair with the laptop at host. Blocks (run it on a thread). Returns peer id hex."""
         from .linkpair import pair_with
         device_id, name = pair_with(self.config, host, port, code=code, on_sas=on_sas, my_port=self.port,
-                                    cancel=cancel)
+                                    cancel=cancel, bridged=bridged)
         self._controller(device_id)
         return device_id.hex()
 
@@ -1301,7 +1302,7 @@ class Link:
         return self.pairing.confirm(request_id, accept)
 
     def pair_code(self):
-        """On B: a fresh 8-character fallback code, good for 2 minutes and 5 tries."""
+        """On B: a fresh code to type on the other laptop, good for 2 minutes and 5 tries."""
         return self.pairing.new_code()
 
     def discover(self, timeout=1.0):

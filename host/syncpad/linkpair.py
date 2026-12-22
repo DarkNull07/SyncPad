@@ -1,9 +1,10 @@
 """Pairing two laptops for Link, and finding them on the network. See docs/PROTOCOL.md, Link pairing.
 
 Both laptops show the same 6-digit code, made from an X25519 exchange; the person confirms on the
-laptop that will be controlled (B). Without a list to pick from, B shows an 8-character code that is
-typed on A instead (2 minutes, 5 tries). The code is used through CPace (a balanced PAKE on X25519),
-so someone watching or sitting in the middle gets one guess per connection and nothing to test offline.
+laptop that will be controlled (B). On different networks B shows a 10-character code that is typed on
+A instead (2 minutes, one use, 5 tries); remote.py also turns it into the place where the two meet.
+The code is used through CPace (a balanced PAKE on X25519), so someone watching or sitting in the
+middle gets one guess per connection and nothing to test offline.
 """
 import hashlib
 import hmac
@@ -24,7 +25,8 @@ HEAD = struct.Struct(">4sBB8s15s")       # magic, version, mode, A's host id, ze
 VERSION = 2                               # 2: A commits to its keys first, so nobody in the middle can pick matching codes
 MODE_SAS, MODE_CODE = 0, 1
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 32 symbols, no I O 0 1
-CODE_TTL, CODE_TRIES = 120, 5
+CODE_LEN, CODE_TTL, CODE_TRIES = 10, 120, 5
+BRIDGE = "127.0.0.2"                      # remote.FROM: this connection came through the internet
 CONFIRM_WAIT = 90
 
 
@@ -46,6 +48,24 @@ def format_fp(fp: str) -> str:
 
 def norm_code(code: str) -> str:
     return "".join(c for c in str(code).upper() if c in CODE_ALPHABET)
+
+
+def _my_info(config, port) -> dict:
+    """What each side says about itself, inside the authenticated exchange."""
+    info = {"name": socket.gethostname(), "h": config.host_id.hex(), "p": port}
+    if config.remote_id and config.settings.get("remote", True):
+        info["r"] = config.remote_id
+    return info
+
+
+def _keep(config, peer_id, psk, name, peer_static, addrs, info, mine, code):
+    """Stores the other laptop. Two that paired by code may be anywhere, so they may link through the internet."""
+    remote = str(info.get("r", "")).strip().lower()
+    if len(remote) != 64 or any(c not in "0123456789abcdef" for c in remote):
+        remote = ""
+    config.add_host(peer_id, psk, name, fingerprint(peer_static), addrs, int(info.get("p", wire.TCP_PORT)), remote=remote)
+    if code and remote and mine.get("r"):
+        config.set_host_perms(peer_id, internet=True)
 
 
 def _mac(key, label, t):
@@ -75,7 +95,7 @@ def _recv_part(sock):
     return raw[:32], raw[32:64], info, raw + body
 
 
-# ---- CPace on X25519 (draft-irtf-cfrg-cpace, X25519 instance), for the 8-character code.
+# ---- CPace on X25519 (draft-irtf-cfrg-cpace, X25519 instance), for the typed code.
 # Why CPace and not a package: no SPAKE2 on PyPI that is both maintained against RFC 9382 and
 # small enough to bundle, while CPace needs only a hash-to-curve map plus X25519, which the
 # cryptography package already gives us constant-time (scalar clamping clears the cofactor). The map
@@ -195,16 +215,17 @@ class Pairing:
                  port=wire.TCP_PORT):
         self.config, self.on_request, self.on_paired, self.port = config, on_request, on_paired, port
         self.on_cancel = lambda req: None
+        self.on_code_dead = lambda: None        # too many wrong tries: a new code is needed
         self._lock = threading.Lock()
         self.requests = {}
         self._code = None            # (code, until, tries left)
 
     # ---- the fallback code, shown on B
     def new_code(self) -> str:
-        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
         with self._lock:
             self._code = [code, time.time() + CODE_TTL, CODE_TRIES]
-        return code[:4] + "-" + code[4:]
+        return code[:CODE_LEN // 2] + "-" + code[CODE_LEN // 2:]
 
     def cancel_code(self):
         with self._lock:
@@ -235,7 +256,7 @@ class Pairing:
                 return
             sock.sendall(b"\x01")
             secret = self.config.link_secret()
-            info = {"name": socket.gethostname(), "h": self.config.host_id.hex(), "p": self.port}
+            info = _my_info(self.config, self.port)
             shared, t, peer_static, peer_info = _exchange(
                 sock, head, X25519PrivateKey.generate(), public_of(secret), info, initiator=False)
             name = str(peer_info.get("name", "Laptop"))[:60]
@@ -280,37 +301,43 @@ class Pairing:
                 k = _CodeSecrets(shared, t, cp.finish(share_a), share_a, cp.share)
                 t = k.t
                 proof = wire.recv_exact(sock, 32)
-                if not hmac.compare_digest(proof, _mac(k.proof, b"A code", t)):
-                    with self._lock:
-                        if self._code:
-                            self._code[2] -= 1
-                            if self._code[2] <= 0:
-                                self._code = None
+                right, dead = hmac.compare_digest(proof, _mac(k.proof, b"A code", t)), False
+                with self._lock:
+                    if not self._code or self._code[0] != code:
+                        right = False                   # used, cancelled or replaced meanwhile
+                    elif right:
+                        self._code = None               # works once
+                    else:
+                        self._code[2] -= 1
+                        if self._code[2] <= 0:
+                            self._code, dead = None, True
+                if not right:
                     sock.sendall(b"\x00")
+                    if dead:
+                        self.on_code_dead()
                     return
             sock.sendall(b"\x01" + _mac(k.psk, b"B ok", t))
             if not hmac.compare_digest(wire.recv_exact(sock, 32), _mac(k.psk, b"A ok", t)):
                 return
-            if mode == MODE_CODE:
-                self.cancel_code()
-            self.config.add_host(peer_id, k.psk, name, fingerprint(peer_static), [addr[0]],
-                                 int(peer_info.get("p", wire.TCP_PORT)))
-            self.on_paired(peer_id, name, req.id if mode == MODE_SAS else None)
+            _keep(self.config, peer_id, k.psk, name, peer_static, [] if addr[0] == BRIDGE else [addr[0]], peer_info, info,
+                  mode == MODE_CODE)
+            self.on_paired(peer_id, name, req.id if mode == MODE_SAS else "code")
         except (OSError, ValueError, KeyError, TypeError, PairError, wire.WireError, struct.error):
             pass
 
 
 def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp: None, my_port=wire.TCP_PORT,
-              timeout=CONFIRM_WAIT + 5, cancel=None):
+              timeout=CONFIRM_WAIT + 5, cancel=None, bridged=False):
     """A's side: pairs with the laptop at host:port. Blocks until B's person answers.
 
     Without code, on_sas(sas, fingerprint) is called as soon as the 6-digit code is known, to show
     it while B's person compares. Returns (device_id, name). Raises PairError.
     cancel: an Event; setting it ends the attempt.
+    bridged: host is this laptop's own end of an internet connection, not that laptop's address.
     """
     code = norm_code(code) if code else ""
-    if code and len(code) != 8:
-        raise PairError("The code has 8 letters and digits")
+    if code and len(code) != CODE_LEN:
+        raise PairError(f"The code has {CODE_LEN} letters and digits")
     mode = MODE_CODE if code else MODE_SAS
     head = HEAD.pack(MAGIC, VERSION, mode, config.host_id, bytes(15))
     try:
@@ -327,7 +354,7 @@ def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp
         if go != b"\x01":
             raise PairError("That laptop is not taking pairing codes now" if code else "That laptop refused")
         secret = config.link_secret()
-        info = {"name": socket.gethostname(), "h": config.host_id.hex(), "p": my_port}
+        info = _my_info(config, my_port)
         shared, t, peer_static, peer_info = _exchange(
             sock, head, X25519PrivateKey.generate(), public_of(secret), info, initiator=True)
         fp = fingerprint(peer_static)
@@ -363,7 +390,7 @@ def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp
         if len(peer_id) != 8:
             raise PairError("Pairing failed")
         name = str(peer_info.get("name", "Laptop"))[:60]
-        config.add_host(peer_id, k.psk, name, fp, [host], int(peer_info.get("p", port)))
+        _keep(config, peer_id, k.psk, name, peer_static, [] if bridged else [host], peer_info, info, bool(code))
         return peer_id, name
     except (OSError, ValueError, wire.WireError, struct.error) as e:
         raise PairError("Pairing failed") from e

@@ -165,7 +165,7 @@ def test_fallback_code(two):
     code = b.link.pair_code()
     for _ in range(4):
         with pytest.raises(PairError):
-            pair_with(a.config, "127.0.0.1", b.port, code="AAAA-AAAA")
+            pair_with(a.config, "127.0.0.1", b.port, code="AAAAA-AAAAA")
     pair_with(a.config, "127.0.0.1", b.port, code=code.lower())
     assert a.config.host_id in b.config.hosts()
     with pytest.raises(PairError):                             # one use only
@@ -177,7 +177,7 @@ def test_fallback_code_five_tries(two):
     code = b.link.pair_code()
     for _ in range(5):
         with pytest.raises(PairError):
-            pair_with(a.config, "127.0.0.1", b.port, code="AAAA-AAAA")
+            pair_with(a.config, "127.0.0.1", b.port, code="AAAAA-AAAAA")
     with pytest.raises(PairError):
         pair_with(a.config, "127.0.0.1", b.port, code=code)
 
