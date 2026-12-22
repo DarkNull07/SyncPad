@@ -118,7 +118,7 @@ def tour(app, out: Path):
         time.sleep(wait)
         capture(app, out / f"{name}.png")
 
-    sections = ["home", "phones", "laptops", "files", "screen", "remote", "clip", "pcontrol", "p2p", "settings"]
+    sections = ["home", "phones", "laptops", "files", "screen", "remote", "clip", "p2p", "settings"]
     for theme in ("dark", "light"):
         js(f"SP.theme.set('{theme}', null)")
         time.sleep(1.0)

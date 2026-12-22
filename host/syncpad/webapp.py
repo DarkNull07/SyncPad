@@ -389,6 +389,16 @@ class Api:
         ok = a.link.confirm_pair(str(peer_id), bool(accept), perms if accept else None)
         a.say("Declined" if not accept else "That laptop stopped waiting. Pair again from there" if ok is False else "Pairing allowed")
 
+    # ---- the phone's screen here
+    def mirror_start(self):
+        self._app.mirror.start()
+
+    def mirror_stop(self):
+        self._app.mirror.stop()
+
+    def mirror_setup(self):
+        threading.Thread(target=self._app.mirror.setup, daemon=True).start()       # adb takes seconds
+
     def link_show_code(self, perms=None):
         """This laptop shows a code for one on another network; it arrives as a link_code event."""
         fn = getattr(self._app.link, "show_code", None)
@@ -475,6 +485,9 @@ class WebApp:
         usb.on_change = lambda: self.q.put("refresh")
         server.on_record = lambda on: self.q.put(("record", on))
         server.on_alert = lambda s: self.q.put(("alert", s))
+        from . import mirror, phonehelper
+        self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
+        self.mirror.starter = lambda: phonehelper.start(self.usb)
         tidy()
         self.helper_old = False
         threading.Thread(target=self._helper_check, daemon=True).start()
@@ -564,6 +577,8 @@ class WebApp:
             except Exception:
                 pass
         self.overlay.stop(wait=5)       # its hidden Tk root would own the classic window's pictures
+        self.mirror.close()             # the classic window has no place for the phone's screen
+        self.server.mirror = None
         from .ui import App
         app = App(self.config, self.server, self.usb)
         self.q = app.q                  # a second start still asks here for the window
@@ -760,6 +775,7 @@ class WebApp:
             self.link.disconnect(None)
         except Exception:
             pass
+        self.mirror.close()
         if self.server.remote:
             self.server.remote.stop()
         self.server.stop()
@@ -802,6 +818,7 @@ class WebApp:
             "update": self.update_state(),
             "speed": self.speed_state,
             "link": self.link_state(),
+            "mirror": self.mirror.state(),
             "maximized": self.maximized,
             "webview2": webview2_version(),
         }
@@ -896,6 +913,7 @@ class WebApp:
                 m = self.q.get_nowait()
                 if m == "refresh":
                     self.dirty |= {"status", "devices", "update", "settings"}
+                    self.mirror.refresh()
                 elif m == "speed":
                     self.emit("speed", self.speed_state)
                 elif m == "show":

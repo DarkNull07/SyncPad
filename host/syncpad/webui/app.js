@@ -35,10 +35,9 @@ const SECTIONS = [
   { id: 'phones', label: 'Phones', icon: 'phone', group: 'Connect', place: 'bar' },
   { id: 'laptops', label: 'Laptops', icon: 'laptop', group: 'Connect', place: 'bar', isNew: true },
   { id: 'files', label: 'Files', icon: 'files', group: 'Transfer', place: 'bar' },
-  { id: 'screen', label: 'Phone screen', icon: 'screen', group: 'Control', place: 'bar' },
+  { id: 'screen', label: 'Phone screen', icon: 'screen', group: 'Control', place: 'bar', isNew: true },
   { id: 'clip', label: 'Clipboard history', icon: 'clip', group: 'Transfer', place: 'more', soon: true, desc: 'Everything you copied on any device, searchable, with pin and send-to.' },
   { id: 'remote', label: 'Remote window', icon: 'remote', group: 'Control', place: 'more', isNew: true },
-  { id: 'pcontrol', label: 'Phone control', icon: 'control', group: 'Control', place: 'more', soon: true, desc: 'Mouse and keyboard on the phone through the laptop link.' },
   { id: 'p2p', label: 'Phone to phone', icon: 'p2p', group: 'Transfer', place: 'more', soon: true, desc: 'Move files and clipboard between two paired phones.' },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'App', place: 'right' },
 ];
@@ -169,6 +168,9 @@ function go(id, first) {
   placeIndicator(first);
   if (id === 'laptops') requestAnimationFrame(() => Arr.fit(prev !== 'laptops'));
   if (id === 'files' && !S.phone) api('phone_list', '');
+  if (id === 'screen' && prev !== 'screen') MirrorPage.mount($('.page[data-page="screen"]'), { api, toast, svg, esc });
+  if (id !== 'screen' && prev === 'screen') MirrorPage.unmount();
+  if (id === 'screen') R.watching();
 }
 
 /* ================================================================ palette (Ctrl K) */
@@ -560,11 +562,9 @@ const R = {
     if (usb) { usb.disabled = st.usb !== 'ready'; usb.textContent = { noadb: 'USB needs adb', waiting: 'Allow on phone', off: 'Plug in the phone', ready: 'Pair over USB' }[st.usb] || 'Pair over USB'; }
     const addr = `${st.address} · port ${st.port} · away ${st.away}`; $('#addr') && ($('#addr').textContent = addr); $('#set-addr') && ($('#set-addr').textContent = addr + ` · SyncPad ${S.version}`);
     // phone screen page
-    const live = !!st.viewing; $('#s-phone')?.classList.toggle('live', live);
-    if ($('#s-state')) { $('#s-state').textContent = live ? 'Viewing this laptop' : on ? 'Connected' : 'Not connected';
-      $('#s-now').textContent = live ? `${st.phone} is viewing this screen` : 'Nobody is watching'; $('#s-sub').textContent = live ? 'Hardware video · live' : 'See and drive this laptop from your phone'; }
-    R.event();
+    this.watching(); R.event();
   },
+  watching() { const n = $('#s-now'); if (n) n.textContent = S.status.viewing ? `${S.status.phone} is viewing this laptop` : 'Your phone is not viewing this laptop'; },
   event() {
     const e = $('#h-event'); if (!e) return; const u = S.update; let html = '';
     if (S.status.helper_old) html = 'The lock-screen helper is from another version. <b>Update it</b> (Windows asks first)';
@@ -733,6 +733,8 @@ window.SP = {
           case 'link_request': permission(d.peer, d.code); break;
           case 'link_request_gone': askGone(d, 'The other laptop stopped pairing'); break;
           case 'file_offer_gone': askGone(d, 'Not received: nobody answered in time'); break;
+          case 'mirror': MirrorPage.state(d); break;
+          case 'mirror_stats': MirrorPage.stats(d); break;
           case 'link_code': Pair.farCode(d); break;
           case 'link_code_gone': Pair.farGone(d); break;
           case 'link_code_failed': Pair.typeFailed(d); break;
@@ -755,6 +757,7 @@ async function start() {
   if (snap) {
     Object.assign(S, { version: snap.version, settings: snap.settings, status: snap.status, devices: snap.devices, transfers: snap.transfers, update: snap.update, speed: snap.speed || {}, link: snap.link, qr: snap.qr });
     if (snap.theme && snap.theme !== Theme.pref) { Theme.pref = snap.theme; document.documentElement.dataset.theme = Theme.resolve(snap.theme); Theme.paint(); }
+    if (snap.mirror) MirrorPage.state(snap.mirror);
     setMax(snap.maximized);
   }
   R.status(); R.devices(); R.transfers(); R.update(); R.speed(); R.settings(); R.qr(); R.link();

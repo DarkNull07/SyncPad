@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file: 'unsafe-inline'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file: 'unsafe-inline'; connect-src ws://127.0.0.1:*">
 <title>SyncPad</title>
 <script>
 // Before first paint: the theme from Python (?theme=), else what was stored, else Windows'.
@@ -12,6 +12,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  window.__themePref=p;var d=p==='system'?matchMedia('(prefers-color-scheme: dark)').matches:p==='dark';document.documentElement.dataset.theme=d?'dark':'light'})();
 </script>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="mirror.css">
 </head>
 <body>
 <div class="win" id="win">
@@ -83,16 +84,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  </div>
 </template>
 
-<template id="p-screen">
- <header class="ph"><h1>Phone screen</h1><p class="sub" id="s-sub">See and drive this laptop from your phone</p></header>
- <div class="screenwrap">
-  <div class="phone" id="s-phone"><div class="pscreen"><div class="pmini"><span></span><span></span><span></span></div><div class="ptime" id="s-time">9:41</div><div class="pstate" id="s-state">Not viewing</div></div></div>
-  <div class="tools">
-   <div class="card"><div class="k">How</div><div class="v sm">Open SyncPad on the phone and tap Screen</div><div class="m">The screen is sent as hardware video. Tap to click, drag to move, type with the phone's keyboard.</div></div>
-   <div class="card"><div class="k">Right now</div><div class="v sm" id="s-now">Nobody is watching</div><div class="m" id="s-nowm">An amber line on Overview shows whenever the phone is viewing.</div></div>
-  </div>
- </div>
-</template>
+<template id="p-screen"><!-- mirror.js fills it --></template>
 
 <template id="p-remote">
  <header class="ph"><h1>Remote window</h1><p class="sub">Open the other laptop in a window of its own, here on this screen</p></header>
@@ -131,6 +123,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  </div>
 </template>
 
+<script src="mirror.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
