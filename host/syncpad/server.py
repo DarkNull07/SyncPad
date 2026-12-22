@@ -422,6 +422,16 @@ class Server:
         return self._start()
 
     def _start(self):
+        if self.port:
+            return self._open()
+        for left in range(9, -1, -1):     # any free port (tests): Windows may keep that number's UDP side for itself
+            try:
+                return self._open()
+            except OSError:
+                if not left:
+                    raise
+
+    def _open(self):
         t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
