@@ -3,7 +3,7 @@
 Your Android phone as a trackpad, keyboard, air mouse, presenter, gamepad, shortcut deck,
 file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or Bluetooth.
 The laptop can show and control the phone too.
-And with **Laptop Link**, one Windows laptop's touchpad, mouse and keyboard control another.
+And with **Laptop Link**, two Windows laptops share one mouse and keyboard, or one shows and controls the other in a window.
 
 **Download: [syncpad-dark.vercel.app](https://syncpad-dark.vercel.app)**, or from [Releases](https://github.com/DarkNull07/SyncPad/releases).
 
@@ -19,11 +19,11 @@ And with **Laptop Link**, one Windows laptop's touchpad, mouse and keyboard cont
 2. **Phone:** open `SyncPad.apk` and allow the install.
 3. **Pair once:** scan the code in the laptop window, or press *Pair over USB*, or copy the link.
 
-## Laptop Link (0.8)
+## Laptop Link
 
-Run SyncPad on two Windows laptops and one drives the other like a second monitor.
+Run SyncPad on two Windows laptops, open *Laptops* and choose *Share mouse and keyboard* or *View and control*. Use either, or both.
 
-- **Pairing:** open *Laptops* on one laptop and pick the other. Both show the same 6-digit code; accept on the
+- **Pairing:** press *Set up* on one laptop and pick the other. Both show the same 6-digit code; accept on the
   laptop that will be controlled. On different networks, one shows a 10-character code and you type it on the other
   (2 minutes, one use, 5 tries; it is used through CPace, so it cannot be guessed offline). Each side chooses
   what the other may do: control, clipboard, and files (always, ask, never).
@@ -33,14 +33,19 @@ Run SyncPad on two Windows laptops and one drives the other like a second monito
 - **Hotkeys:** `Ctrl+Alt+Right` / `Ctrl+Alt+Left` switch laptops, `Scroll Lock` returns, `Ctrl+Alt+Esc` always
   releases control at once (handled on its own thread, and every held key is released).
 - **View and control:** the other laptop's screen in a window here, like a remote desktop. Click into it to use it, or only
-  watch. Hardware H.264, over a cable, the local network or, when both allow it, the internet.
+  watch; go full screen, choose the display and the picture quality. The watched laptop shows who is connected, with a *Stop* button.
+  Hardware H.264, over a cable, the local network or, when both allow it, the internet.
+- **Cable (0.9):** put a cable between the laptops and SyncPad moves to it by itself, and back to Wi-Fi when it is unplugged. USB-C to USB-C works
+  if both ports are USB4 or Thunderbolt; so do network cables, USB-to-Ethernet adapters and some USB link cables. Other USB cables carry nothing
+  between two laptops. *Which cables work?* on the Laptops page shows them.
 - **Clipboard and files:** text, HTML and pictures both ways; big items are fetched only when pasted. Drag files from
   Explorer across the edge into the folder under the pointer, or the Desktop. Files from a laptop set to *ask* show
   Accept / Decline (declined after a minute).
 - **On the phone:** the status line shows the link, e.g. `A ⇄ B · A controlling`.
 
 Limits: Windows to Windows only; the Ctrl+Alt+Del screen and UAC prompts on the controlled laptop are out of reach;
-programs running as administrator there need SyncPad's *Lock screen and admin windows* switch, and SyncPad says when one is in front. Design notes:
+programs running as administrator there need SyncPad's *Lock screen and admin windows* switch, and SyncPad says when one is in front. Cables and
+*View and control* are new and not yet tested on many laptops. Design notes:
 [docs/LAPTOP_LINK_PLAN.md](docs/LAPTOP_LINK_PLAN.md), wire format: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Your phone's screen on the laptop (0.9)
@@ -49,19 +54,21 @@ Open *Phone screen* in the laptop window and press *Start*, then agree on the ph
 Wi-Fi or the internet, and turns when the phone turns. The page has Back, Home, Recent apps, Notifications, Expand and Stop.
 
 - **Control it:** click to tap, hold, drag to swipe, wheel to scroll, right-click for Back, and type with the laptop's keyboard.
-  It is off until you turn on *Let my laptop control this phone* in More > Share screen on the phone, and works only while sharing.
+  It is off until you allow it: press *Ask the phone* on the laptop, or turn on *Let my laptop control this phone* in More > Share screen on the
+  phone. It works only while sharing.
 - **Two ways to set that up,** either is enough. *With the cable:* USB debugging, then the button on the Phone screen page starts
-  a small helper from SyncPad's own app; it ends when the phone restarts or SyncPad updates, and comes back by itself the next time the cable is in. Some phones also need *USB debugging (Security settings)* or
+  a small helper from SyncPad's own app. It goes on without the cable, ends when the phone restarts or SyncPad updates, and comes back by itself the next time the cable is in. Some phones also need *USB debugging (Security settings)* or
   *Disable permission monitoring* in Developer options. *Without a cable:* `SyncPad-Control.apk`, a separate small app that holds only an
   accessibility service, has no internet access, and takes orders only from SyncPad. SyncPad itself never asks for accessibility.
 - **Limits set by Android:** it asks every time, and newer versions stop sharing when the phone locks. Both end if you turn on **Start without
-  asking** on the phone's Share screen page and plug in the cable once. Protected apps (banking, some video) stay black. The phone's sound is not sent.
+  asking** on the phone's Share screen page and set it up over the cable once (some phones also need *Disable permission monitoring*). SyncPad must be
+  open on the phone, and the picture comes back if you unlock within ten minutes. Protected apps (banking, some video) stay black. The phone's sound is not sent.
 
 ## The laptop window
 
-From 0.8 the window is drawn with WebView2 (part of Windows 11; Windows 10 may need the Evergreen runtime) in the
-website's style, light or dark: Overview, Phones, Laptops, Files, Phone screen and Settings, with `Ctrl+K` to jump
-anywhere. It is created only when opened, so SyncPad in the tray runs no browser process. If WebView2 is missing or the
+The window is drawn with WebView2 (part of Windows 11; Windows 10 may need the Evergreen runtime) in the
+website's style, light or dark: Overview, Phones, Laptops, Files, Phone screen and Settings, with `Ctrl+K` to find
+any page or setting. It resizes, snaps, keeps its size, and leaves a hidden taskbar reachable when maximised. It is created only when opened, so SyncPad in the tray runs no browser process. If WebView2 is missing or the
 page does not load, the classic window opens instead; turn off *Use the new window* in Settings to keep the classic one.
 The design study is in [docs/design](docs/design/README.md).
 
@@ -69,7 +76,7 @@ The design study is in [docs/design](docs/design/README.md).
 
 - **Laptop files** (phone: More): browse, search, preview, rename, delete to the Recycle Bin, save to the phone (folders as
   zip), upload into a folder, open on the laptop. Programs are shown in their folder, never started from the list.
-- **Phone files** (laptop: Phone tab): off until you turn on *Phone files* in More > Share and allow file access in Android.
+- **Phone files** (laptop: Files): off until you turn on *Phone files* in More > Share and allow file access in Android.
   Browse, open, save, and drop files into a folder. The laptop cannot delete anything on the phone. *Open in Explorer* needs the
   phone's USB mode set to File transfer.
 - **Deck shortcuts**: tap *Press on laptop* and press the keys on the laptop's keyboard, or *Pick keys*. Add several to run them in
@@ -82,7 +89,7 @@ The design study is in [docs/design](docs/design/README.md).
 | USB | USB debugging on the phone | lowest latency, any network | - |
 | Wi-Fi | same network | everything, no cable | networks that isolate devices |
 | Bluetooth | Windows pairing, no laptop software | other PCs, lock screen | files, clipboard, screen, deck "Open" |
-| Anywhere | pairing at home once, both online | another Wi-Fi or mobile data | a laptop that is asleep |
+| Anywhere | paired once, both online | another Wi-Fi or mobile data | a laptop that is asleep |
 
 Tap the connection label at the top right to choose Automatic, USB, Wi-Fi or Bluetooth at any time. In Bluetooth mode, files and
 the screen still use USB or Wi-Fi when there is one. In Automatic, USB and Wi-Fi switch by themselves. On campus or hotel Wi-Fi that blocks devices from seeing
@@ -137,7 +144,7 @@ Both apps check GitHub for a newer version (turn it off in Settings) and ask bef
 ## Development
 
     host/      Windows app (Python 3.14)
-    android/   phone app (Kotlin)
+    android/   phone app and the SyncPad Control add-on (Kotlin)
     docs/PROTOCOL.md   the wire protocol
     host/syncpad/webui the laptop window's page (HTML/CSS/JS, no build step)
 
