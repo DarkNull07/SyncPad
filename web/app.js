@@ -489,7 +489,7 @@
         const get = async (p) => { const r = await fetch(API + p, { headers: { Accept: "application/vnd.github+json" } }); if (!r.ok) throw 0; return r.json(); };
         const [repo, rel] = await Promise.all([get(""), get("/releases?per_page=100")]);
         const sum = (re) => rel.flatMap((x) => x.assets || []).filter((x) => re.test(x.name)).reduce((n, x) => n + x.download_count, 0);
-        const d = { at: Date.now(), stars: repo.stargazers_count | 0, exe: sum(/\.(exe|zip)$/), apk: sum(/\.apk$/) };
+        const d = { at: Date.now(), stars: repo.stargazers_count | 0, exe: sum(/\.(exe|zip)$/), apk: sum(/(?<!-Control)\.apk$/) };
         show(d);
         try { sessionStorage.setItem(KEY, JSON.stringify(d)); } catch {}
       } catch {}
