@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -140,6 +142,30 @@ class MainActivity : FragmentActivity(), Shell {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (on) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    // ---- sharing the screen
+    private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { screenDialog() }       // works without, only less visible
+    private val screenAnswer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { hub.mirror.answered(it.resultCode, it.data) }
+
+    override fun askScreen() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            askNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else screenDialog()
+    }
+
+    private fun screenDialog() {
+        if (hub.mirror.stage != dev.syncpad.app.mirror.Mirror.Stage.ASKING) return hub.mirror.answered(RESULT_CANCELED, null)
+        val m = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        // The whole screen: with a single app the laptop could not control the phone.
+        val ask = if (Build.VERSION.SDK_INT >= 34) m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else m.createScreenCaptureIntent()
+        runCatching { screenAnswer.launch(ask) }.onFailure { hub.mirror.answered(RESULT_CANCELED, null) }
+    }
+
+    /** Android's list of battery exceptions, or App info, which every phone has. */
+    override fun openBatterySettings() {
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } }
     }
 
     private val storage = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}

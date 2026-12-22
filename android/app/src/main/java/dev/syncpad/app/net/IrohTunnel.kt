@@ -187,8 +187,8 @@ class IrohTunnel(private val secret: () -> ByteArray) : Link.Tunnel {
 
     companion object {
         val ALPN = "syncpad/1".toByteArray()
-        /** Control, screen, file: higher is sent first. */
-        private val PRIORITY = mapOf(1 to 10, 2 to 0, 3 to -10)
+        /** Control, screen, file, this phone's screen: higher is sent first. */
+        private val PRIORITY = mapOf(1 to 10, 2 to 0, 3 to -10, 6 to 0)
         /** Link sees the laptop here. Not 127.0.0.1, which is the USB cable's. */
         const val HERE = "127.0.0.2"
     }
