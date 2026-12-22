@@ -136,6 +136,95 @@ class MirrorUiTest {
         rule.runOnIdle { hub.mirror.answered(Activity.RESULT_CANCELED, null); hub.mirrorFree = false }
     }
 
+    private val laptopA = Laptop("0011223344556677", "8899aabbccddeeff", "ab".repeat(32), "MY-PC", 9, emptyList())
+    private val laptopB = laptopA.copy(hostId = "7766554433221100", name = "OTHER")
+
+    /** What one laptop may do says nothing about another. */
+    @Test fun permissionsAreForOneLaptop() {
+        hub.pair(laptopA)
+        hub.mirrorControl = true; hub.mirrorFree = true
+        hub.pair(laptopB)
+        assertFalse(hub.mirrorControl); assertFalse(hub.mirrorFree)
+        assertTrue(laptopA.hostId in hub.mayControl); assertFalse(laptopB.hostId in hub.mayControl)
+        hub.select(laptopA)
+        assertTrue(hub.mirrorControl); assertTrue(hub.mirrorFree)
+        assertTrue("kept", app.getSharedPreferences("syncpad", 0).getStringSet("maycontrol", null)!!.contains(laptopA.hostId))
+        hub.forget(laptopA); hub.pair(laptopA)
+        assertFalse("forgotten with the laptop", hub.mirrorControl || hub.mirrorFree)
+    }
+
+    /** The page says how far the helper got with Android's setting. */
+    @Test fun pageSaysWhyAndroidStillAsks() {
+        shadowOf(app.getSystemService(android.app.AppOpsManager::class.java))
+            .setMode("android:project_media", android.os.Process.myUid(), app.packageName, android.app.AppOpsManager.MODE_DEFAULT)
+        hub.pair(laptopA); Controls.all = emptyList(); hub.mirrorFree = true
+        rule.setContent { Root(shell, Tab.MORE, "mirror") }; rule.waitForIdle()
+        assertEquals(Mirror.Free.NO_HELPER, hub.mirror.freeing)
+        rule.onNode(hasText("the cable helper is not connected", substring = true)).assertExists()
+        rule.runOnIdle { hub.mirrorFree = false }; rule.waitForIdle()
+        assertEquals(Mirror.Free.DONE, hub.mirror.freeing)
+        assertTrue(rule.onAllNodes(hasText("cable helper", substring = true)).fetchSemanticsNodes().isEmpty())
+    }
+
+    /** Sharing as far as it goes here: the service in front, with a projection that shows nothing. */
+    private fun share(): android.app.Service {
+        val i = Intent("yes")
+        hub.mirror.start(); hub.mirror.answered(Activity.RESULT_OK, i)
+        val s = org.robolectric.Robolectric.buildService(dev.syncpad.app.mirror.MirrorService::class.java, shadowOf(app).nextStartedService).create().get()
+        val p = org.robolectric.shadow.api.Shadow.newInstanceOf(android.media.projection.MediaProjection::class.java)
+        begun(s, p)
+        return s
+    }
+    /** What Mirror.begin leaves behind, without an encoder. */
+    private fun begun(s: android.app.Service, p: android.media.projection.MediaProjection) {
+        for ((n, v) in listOf("service" to s, "projection" to p)) Mirror::class.java.getDeclaredField(n).apply { isAccessible = true }.set(hub.mirror, v)
+    }
+
+    /** Stopped and started at once: Android gives the new one the same service, which the old one must not end. */
+    @Test fun startedAgainWhileTheLastOneEnds() {
+        hub.pair(laptopA)
+        val s = share()
+        hub.mirror.stop("user")
+        hub.mirror.start(); hub.mirror.answered(Activity.RESULT_OK, Intent("yes"))
+        await("the old one is gone") { Thread.getAllStackTraces().keys.none { it.name == "syncpad-mirror-end" } }; idle()
+        assertFalse("the service stays", shadowOf(s).isStoppedBySelf); assertTrue(hub.mirror.sharing)
+        hub.mirror.stop("user"); idle()
+        val t = share()
+        hub.mirror.stop("user")
+        await("else it ends") { shadowOf(t).isStoppedBySelf }
+    }
+
+    private val notes get() = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+    private fun askControl() { Mirror::class.java.getDeclaredMethod("askControl").apply { isAccessible = true }.invoke(hub.mirror) }
+
+    /** Swiped away is not an answer: asking again shows it again. */
+    @Test fun askedAgainAfterASwipe() {
+        hub.pair(laptopA); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11))
+        askControl(); assertEquals(1, notes.size())
+        assertEquals(listOf("Allow", "Not now"), notes.allNotifications.single().actions.map { it.title })
+        app.getSystemService(android.app.NotificationManager::class.java).cancelAll(); assertEquals(0, notes.size())
+        askControl(); assertEquals(1, notes.size())
+        // Before Android 12 a button would work on the lock screen, for anyone.
+        org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build.VERSION::class.java, "SDK_INT", 30)
+        try { askControl() } finally { org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build.VERSION::class.java, "SDK_INT", 34) }
+        assertEquals(listOf("Not now"), notes.allNotifications.single().actions.map { it.title })
+        hub.mirror.allowControl(false); assertEquals(0, notes.size())
+        askControl(); assertEquals("not at once after a no", 0, notes.size())
+        assertFalse(hub.mirrorControl)
+    }
+
+    /** A question nobody answers ends by itself once SyncPad is not in front, whoever asked it. */
+    @Test fun anOpenQuestionEnds() {
+        hub.pair(laptopA); hub.foreground(); hub.shellForUpdate = shell
+        hub.mirror.start(); assertEquals(listOf("ask"), called)
+        fun wait(s: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(s))
+        wait(300); assertTrue("Android's question is on the screen", hub.mirror.busy)
+        hub.background(); wait(50); assertTrue(hub.mirror.busy)
+        hub.foreground(); wait(300); assertTrue("came back in time", hub.mirror.busy)
+        hub.background(); wait(61); assertFalse(hub.mirror.busy)
+        hub.mirror.answered(Activity.RESULT_OK, Intent("yes")); assertFalse("too late", hub.mirror.busy)
+    }
+
     /** Agreed: the service is started with the answer, and the link stays while it shares. */
     @Test fun linkStaysWhileSharing() = FakeLaptop().use { pc ->
         hub.pair(pc.laptop)

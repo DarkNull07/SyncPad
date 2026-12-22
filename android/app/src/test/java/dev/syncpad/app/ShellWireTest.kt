@@ -61,9 +61,9 @@ class ShellWireTest {
 
     @Test fun lettingGoDropsWhatWaits() {
         val q = ShellQueue()
-        q.put(down()); q.put(move(.2f)); q.put(ShellMsg.Text("x")); q.put(ShellMsg.Release)
+        q.put(down()); q.put(move(.2f)); q.put(ShellMsg.Text("x")); q.put(ShellMsg.Free(true)); q.put(ShellMsg.Release)
         assertFalse(q.put(move(.3f)))
-        assertEquals(listOf(ShellMsg.Release), q.all())
+        assertEquals("Android's setting is not about touching", listOf(ShellMsg.Free(true), ShellMsg.Release), q.all())
     }
 
     @Test fun aFullQueueStillTakesTheLift() {

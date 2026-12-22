@@ -129,14 +129,14 @@ class Cast(
         try {
             while (!over) when (val o = MirrorWire.parse(ch.recv())) {
                 is Order.Ack -> if (o.number > 0) source.acked(o.number)
-                is Order.Touch -> { val s = source.fit; if (!locked) act { hands.touch(o.action, s.x(o.x), s.y(o.y), o.ms) } }
-                is Order.Scroll -> { val s = source.fit; if (!locked) act { hands.scroll(s.x(o.x), s.y(o.y), o.dx, o.dy) } }
+                is Order.Touch -> { val s = source.fit; act { if (!locked) hands.touch(o.action, s.x(o.x), s.y(o.y), o.ms) } }
+                is Order.Scroll -> { val s = source.fit; act { if (!locked) hands.scroll(s.x(o.x), s.y(o.y), o.dx, o.dy) } }
                 is Order.Json -> when (o.m.optString("t")) {
                     "sync" -> source.key()
                     "pause" -> source.pause(o.m.optBoolean("v"))
                     "stop" -> { end("user"); return true }
                     "ask" -> onAsk()
-                    else -> if (!locked) act { hands.json(o.m) }
+                    else -> act { if (!locked) hands.json(o.m) }
                 }
                 null -> {}
             }

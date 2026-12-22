@@ -168,6 +168,19 @@ class MirrorTest {
         assertEquals(n, c.did.size)
     }
 
+    /** A lock nobody announced: nothing begins any more, and what is held is let go. */
+    @Test fun nothingBeginsWhileLocked() {
+        var locked = false
+        val c = FakeControl()
+        val h = Hands({ true }, { c }, { locked })
+        h.touch(0, .5f, .5f, 1); locked = true
+        h.check(); assertEquals("release", c.did.last())
+        c.did.clear()
+        h.touch(1, .5f, .5f, 2); h.touch(2, .5f, .5f, 3); h.touch(0, .5f, .5f, 4); h.scroll(0f, 0f, 0, 120); h.json(JSONObject("""{"t":"text","s":"1234"}"""))
+        assertTrue("${c.did}", c.did.all { it == "release" }); assertEquals("not the switch", "addon", h.value())
+        locked = false; h.touch(0, .5f, .5f, 5); assertEquals("touch 0 0.50 0.50 5", c.did.last())
+    }
+
     @Test fun onlyKnownKeysAndActions() {
         val c = FakeControl("shell")
         val h = Hands({ true }, { c })

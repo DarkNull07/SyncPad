@@ -332,14 +332,17 @@ fun MirrorPage(shell: Shell) {
             }
         }
         Card {
-            Toggle("Start without asking", "Pressing Start on the laptop is enough, and sharing goes on after a lock. Anyone who uses your paired laptop can then see this screen while SyncPad is open here.",
+            Toggle("Start without asking", "Pressing Start on ${hub.laptopName} is enough, and sharing goes on after a lock. Anyone who uses it can then see this screen while SyncPad is open here. Other laptops still have to ask.",
                 hub.mirrorFree) { hub.mirrorFree = it }
         }
-        if (hub.mirrorFree && !m.free) Body(if (m.freeTried) "This phone does not let SyncPad change that, so Android keeps asking. Some phones have \"Disable permission monitoring\" at the end of the developer options: turn it on, come back here, and turn it off again."
-            else "One step left: plug in the cable and press \"Set up over the cable\" on the laptop's Phone screen page. Until then Android asks.", Ink, Modifier.padding(horizontal = 4.dp))
+        if (hub.mirrorFree && !m.free) Body(when (m.freeing) {
+            Mirror.Free.NO_HELPER -> "One step left: the cable helper is not connected, and only it can change this. Plug in the cable and press \"Set up over the cable\" on the laptop's Phone screen page. Until then Android asks."
+            Mirror.Free.FAILED -> "The cable helper tried, but this phone did not allow the change" + (if (m.freeWhy.isEmpty()) "" else " (${m.freeWhy})") + ". Android keeps asking. Some phones have \"Disable permission monitoring\" at the end of the developer options: turn it on and come back here. Afterwards you can turn it off again, if control over the cable still works then."
+            else -> "Changing the setting on this phone."
+        }, Ink, Modifier.padding(horizontal = 4.dp))
         Section("Control from the laptop")
         Card {
-            Toggle("Let my laptop control this phone", "While the screen is shared, the laptop can tap, type and open anything here, as if it held the phone. When off, it can only look.",
+            Toggle("Let my laptop control this phone", "While the screen is shared, ${hub.laptopName} can tap, type and open anything here, as if it held the phone. When off, it can only look. Each laptop has its own switch.",
                 hub.mirrorControl) { hub.mirrorControl = it }
         }
         if (hub.mirrorControl && ready.isEmpty()) Body("Control needs one of these two.", Ink, Modifier.padding(horizontal = 4.dp))

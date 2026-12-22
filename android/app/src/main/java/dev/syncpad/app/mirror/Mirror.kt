@@ -67,8 +67,11 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     // ---- without asking
     /** Android lets SyncPad show the screen without its question, and go on while the phone is locked. */
     var free by mutableStateOf(false); private set
-    /** The cable's helper is there and was asked for that. */
-    var freeTried by mutableStateOf(false); private set
+    /** What came of having the cable's helper change that to what the switch says. */
+    enum class Free { DONE, NO_HELPER, TRYING, FAILED }
+    var freeing by mutableStateOf(Free.DONE); private set
+    /** What Android said when it failed; may be empty. */
+    var freeWhy by mutableStateOf(""); private set
     /** Android would not ask, but the person here wants to be asked: SyncPad does. */
     var wantsStart by mutableStateOf(false); private set
 
@@ -82,7 +85,13 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     fun settle() {
         free = allowedToShow()
         val cable = Controls.all.filterIsInstance<ShellControl>().firstOrNull()
-        freeTried = if (free != hub.mirrorFree) cable?.free(hub.mirrorFree) == true else false
+        freeing = when {
+            free == hub.mirrorFree -> Free.DONE
+            cable?.free(hub.mirrorFree) != true -> Free.NO_HELPER
+            cable.freeing -> Free.TRYING
+            else -> Free.FAILED
+        }
+        freeWhy = if (freeing == Free.FAILED) cable?.freeWhy.orEmpty() else ""
     }
 
     /** The person's answer to SyncPad's own question. */
@@ -99,9 +108,9 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     private var refusedAt = 0L
 
     private fun askControl() {
-        if (hub.mirrorControl || wantsControl || SystemClock.elapsedRealtime() - refusedAt < 10_000) return
+        if (hub.mirrorControl || SystemClock.elapsedRealtime() - refusedAt < 10_000) return
         wantsControl = true
-        if (!hub.inFront) Notes.control(ctx, hub.laptopName)
+        if (!hub.inFront) Notes.control(ctx, hub.laptopName)       // again too: the first may have been swiped away
     }
 
     /** The person's answer, from the question in SyncPad or the one in the notification. */
@@ -138,7 +147,10 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         show()
     }
 
-    private val tooLate = Runnable { if (stage == Stage.ASKING && !dialog) refuse() }
+    private val tooLate = Runnable { if (stage == Stage.ASKING) refuse() }
+
+    /** SyncPad is not in front any more. A question left open must not keep the link for ever. */
+    fun left() { if (stage == Stage.ASKING) { main.removeCallbacks(tooLate); main.postDelayed(tooLate, 60_000) } }
 
     private fun show() {
         main.removeCallbacks(tooLate)
@@ -164,6 +176,8 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     }
 
     private fun refuse() {
+        main.removeCallbacks(tooLate)
+        wantsStart = false
         Notes.unask(ctx)
         tell("denied", "user")
         ended = "denied"
@@ -188,7 +202,8 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
             }
         }, main)
         // Places in a single app's picture are not places on the screen, so nothing may be touched then.
-        val hands = Hands({ hub.mirrorControl }, { if (from.partial) null else Controls.best() })
+        val laptop = host
+        val hands = Hands({ laptop in hub.mayControl }, { if (from.partial) null else Controls.best() }, ::locked)
         asleep = false
         cast = Cast(line, from, hands, wish,
             onLive = { on -> main.post { if (projection === p) stage(if (on) Stage.LIVE else Stage.STARTING) } },
@@ -275,7 +290,8 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
             runCatching { c?.close(why) }
             runCatching { from?.close() }
             runCatching { p?.stop() }
-            main.post { s?.finish(); hub.mirrorEnded() }
+            // Started again meanwhile: Android gave the new one this same service, so it has to stay.
+            main.post { if (!sharing) s?.finish(); hub.mirrorEnded() }
         }
     }
 

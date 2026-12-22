@@ -314,6 +314,18 @@ def test_who_may_open_the_page(srv):
     assert Page(new, origin=None).status == 101
 
 
+def test_a_page_that_did_not_get_through_can_try_again(srv):
+    home, p, st = begin(srv)
+    ws = st["ws"]
+    socket.create_connection(("127.0.0.1", ws["port"]), 5).close()             # gone before it showed the key
+    assert Page(ws, Sec_WebSocket_Version="8").status == 400
+    srv.mirror.start()                                         # what is on stays on, with the key the page has
+    assert srv.mirror.state()["ws"] == ws and srv.mirror.state()["state"] == "live"
+    page = opened(srv, st, p)
+    p.show(True)
+    assert page.picture()[1] == 1
+
+
 def test_laptops_strangers_and_old_phones(srv):
     laptop = os.urandom(8)
     srv.config.add_host(laptop, b"k" * 32, "Other", "f" * 16)

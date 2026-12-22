@@ -78,6 +78,14 @@ class ShellControlTest {
         until { seen.get() == 1 }
         assertTrue(c.free(false)); assertEquals(ShellMsg.Free(false), h.next())
 
+        until { !c.freeing }; assertEquals("no", c.freeWhy)          // what this helper always says
+        h.answer = ShellWire.FAILED
+        val n = seen.get()
+        assertTrue(c.free(true)); assertEquals(ShellMsg.Free(true), h.next())
+        until { seen.get() == n + 1 }
+        assertFalse(c.freeing); assertTrue("says nothing about touches", c.ready)
+        assertTrue(c.free(true)); assertFalse("not again at once", c.freeing)
+
         // The phone's maker says no, and later the person allows it.
         h.answer = ShellWire.DENIED
         c.text("hi"); assertEquals(ShellMsg.Text("hi"), h.next())

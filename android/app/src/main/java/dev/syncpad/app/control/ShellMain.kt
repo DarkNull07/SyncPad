@@ -225,6 +225,12 @@ private class ShellHelper {
             val m = data.createByteArray()?.let(ShellWire::decode)
             // From here on it is this helper that acts, not the app that called.
             val caller = clearCallingIdentity()
+            if (m is ShellMsg.Free) {                       // has nothing to do with touching, so it has an answer of its own
+                val why = try { hands.free(m.on) } catch (t: Throwable) { t.toString() } finally { restoreCallingIdentity(caller) }
+                reply?.writeInt(if (why == null) ShellWire.OK else ShellWire.FAILED)
+                reply?.writeString(why)
+                return true
+            }
             val r = try { if (m != null && hands.act(m)) ShellWire.OK else ShellWire.FAILED }
             catch (_: Throwable) { ShellWire.FAILED }
             finally { restoreCallingIdentity(caller) }
@@ -263,7 +269,7 @@ private class ShellHands {
 
     @Synchronized fun act(m: ShellMsg): Boolean {
         val now = SystemClock.uptimeMillis()
-        if (m is ShellMsg.Free) return free(m.on)       // has nothing to do with touching
+        if (m == ShellMsg.Ping) refusal = null          // the setting may have been changed since: look afresh
         // Asked when something begins, not for every move.
         if (!(m is ShellMsg.Touch && m.action != PhoneControl.DOWN) && m != ShellMsg.Release && denied() != null) return false
         return when (m) {
@@ -354,11 +360,16 @@ private class ShellHands {
         else -> false
     }
 
-    private fun free(on: Boolean): Boolean = runCatching {
-        val p = ProcessBuilder("cmd", "appops", "set", ShellWire.PACKAGE, "PROJECT_MEDIA", if (on) "allow" else "default")
-            .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
-        p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0
-    }.getOrDefault(false)
+    /** Whether Android asks before the screen is shown. Null when it was changed, else why not. */
+    fun free(on: Boolean): String? {
+        val p = ProcessBuilder("/system/bin/cmd", "appops", "set", ShellWire.PACKAGE, "PROJECT_MEDIA", if (on) "allow" else "default")
+            .redirectErrorStream(true).start()
+        p.outputStream.close()
+        if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) { p.destroy(); return "Android did not answer" }
+        val lines = p.inputStream.bufferedReader().use { it.readLines() }.map { it.trim() }.filter { it.isNotEmpty() }
+        val said = (lines.firstOrNull { "Exception:" in it } ?: lines.firstOrNull()).orEmpty().take(200)
+        return if (p.exitValue() == 0 && said.isEmpty()) null else said.ifEmpty { "error ${p.exitValue()}" }
+    }
 
     private fun panel(method: String, command: String): Boolean = runCatching {
         val bar = Sys.stub("com.android.internal.statusbar.IStatusBarService", Sys.binder("statusbar"))

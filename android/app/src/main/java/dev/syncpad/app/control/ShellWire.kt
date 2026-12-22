@@ -140,7 +140,7 @@ class ShellQueue(private val max: Int = 200) {
                 return true
             } else if (q.size >= max) return false
             ShellMsg.Release -> {                     // nothing that still waits may happen any more
-                q.clear()
+                q.retainAll { it is ShellMsg.Free }   // that is not about touching
                 down = false
             }
             else -> if (q.size >= max) return false

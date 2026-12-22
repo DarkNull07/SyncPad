@@ -153,10 +153,13 @@ class Hub(private val ctx: Context) : Sink {
     var checkUpdates: Boolean by pref("updates", true) { if (checkUpdates) checkForUpdate(force = true) else update = null }
     var remote: Boolean by pref("remote", true) { link.remote = remote; if (remote) link.tellRemote() }
     var sharp: Boolean by pref("sharp", false)
-    /** Whether the laptop may touch and type here while it sees the screen. */
-    var mirrorControl: Boolean by pref("mirrorcontrol", false) { mirror.poke() }
-    /** Whether the laptop's Start is enough, without a question here each time. */
-    var mirrorFree: Boolean by pref("mirrorfree", false) { mirror.settle() }
+    /** The laptops that may touch and type here while they see the screen. */
+    val mayControl = Laptops("maycontrol") { mirror.poke() }
+    /** The laptops whose Start is enough, without a question here each time. */
+    val mayStart = Laptops("maystart") { mirror.settle() }
+    /** The same two for the laptop in use. */
+    var mirrorControl: Boolean by mayControl
+    var mirrorFree: Boolean by mayStart
     var toldUnsteady = false
 
     val version: String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -177,6 +180,19 @@ class Hub(private val ctx: Context) : Sink {
             prefs.edit().apply { if (value is Boolean) putBoolean(key, value) else putFloat(key, value as Float) }.apply()
             after()
         }
+    }
+
+    /** A permission each laptop has by itself; read and set as a switch, it is the one of the laptop in use. */
+    inner class Laptops(private val key: String, private val after: () -> Unit) : kotlin.properties.ReadWriteProperty<Any?, Boolean> {
+        private var ids by mutableStateOf(prefs.getStringSet(key, null).orEmpty().toSet())
+        operator fun contains(hostId: String?) = hostId in ids
+        fun put(hostId: String, on: Boolean) {
+            ids = if (on) ids + hostId else ids - hostId
+            prefs.edit().putStringSet(key, ids).apply()
+            after()
+        }
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = current in this
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) { current?.let { put(it, value) } }
     }
 
     // ---- transports
@@ -363,6 +379,7 @@ class Hub(private val ctx: Context) : Sink {
         front = false
         releaseHeld()
         hidLink.stop()
+        mirror.left()
         rest()
     }
 
@@ -402,6 +419,7 @@ class Hub(private val ctx: Context) : Sink {
         if (l.hostId != current) mirror.stop("user")          // the person agreed to show it to the other one
         current = l.hostId
         prefs.edit().putString("current", l.hostId).apply()
+        mirror.settle()                                        // each laptop has its own permissions
         io.execute { link.stop(); link.start(l) }
     }
 
@@ -410,6 +428,7 @@ class Hub(private val ctx: Context) : Sink {
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
         if (current == l.hostId) { mirror.stop("user"); current = null; io.execute { link.stop() } }
+        mayControl.put(l.hostId, false); mayStart.put(l.hostId, false)
     }
 
     // ---- Sink: goes to whichever transport is in use

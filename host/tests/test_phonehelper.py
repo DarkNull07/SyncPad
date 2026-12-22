@@ -105,19 +105,23 @@ def test_it_comes_back_by_itself_only_where_it_was_wanted(monkeypatch):
     assert usb.lines == ["pidof syncpad-control"]            # it runs: left alone
     k.look(now=201)
     assert len(usb.lines) == 1                               # not asked again at once
+    for t in range(202, 3800, 3):
+        k.look(now=t)
+    assert len(usb.lines) <= 13                              # an hour on the cable: a few looks, not hundreds
+    usb.lines.clear()
     usb.pid = ""
-    k.look(now=220)
+    k.look(now=4200)
     assert any("app_process" in l for l in usb.lines)        # SyncPad was updated: started again
     usb.lines.clear()
     usb.note = "refused no"
-    k.look(now=240)
+    k.look(now=4220)
     n = len(usb.lines)
-    k.look(now=300)
+    k.look(now=4300)
     assert len(usb.lines) == n                               # refused: the phone is not pestered
     usb.ready = []
-    k.look(now=301)
+    k.look(now=4301)
     usb.ready, usb.note = ["A1"], "ready 1"
-    k.look(now=302)
+    k.look(now=4302)
     assert len(usb.lines) > n                                # plugged in again
 
 

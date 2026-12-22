@@ -325,7 +325,8 @@ window.MirrorPage = (() => {
     if (expanded) H.toast(D.control === 'off' ? 'View only. Press Ask the phone first.' : 'View only. Set up control first.'); }
 
   /* ================================================================ what is on the page */
-  const start = () => call('mirror_start'), stop = () => call('mirror_stop');
+  /* Live, but the way from here to the picture broke: the laptop has nothing to start, only this page has to connect again. */
+  const start = () => { if (D.state === 'live' && P && P.ended && D.ws) { leave(); join(D.ws); render(); } else call('mirror_start'); }, stop = () => call('mirror_stop');
   function call(name) {
     if (!U || U.busy) return; U.busy = true; paintBusy();
     const done = () => { if (U) { U.busy = false; paintBusy(); } };

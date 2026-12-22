@@ -182,7 +182,8 @@ Laptop to phone, frames up to 64 KiB:
 | `{"t":"ask"}` | `control` is `off` and the laptop's person would like it on: the phone asks its own person |
 | `{"t":"stop"}` | the end |
 
-The phone ignores all input unless its own switch for it is on. The laptop ends the session when the phone's control
+The phone ignores all input unless its own switch for it is on, which each paired laptop has by itself, and while it is
+locked. The laptop ends the session when the phone's control
 session is gone for 10 s. Through iroh, kind 6 has the priority of the screen.
 
 ### To the window
@@ -263,7 +264,8 @@ Between two laptops the channel also carries these JSON messages. Everything in 
 does not know one ignores it:
 
 - A's hello, `stream` and `view` carry `only`: true for a view only window. B then refuses that laptop's `L_ENTER`
-  (`ST_DENIED`) and ends control it has.
+  (`ST_DENIED`) and ends control it has. When A's person takes control in another way (screen edge, keys), A's window
+  stops being view only, and A says so with L_HELLO `{"only":false}` on the control stream, so it arrives before L_ENTER.
 - B's welcome carries `lock: 1` when A may send `{"t":"lock"}`, which locks B (Windows takes Win+L from nobody else).
 - `{"t":"refused","why":...}` in place of the welcome: `off`, `permission`, `internet` or `stopped`.
 - `{"t":"lost","locked":bool,"picture":bool}`: B cannot show its screen now (lock screen, security prompt).
@@ -300,7 +302,9 @@ for a better one. While connected, a laptop looks for a cable every second for a
 session in any direction is up and the other laptop's caps have `back`, A sends L_DIAL
 `{"t":token 32 hex,"a":[A's addresses],"p":A's port}`. B connects there and sends
 `"SPD1" | 7 | B's hostId 8 | token 16`; from then on the connection is used as if A had opened it to B, handshake
-included. A token works once and for 2 s; B only calls private, link-local and loopback addresses. Such a session
+included. A token works once and for 2 s; B only calls private, link-local and loopback addresses. Another machine may
+have that address on B's network, so on this connection B serves nothing but `SPD1` with A's hostId and kinds 2, 4 and 5
+(no pairing). Such a session
 has no UDP: pointer totals go over its TCP connection.
 
 ### Pairing (TCP 47800, before any session)

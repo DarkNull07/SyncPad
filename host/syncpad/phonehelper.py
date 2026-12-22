@@ -104,6 +104,7 @@ class Keeper:
     phone restarts or SyncPad is updated there. Phones on which nobody asked for it are left alone."""
 
     EVERY = 15.0
+    FINE = 300.0                             # it runs: every look starts a program here and on the phone
 
     def __init__(self, usb, config):
         self.usb, self.config = usb, config
@@ -131,7 +132,9 @@ class Keeper:
                 continue
             self.tried[serial] = now + self.EVERY
             try:
-                if not (self.usb._run("-s", serial, "shell", f"pidof {NAME}").stdout or "").strip():
+                if (self.usb._run("-s", serial, "shell", f"pidof {NAME}").stdout or "").strip():
+                    self.tried[serial] = now + self.FINE
+                else:
                     ok, _ = _start(self.usb, serial, sleep, clock)
                     if not ok:
                         self.tried[serial] = now + 20 * self.EVERY      # refused, or gone from the phone: do not pester it

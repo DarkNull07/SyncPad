@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dev.syncpad.app.MainActivity
@@ -48,13 +49,14 @@ object Notes {
     fun control(ctx: Context, laptop: String) {
         channel(ctx, "asking", "Laptop asks to see the screen", NotificationManager.IMPORTANCE_HIGH)
         fun answer(code: Int, action: String) = PendingIntent.getService(ctx, code, Intent(ctx, MirrorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(ctx, "asking").setSmallIcon(R.drawable.ic_note)
+        val b = NotificationCompat.Builder(ctx, "asking").setSmallIcon(R.drawable.ic_note)
             .setContentTitle("Let $laptop control this phone?").setContentText("It can tap, type and open anything while the screen is shared.")
             .setStyle(NotificationCompat.BigTextStyle().bigText("It can tap, type and open anything while the screen is shared."))
             .setContentIntent(open(ctx)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(NotificationCompat.Action.Builder(0, "Allow", answer(2, MirrorService.ALLOW)).setAuthenticationRequired(true).build())
-            .addAction(0, "Not now", answer(3, MirrorService.REFUSE)).build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(CONTROL, n) }
+        // Before Android 12 a button here works on the lock screen for anyone. There, tapping the notification opens SyncPad, which asks.
+        if (Build.VERSION.SDK_INT >= 31) b.addAction(NotificationCompat.Action.Builder(0, "Allow", answer(2, MirrorService.ALLOW)).setAuthenticationRequired(true).build())
+        b.addAction(0, "Not now", answer(3, MirrorService.REFUSE))
+        runCatching { NotificationManagerCompat.from(ctx).notify(CONTROL, b.build()) }
     }
 
     fun uncontrol(ctx: Context) { runCatching { NotificationManagerCompat.from(ctx).cancel(CONTROL) } }

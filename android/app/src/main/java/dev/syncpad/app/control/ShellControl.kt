@@ -104,19 +104,26 @@ class ShellControl(ctx: Context) : PhoneControl {
 
     /** The helper that was told, and what: not again at once, but later, as the person may have changed a setting since. */
     private var told: Pair<ShellLink.Helper, Boolean>? = null
-    private var toldAt = 0L
+    @Volatile private var toldAt = 0L
+    /** The helper was told and has not answered yet. */
+    @Volatile var freeing = false; private set
+    /** Why it did not work the last time, as Android put it; empty when it did or nothing was said. */
+    @Volatile var freeWhy = ""; private set
 
     /** Has the helper set whether Android asks before the screen is shown. False without a helper. [onChange] follows once it tried. */
     fun free(on: Boolean): Boolean {
         val h = ShellLink.now?.takeIf { it.version == version } ?: return false
         val t = System.nanoTime()
-        if ((told != h to on || t - toldAt > ASK) && queue.put(ShellMsg.Free(on))) { told = h to on; toldAt = t }
+        if (told != h to on || !freeing && t - toldAt > ASK) {
+            freeing = true
+            if (queue.put(ShellMsg.Free(on))) { told = h to on; toldAt = t } else freeing = false
+        }
         return true
     }
 
     private fun changed() {
         val h = ShellLink.now
-        if (h == null) queue.clear()
+        if (h == null) { queue.clear(); freeing = false }
         else if (h.version == version) prefs.edit { putLong("version", version); putInt("boot", boot) }
         onChange()
     }
@@ -138,6 +145,7 @@ class ShellControl(ctx: Context) : PhoneControl {
 
     private fun send(m: ShellMsg) {
         val h = ShellLink.now ?: return
+        var said = "the helper did not answer"
         if (h.version != version) return
         val d = Parcel.obtain()
         val r = Parcel.obtain()
@@ -145,16 +153,17 @@ class ShellControl(ctx: Context) : PhoneControl {
             d.writeInterfaceToken(ShellWire.INTERFACE)
             d.writeByteArray(ShellWire.encode(m))
             if (!h.binder.transact(ShellWire.CALL, d, r, 0)) return
-            when (r.readInt()) {
-                ShellWire.OK -> ShellLink.denied(h, null)
-                ShellWire.DENIED -> ShellLink.denied(h, r.readString() ?: "")
-            }
-            if (m is ShellMsg.Free) onChange()
+            val how = r.readInt()
+            val why = r.readString().orEmpty()
+            if (m is ShellMsg.Free) said = why              // says nothing about touching
+            else if (how == ShellWire.OK) ShellLink.denied(h, null)
+            else if (how == ShellWire.DENIED) ShellLink.denied(h, why)
         } catch (_: RemoteException) {
             ShellLink.lost(h)
         } catch (_: RuntimeException) {               // one thing that did not work must not end the thread
         } finally {
             d.recycle(); r.recycle()
+            if (m is ShellMsg.Free) { freeWhy = said; toldAt = System.nanoTime(); freeing = false; onChange() }
         }
     }
 

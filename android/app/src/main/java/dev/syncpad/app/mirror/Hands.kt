@@ -7,8 +7,10 @@ import org.json.JSONObject
 /**
  * The only way from the laptop to this phone's controls. Nothing passes while the switch on the
  * phone is off, and whatever was held is let go the moment that changes. For one thread.
+ *
+ * [locked] is asked whenever something begins: a lock without the screen going off is not announced.
  */
-class Hands(private val allowed: () -> Boolean, private val best: () -> PhoneControl? = Controls::best) {
+class Hands(private val allowed: () -> Boolean, private val best: () -> PhoneControl? = Controls::best, private val locked: () -> Boolean = { false }) {
     private var last: PhoneControl? = null
     private var down = false
 
@@ -21,8 +23,10 @@ class Hands(private val allowed: () -> Boolean, private val best: () -> PhoneCon
         return c
     }
 
-    /** Lets go if the switch went off, or the way in use went away. */
-    fun check() { now() }
+    private fun begin(): PhoneControl? = if (locked()) { release(); null } else now()
+
+    /** Lets go if the switch went off, the way in use went away, or the phone was locked. */
+    fun check() { if (down) begin() else now() }
 
     fun release() {
         val c = last
@@ -31,17 +35,17 @@ class Hands(private val allowed: () -> Boolean, private val best: () -> PhoneCon
     }
 
     fun touch(action: Int, x: Float, y: Float, ms: Long) {
-        val c = now() ?: return
+        val c = (if (action == PhoneControl.DOWN) begin() else now()) ?: return
         if (action == PhoneControl.DOWN) down = true
         else if (!down) return                       // it began before control was allowed, or on another way
         else if (action != PhoneControl.MOVE) down = false
         runCatching { c.touch(action, x, y, ms) }
     }
 
-    fun scroll(x: Float, y: Float, dx: Int, dy: Int) { now()?.let { runCatching { it.scroll(x, y, dx, dy) } } }
+    fun scroll(x: Float, y: Float, dx: Int, dy: Int) { begin()?.let { runCatching { it.scroll(x, y, dx, dy) } } }
 
     fun json(m: JSONObject) {
-        val c = now() ?: return
+        val c = begin() ?: return
         runCatching {
             when (m.optString("t")) {
                 "nav" -> m.optString("a").let { if (it in NAV) c.nav(it) }
