@@ -26,7 +26,7 @@ from pathlib import Path
 
 import segno
 
-from . import __version__
+from . import __version__, webframe
 from .config import local_ips
 from .fsapi import RUNNABLE
 from .layout import Arrangement, Laptop, Monitor
@@ -242,9 +242,10 @@ class Api:
         w = a.window
         if w:
             a.title_colors(a.dark)
+            a.own_title()
+            w.show()
             if a.maximized:
                 w.maximize()
-            w.show()
             a.raise_window()
         return True
 
@@ -256,13 +257,8 @@ class Api:
     def toggle_max(self):
         a = self._app
         if a.window:
-            if a.maximized:
-                a.window.restore()
-            else:
-                a.window.maximize()
-            a.maximized = not a.maximized
-            a.config.settings["zoomed"] = a.maximized
-            a.config.save()
+            (a.window.restore if webframe.zoomed(a.hwnd()) else a.window.maximize)()
+            a.zoom_changed()
         return a.maximized
 
     def close(self):
@@ -584,6 +580,11 @@ class WebApp:
         webview.settings["DRAG_REGION_SELECTOR"] = ".drag"
         webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
         webview.settings["ALLOW_DOWNLOADS"] = False
+        try:
+            from webview.platforms import edgechromium
+            webframe.native_drag(edgechromium)
+        except Exception as e:
+            log(f"dragging stays the simple way: {e!r}")
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         while True:
             self.want_show.wait()
@@ -631,11 +632,14 @@ class WebApp:
         bg = "#1A1916" if self.dark else "#F4F2EC"
         self.page_ready = False
         win = webview.create_window("SyncPad", url, js_api=Api(self), width=w, height=h, min_size=(MIN_W, MIN_H),
-                                    frameless=True, easy_drag=False, background_color=bg, hidden=True)
+                                    easy_drag=False, background_color=bg, hidden=True)     # its title bar: webframe.py
         win.events.loaded += lambda: self._loaded(win)
         win.events.closed += lambda: self._closed(win)
         win.events.resized += lambda width, height: self._resized(width, height)
         self.window = win
+
+        win.events.maximized += lambda: self.zoom_changed()
+        win.events.restored += lambda: self.zoom_changed()
 
         def watchdog():
             time.sleep(12)
@@ -682,18 +686,30 @@ class WebApp:
         if names:
             self.q.put(("files", names))
 
-    def _resized(self, width, height):
-        if not self.maximized and width >= MIN_W:
-            k = self._scale()
-            self.config.settings["window"] = f"{round(width / k)}x{round(height / k)}"
-
-    @staticmethod
-    def _scale():
+    def own_title(self):
         try:
-            import ctypes
-            return ctypes.windll.user32.GetDpiForSystem() / 96
-        except Exception:
-            return 1.0
+            if not webframe.take_title(self.hwnd()):
+                log("the page could not take the title bar's place")
+        except Exception as e:
+            log(f"title bar: {e!r}")
+
+    def zoom_changed(self):
+        """Also when Windows did it: dragged to the top, Win+Up, double click."""
+        hwnd = self.hwnd()
+        if not self.page_ready or not hwnd or webframe.user32.IsIconic(hwnd):
+            return
+        now = webframe.zoomed(hwnd)
+        if now != self.maximized:
+            self.maximized = now
+            self.config.settings["zoomed"] = now
+            self.config.save()
+        self.emit("maximized", now)
+
+    def _resized(self, width, height):
+        hwnd = self.hwnd()
+        size = webframe.size(hwnd) if self.page_ready else None       # what create_window takes, whatever the display's scale
+        if size and size[0] >= MIN_W:
+            self.config.settings["window"] = "%dx%d" % size
 
     def _closed(self, win):
         if self.window is win:
@@ -715,8 +731,7 @@ class WebApp:
         w = self.window
         if w:
             try:
-                w.restore()
-                w.show()
+                w.show()                      # raise_window brings it back from the taskbar, as large as it was
                 w.evaluate_js("window.focus()")
             except Exception:
                 pass

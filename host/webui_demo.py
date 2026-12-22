@@ -40,7 +40,7 @@ class StubConfig:
 
 
 class StubSession:
-    device_id, model, via = b"\x01" * 16, "Pixel 8", "Wi-Fi"
+    device_id, model, via, mirror, cable = b"\x01" * 16, "Pixel 8", "Wi-Fi", 1, False
 
     def close(self):
         pass
@@ -87,7 +87,7 @@ class StubServer:
 
 
 class StubUsb:
-    adb, waiting, ready = "adb", False, True
+    adb, waiting, ready, enabled = "adb", False, [], False
     on_change = None
 
     def pair(self, link):

@@ -23,6 +23,7 @@ h1,h2,.v,.title b,.nitem{font-family:"Segoe UI Variable Display","Segoe UI",syst
 .title b{font-size:13px;font-weight:700;letter-spacing:-.01em}
 .crumb{color:var(--barfg);font-size:12px;opacity:0;transform:translateX(-4px);transition:opacity .25s,transform .35s cubic-bezier(.23,1,.32,1)}.crumb.on{opacity:1;transform:none}
 .crumb::before{content:"/";margin-right:8px;opacity:.5}
+.drag{app-region:drag}.title button,.nav button,.moremenu,.scrim.on,.palette.open,.sheet.open,.toast{app-region:no-drag}
 .logo{width:16px;height:16px;border-radius:50%;background:var(--acc);box-shadow:6px 0 0 -2px #fff;margin-right:4px;flex:none}
 .search{display:flex;align-items:center;gap:8px;margin-right:8px;color:var(--barfg);font-size:12px;padding:5px 6px 5px 10px;border-radius:99px;background:var(--deep2);transition:color .2s,background .2s,transform .1s ease-out}
 .search svg{width:13px;height:13px}.search:hover{color:#fff;background:var(--deep3)}.search:active{transform:scale(.97)}

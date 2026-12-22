@@ -878,6 +878,7 @@ window.SP = {
           case 'toast': toast(d.text, d.tone); break;
           case 'offer_update': Sheet.later(() => offerUpdate(d)); break;
           case 'go': go(d); break;
+          case 'maximized': setMax(d); break;
         }
       } catch (err) { console.error(k, err); }
     }
