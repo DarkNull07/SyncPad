@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import select
 import socket
 import struct
 import threading
@@ -18,7 +19,7 @@ import time
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from . import wire
+from . import netif, wire
 
 MAGIC = b"SPDP"
 HEAD = struct.Struct(">4sBB8s15s")       # magic, version, mode, A's host id, zero: 29 bytes, like a session head
@@ -333,21 +334,24 @@ class Pairing:
 
 
 def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp: None, my_port=wire.TCP_PORT,
-              timeout=CONFIRM_WAIT + 5, cancel=None, bridged=False):
+              timeout=CONFIRM_WAIT + 5, cancel=None, bridged=False, source=None):
     """A's side: pairs with the laptop at host:port. Blocks until B's person answers.
 
     Without code, on_sas(sas, fingerprint) is called as soon as the 6-digit code is known, to show
     it while B's person compares. Returns (device_id, name). Raises PairError.
     cancel: an Event; setting it ends the attempt.
     bridged: host is this laptop's own end of an internet connection, not that laptop's address.
+    source: our address to call from (default: the right one for a cable, else Windows decides).
     """
     code = norm_code(code) if code else ""
     if code and len(code) != CODE_LEN:
         raise PairError(f"The code has {CODE_LEN} letters and digits")
     mode = MODE_CODE if code else MODE_SAS
+    if source is None and netif.is_link_local(host):       # several networks may use 169.254 addresses
+        source = next((x for x in (a.source(host) for a in netif.adapters() if a.direct) if x), None)
     head = HEAD.pack(MAGIC, VERSION, mode, config.host_id, bytes(15))
     try:
-        sock = socket.create_connection((host, port), 5)
+        sock = netif.dial(host, port, 5, source)
     except OSError as e:
         raise PairError("Can't reach that laptop") from e
     try:
@@ -418,39 +422,89 @@ def discovery_reply(config, port, link=True) -> bytes:
     return b"SPD!" + json.dumps(body).encode()
 
 
-def discover(timeout=1.0, port=wire.DISCOVERY_PORT, targets=("255.255.255.255",), skip=None):
-    """Laptops answering on this network: [{h, name, fp, addr, port, paired}]."""
-    found = {}
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def _ask_everywhere(targets, adapters):
+    """[(socket, [addresses to call], its adapter or None)]: one socket per address of ours, so the call goes
+    out of every network and not only the one Windows likes best."""
+    from . import netif
+    out = []
+
+    def add(ip, where, adapter):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            s.bind((ip, 0))
+            s.setblocking(False)
+            out.append((s, where, adapter))
+        except OSError:                         # the address went away meanwhile
+            s.close()
+    if targets is not None:
+        add("", targets, None)
+        return out
+    for a in netif.adapters() if adapters is None else adapters:
+        if a.up and a.real:
+            for ip, prefix in a.ipv4:
+                add(ip, netif.broadcasts(ip, prefix), a)
+    add("", ("255.255.255.255",), None)         # an overlay network Windows routes to
+    return out
+
+
+def discover(timeout=1.0, port=wire.DISCOVERY_PORT, targets=None, skip=None, adapters=None, want=None):
+    """Laptops answering on this laptop's networks: [{h, name, fp, addr, port, cable, addrs}], each once.
+    addr is its best address, a direct cable's first; addrs all of them as (address, cable, our address).
+    targets: only these addresses. want: that laptop's id; stops soon after it answered."""
+    socks = _ask_everywhere(targets, adapters)
+    found, seen, first = {}, set(), None
+    by_sock = {s: a for s, _, a in socks}
+
+    def call():
+        for s, where, _ in socks:
+            for t in where:
+                try:
+                    s.sendto(b"SPD?", (t, port))
+                except OSError:
+                    pass
     try:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        for t in targets:
-            try:
-                s.sendto(b"SPD?", (t, port))
-            except OSError:
-                pass
-        end = time.time() + timeout
+        call()
+        start = time.monotonic()
+        end, again = start + timeout, start + timeout / 2 if timeout >= 0.5 else None
         while True:
-            left = end - time.time()
-            if left <= 0:
+            now = time.monotonic()
+            if again is not None and now >= again:          # Wi-Fi loses broadcasts easily
+                call()
+                again = None
+            if now >= end or not socks or (first is not None and (found[want]["cable"] or now - first > 0.15)):
                 break
-            s.settimeout(left)
-            try:
-                data, addr = s.recvfrom(2048)
-            except (socket.timeout, OSError):
-                break
-            if not data.startswith(b"SPD!"):
-                continue
-            try:
-                m = json.loads(data[4:])
-                if "link" not in m.get("caps", []) or m["h"] == skip:
+            for s in select.select(list(by_sock), [], [], min(end - now, 0.05))[0]:
+                try:
+                    data, addr = s.recvfrom(2048)
+                except OSError:
                     continue
-                one = {"h": m["h"], "name": str(m.get("name", ""))[:60], "fp": str(m.get("fp", "")),
-                       "addr": addr[0], "port": int(m.get("p", wire.TCP_PORT))}
-                if len(bytes.fromhex(m["h"])) == 8 and 0 < one["port"] < 65536:
-                    found[m["h"]] = one
-            except (ValueError, TypeError, KeyError, AttributeError):       # anyone may answer anything
-                continue
+                if not data.startswith(b"SPD!"):
+                    continue
+                try:
+                    m = json.loads(data[4:])
+                    if "link" not in m.get("caps", []) or m["h"] == skip:
+                        continue
+                    a = by_sock[s]
+                    one = {"h": m["h"], "name": str(m.get("name", ""))[:60], "fp": str(m.get("fp", "")),
+                           "addr": addr[0], "port": int(m.get("p", wire.TCP_PORT)), "cable": bool(a and a.direct), "addrs": []}
+                    if len(bytes.fromhex(m["h"])) != 8 or not 0 < one["port"] < 65536:
+                        continue
+                except (ValueError, TypeError, KeyError, AttributeError):       # anyone may answer anything
+                    continue
+                h = m["h"]
+                if (h, addr[0]) in seen and not (one["cable"] and not found[h]["cable"]):
+                    continue
+                seen.add((h, addr[0]))
+                old = found.get(h)
+                hit = (addr[0], one["cable"], s.getsockname()[0] if a else None)
+                hits = [x for x in (old["addrs"] if old else []) if x[0] != addr[0]] + [hit]
+                best = one if old is None or (one["cable"] and not old["cable"]) else old
+                best["addrs"] = sorted(hits, key=lambda x: not x[1])
+                found[h] = best
+                if h == want and first is None:
+                    first = time.monotonic()
     finally:
-        s.close()
+        for s in by_sock:
+            s.close()
     return list(found.values())
