@@ -1356,10 +1356,10 @@ class LinkController:
         self._abs = None
         self.kseq = 0
         self.down.clear()
+        self.flags = 0                      # before asking: the answer may be a quick no
         if not self._tcp(L_ENTER_S.pack(L_ENTER, self.epoch, edge, x, y, mods & 0xFFFF)):
             return False
         self.entered = True
-        self.flags = 0
         return True
 
     def leave(self, reason=wire.LEAVE_USER):
