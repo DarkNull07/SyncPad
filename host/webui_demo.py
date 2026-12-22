@@ -118,7 +118,7 @@ def tour(app, out: Path):
         time.sleep(wait)
         capture(app, out / f"{name}.png")
 
-    sections = ["home", "phones", "laptops", "files", "screen", "remote", "clip", "p2p", "settings"]
+    sections = ["home", "phones", "laptops", "files", "screen", "clip", "p2p", "settings"]
     for theme in ("dark", "light"):
         js(f"SP.theme.set('{theme}', null)")
         time.sleep(1.0)
@@ -130,7 +130,7 @@ def tour(app, out: Path):
         js("document.body.click()")
         js("SP.pal.show(true)")
         shot(f"{theme}-palette", 0.5)
-        js("document.querySelector('#palin').value='remote';document.querySelector('#palin').dispatchEvent(new Event('input'))")
+        js("document.querySelector('#palin').value='view';document.querySelector('#palin').dispatchEvent(new Event('input'))")
         shot(f"{theme}-palette-search", 0.4)
         js("SP.pal.show(false)")
 
@@ -181,9 +181,9 @@ def tour(app, out: Path):
     js("document.querySelector('[data-ok]').click()")
     shot("file-accepted", 0.8)
     print("file offer answered:", got.get("ok"), flush=True)
-    js("SP.go('remote')")
+    js("SP.go('laptops')")
     time.sleep(0.6)
-    js("document.querySelector('#rwlist [data-win]').click()")
+    js("document.querySelector('#peerlist [data-view]').click()")
     time.sleep(0.4)
     print("open_window called for:", getattr(app.link, "opened", None), flush=True)
     app.q.put("quit")

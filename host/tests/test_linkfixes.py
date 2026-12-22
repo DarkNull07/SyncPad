@@ -164,14 +164,13 @@ def test_screens_that_change_move_the_edges(two):
         ba.stop()
 
 
-def test_window_mode_ignores_the_switch_keys(two):
+def test_old_window_mode_means_keys_only(two):
     s = setup(two)
     a, ba = s[0], s[4]
     try:
-        ba.set_options({"mode": "window"})
-        ba.handle_input(li.LinkEvent(li.HOTKEY, li.HK_TOGGLE))
-        assert a.link.current is None
-        ba.set_options({"mode": "hotkey"})
+        ba.settings["link_mode"] = "window"          # saved by 0.8
+        ba._edges_update()
+        assert ba._mode() == "hotkey" and not ba.edges
         ba.handle_input(li.LinkEvent(li.HOTKEY, li.HK_TOGGLE))
         assert a.link.current is not None
     finally:

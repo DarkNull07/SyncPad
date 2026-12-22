@@ -17,7 +17,7 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Protocol
 
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
@@ -29,8 +29,7 @@ from .motion import Spring, ease_out, mix
 BG, S1, S2, S3 = "#0D0E10", "#191B1E", "#22252A", "#30353B"
 INK, DIM, ACCENT, ON_ACCENT, WARN = "#F1F3F2", "#8D949A", "#C8F250", "#12150A", "#FFB454"
 FONT, SEMI = "Segoe UI", "Segoe UI Semibold"
-MODES = ("Edge", "Hotkey", "Window")
-WAITS = ("0 ms", "40 ms", "120 ms")
+WAITS = {"Easy": 0, "Normal": 40, "Firm": 120}      # ms at the screen edge before the pointer crosses
 SNAP_PX = 24
 
 
@@ -48,6 +47,12 @@ class PeerInfo:
     paired: bool = False
     rtt_ms: float | None = None
     perms: dict = field(default_factory=dict)   # {"control": bool, "clipboard": bool, "files": "ask"|"yes"|"no"}
+    via: str = ""                        # "cable", "lan", "internet", or "" while not connected
+    mbps: int = 0                        # speed of the adapter it is reached over, 0 if unknown
+    sharing: bool = True                 # this laptop's mouse and keyboard may go there
+    viewing: bool = False                # its screen is open in a window here
+    denied: bool = False                 # it refused the last time: its person has to allow it
+    used_by: bool = False                # its mouse is on this laptop now
 
 
 @dataclass
@@ -88,7 +93,8 @@ class LinkBackend(Protocol):
     def set_perms(self, peer_id: str, perms: dict) -> None: ...
     def set_layout(self, layout: Arrangement) -> None: ...
     def set_options(self, opts: dict) -> None: ...               # mode, wait_ms, clipboard, files
-    def open_window(self, peer_id: str) -> None: ...             # remote window: a native viewer of that laptop
+    def open_window(self, peer_id: str, view_only: bool = False) -> None: ...   # its screen in a window here
+    # Optional, looked up with getattr: set_share(id, on), close_window(id), cable(), allow_cable()
 
 
 class NullBackend:
@@ -112,7 +118,7 @@ class NullBackend:
     def stop_discover(self):
         pass
 
-    def start_pair(self, peer_id):
+    def start_pair(self, peer_id, intent="share"):
         return "------"
 
     def cancel_pair(self, peer_id):
@@ -122,9 +128,6 @@ class NullBackend:
         pass
 
     def connect(self, peer_id):
-        pass
-
-    def open_window(self, peer_id):
         pass
 
     def release(self):
@@ -145,7 +148,7 @@ class NullBackend:
     def set_options(self, opts):
         pass
 
-    def open_window(self, peer_id):
+    def open_window(self, peer_id, view_only=False):
         pass
 
 
@@ -153,10 +156,10 @@ class NullBackend:
 class FakeBackend:
     """Pretends to be a network of laptops, with believable delays."""
 
-    def show_code(self, perms=None):
+    def show_code(self, perms=None, intent=None):
         self._later(1.2, lambda: self.cb(LinkEvent("code", data={"code": "K7QXM-4RPTB", "seconds": 118, "of": 120, "anywhere": True})))
 
-    def type_code(self, code):
+    def type_code(self, code, intent="share"):
         self._later(1.5, lambda: self.cb(LinkEvent("code_failed", data="No laptop is showing this code")))
 
     def set_code_perms(self, perms): pass
@@ -170,7 +173,7 @@ class FakeBackend:
         if paired:
             p = PeerInfo("fp-travel", "Travel laptop", "192.168.1.24",
                          [Monitor("\\\\.\\DISPLAY1", 0, 0, 2880, 1800, 192, True)], CONNECTED, True, 3.1,
-                         {"control": True, "clipboard": True, "files": "ask"})
+                         {"control": True, "clipboard": True, "files": "ask"}, via="lan")
             self._peers[p.id] = p
         self.layout = None
         self.options = {}
@@ -201,7 +204,7 @@ class FakeBackend:
     def stop_discover(self):
         pass
 
-    def start_pair(self, peer_id):
+    def start_pair(self, peer_id, intent="share"):
         """Like the real backend: "------" at once, the code a moment later as a "sas" event, then "paired"."""
         code = "%06d" % random.randrange(10 ** 6)
         info = next((q for q in self.discover_cache() if q.id == peer_id), None) or PeerInfo(peer_id, "Laptop")
@@ -210,6 +213,7 @@ class FakeBackend:
         def done():
             p = next((q for q in self.discover_cache() if q.id == peer_id), None) or PeerInfo(peer_id, "Laptop")
             p.paired, p.status, p.perms = True, CONNECTED, {"control": True, "clipboard": True, "files": "ask"}
+            p.via, p.sharing = "lan", intent == "share"
             self._peers[p.id] = p
             self.cb(LinkEvent("paired", p, True))
         self._later(4.0, done)
@@ -262,8 +266,28 @@ class FakeBackend:
     def set_options(self, opts):
         self.options.update(opts)
 
-    def open_window(self, peer_id):
+    def _change(self, peer_id, **now):
+        p = self._peers.get(peer_id)
+        if p:
+            self._peers[peer_id] = p = replace(p, **now)
+            self.cb(LinkEvent("status", p))
+
+    def open_window(self, peer_id, view_only=False):
         self.opened = getattr(self, "opened", []) + [peer_id]
+        self._change(peer_id, viewing=True)
+
+    def close_window(self, peer_id):
+        self._change(peer_id, viewing=False)
+
+    def set_share(self, peer_id, on):
+        self._change(peer_id, sharing=bool(on))
+
+    def cable(self):
+        return {"state": "none", "kind": "", "name": "", "mbps": 0, "usb4": True, "blocked": False,
+                "ports": {"usb4": True, "ethernet": False, "usb": True}}
+
+    def allow_cable(self):
+        return True, "Allowed"
 
 
 # ================================================================ drawing kit
@@ -593,9 +617,10 @@ class LinkTab:
         else:
             arr.put(local)
         for p in self.peers.values():
-            arr.put(Laptop(p.id, p.name, p.monitors or [Monitor("main", 0, 0, 1920, 1080, 96, True)]))
+            if p.sharing:
+                arr.put(Laptop(p.id, p.name, p.monitors or [Monitor("main", 0, 0, 1920, 1080, 96, True)]))
         for l in list(arr.laptops):
-            if not l.local and l.id not in self.peers:
+            if not l.local and not (l.id in self.peers and self.peers[l.id].sharing):
                 arr.remove(l.id)
         return arr
 
@@ -620,22 +645,19 @@ class LinkTab:
         self.caption = self.kit.text(p, "", size=9, color=DIM)
         self.caption.place(x=self.s(4), y=self.s(y), width=self.s(w - 8))
         y += 26
-        mode = str(self.settings.get("link_mode", "edge")).capitalize()
-        mode = mode if mode in MODES else "Edge"
-        self.mode = self.kit.segmented(p, w, 42, MODES, mode, self._set_mode)
-        self.mode.place(x=0, y=self.s(y))
-        y += 52
-        self.kit.text(p, "Crossing wait", size=11).place(x=self.s(4), y=self.s(y + 6))
-        wait = f"{int(self.settings.get('link_wait_ms', 40))} ms"
-        wait = wait if wait in WAITS else "40 ms"
-        ww = min(168, w - 112)
-        self.wait = self.kit.segmented(p, ww, 34, WAITS, wait, self._set_wait, size=9)
+        self.kit.switch(p, w, y, "Cross at the screen edge", lambda: str(self.settings.get("link_mode", "edge")).lower() == "edge", self._set_edge)
+        y += 44
+        self.kit.text(p, "How easily it crosses" if w >= 340 else "Crossing", size=11).place(x=self.s(4), y=self.s(y + 6))
+        wait = next((n for n, ms in WAITS.items() if ms == int(self.settings.get("link_wait_ms", 40))), "Normal")
+        ww = min(180, w - 90)
+        self.wait = self.kit.segmented(p, ww, 34, list(WAITS), wait, self._set_wait, size=9)
         self.wait.place(x=self.s(w - ww), y=self.s(y))
         y += 42
-        self.kit.text(p, "Hotkeys", size=11).place(x=self.s(4), y=self.s(y + 4))
+        self.kit.text(p, "Go there · come back" if w >= 340 else "Keys", size=11).place(x=self.s(4), y=self.s(y + 4))
         hk = self.kit.text(p, "Ctrl+Alt+← →   ·   Scroll Lock" if w >= 300 else "Ctrl+Alt+← →", size=9, color=DIM)
         hk.config(anchor="e")
-        hk.place(x=self.s(110), y=self.s(y + 7), width=self.s(w - 114))
+        x0 = 160 if w >= 340 else 60
+        hk.place(x=self.s(x0), y=self.s(y + 7), width=self.s(w - x0 - 4))
         y += 34
         self.kit.switch(p, w, y, "Share clipboard", lambda: self.settings.get("link_clip", True), self._set_clip)
         y += 40
@@ -645,7 +667,7 @@ class LinkTab:
         self.add_btn.place(x=0, y=self.s(h - 46))
         self.act_btn = self.kit.button(p, "Connect", self._act, third)
         self.act_btn.place(x=self.s(third + 10), y=self.s(h - 46))
-        self.win_btn = self.kit.button(p, "Remote window" if w >= 360 else "Window", self._window, third)
+        self.win_btn = self.kit.button(p, "View and control" if w >= 360 else "View", self._window, third)
         self.win_btn.place(x=self.s(2 * third + 20), y=self.s(h - 46))
         self.drag = None
         self.springs: dict[str, tuple[Spring, Spring]] = {}
@@ -1032,18 +1054,17 @@ class LinkTab:
             self.canvas.delete("hint")
 
     # ---- controls
-    def _set_mode(self, m):
-        self.settings["link_mode"] = m.lower()
+    def _set_edge(self, on):
+        self.settings["link_mode"] = "edge" if on else "hotkey"
         self.save()
-        self.backend.set_options({"mode": m.lower()})
-        self.say({"Edge": "Push the cursor through a shared edge to cross",
-                  "Hotkey": "Ctrl+Alt+← → moves between laptops",
-                  "Window": "The other laptop opens in a window you click into"}[m])
+        self.backend.set_options({"mode": self.settings["link_mode"]})
+        self.say("Move the pointer past the edge of this screen to use the other laptop" if on
+                 else "Ctrl+Alt+← → goes to the other laptop, Scroll Lock comes back")
 
-    def _set_wait(self, w):
-        self.settings["link_wait_ms"] = int(w.split()[0])
+    def _set_wait(self, name):
+        self.settings["link_wait_ms"] = WAITS[name]
         self.save()
-        self.backend.set_options({"wait_ms": int(w.split()[0])})
+        self.backend.set_options({"wait_ms": WAITS[name]})
 
     def _set_clip(self, on):
         self.settings["link_clip"] = on
@@ -1085,7 +1106,7 @@ class LinkTab:
             self.backend.disconnect(p.id)
 
     def open_window(self, peer_id):
-        """Remote window: that laptop's screen in a window here."""
+        """View and control: that laptop's screen in a window here."""
         p = self.peers.get(peer_id)
         try:
             self.backend.open_window(peer_id)
@@ -1123,14 +1144,15 @@ class LinkTab:
         elif e.kind == "paired":
             if e.data:
                 self.peers[e.peer.id] = e.peer
-                self.arr.put(Laptop(e.peer.id, e.peer.name, e.peer.monitors or [Monitor("main", 0, 0, 1920, 1080, 96, True)]))
+                if e.peer.sharing:
+                    self.arr.put(Laptop(e.peer.id, e.peer.name, e.peer.monitors or [Monitor("main", 0, 0, 1920, 1080, 96, True)]))
                 self._save_layout()
             if self.pair:
                 self.pair.paired(e.peer, bool(e.data))
         elif e.kind == "status":
             old = self.peers.get(e.peer.id)
             self.peers[e.peer.id] = e.peer
-            if old and old.monitors != e.peer.monitors and e.peer.monitors:
+            if old and old.monitors != e.peer.monitors and e.peer.monitors and e.peer.sharing:
                 self.arr.put(Laptop(e.peer.id, e.peer.name, e.peer.monitors))
                 self._rebuild_canvas()
             elif e.peer.id in self.chips:
@@ -1246,7 +1268,7 @@ class LinkTab:
         for key, label in (("control", "Can control this laptop"), ("clipboard", "Share clipboard"), ("files", "Ask before receiving files")):
             kit.switch(n, W - 28, y, label, lambda k=key: perms[k], lambda v, k=key: perms.__setitem__(k, v), under=S1, x=28)
             y += 44
-        kit.text(n, "Control stays off until you turn it on. You can change this later.", size=9, color=DIM, bg=S1,
+        kit.text(n, "Turn on the first one to see and use this laptop from there. You can change this later.", size=9, color=DIM, bg=S1,
                  wraplength=s(340)).place(x=s(28), y=s(298), width=s(344))
 
         def answer(ok):
