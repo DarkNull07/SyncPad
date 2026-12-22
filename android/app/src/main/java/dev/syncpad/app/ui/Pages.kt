@@ -335,7 +335,7 @@ fun MirrorPage(shell: Shell) {
             Toggle("Start without asking", "Pressing Start on the laptop is enough, and sharing goes on after a lock. Anyone who uses your paired laptop can then see this screen while SyncPad is open here.",
                 hub.mirrorFree) { hub.mirrorFree = it }
         }
-        if (hub.mirrorFree && !m.free) Body(if (m.freeTried) "This phone did not allow it. In Android's developer options, turn on \"Disable permission monitoring\" if it is there, then plug the cable in again."
+        if (hub.mirrorFree && !m.free) Body(if (m.freeTried) "This phone does not let SyncPad change that, so Android keeps asking. Some phones have \"Disable permission monitoring\" at the end of the developer options: turn it on, come back here, and turn it off again."
             else "One step left: plug in the cable and press \"Set up over the cable\" on the laptop's Phone screen page. Until then Android asks.", Ink, Modifier.padding(horizontal = 4.dp))
         Section("Control from the laptop")
         Card {
@@ -344,7 +344,7 @@ fun MirrorPage(shell: Shell) {
         }
         if (hub.mirrorControl && ready.isEmpty()) Body("Control needs one of these two.", Ink, Modifier.padding(horizontal = 4.dp))
         Card {
-            Way("Over the cable", "shell" in ready, "Connect the USB cable and press \"With the cable\" on the laptop's Phone screen page. Lasts until the phone restarts.", Icons.Rounded.Usb)
+            Way("Over the cable", "shell" in ready, "Feels best. Plug the cable in and press \"Set up over the cable\" on the laptop's Phone screen page. After the phone restarts it comes back the next time the cable is in.", Icons.Rounded.Usb)
             val why = Controls.all.filterIsInstance<ShellControl>().firstOrNull()?.reason.orEmpty()
             if ("shell" !in ready && why.isNotEmpty() && why != ShellReason.NEVER) Body(why, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
         }

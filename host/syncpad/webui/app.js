@@ -394,6 +394,8 @@ const Cable = {
     const c = S.link.cable || {}, kind = { usb4: 'USB-C cable', ethernet: 'Network cable' }[c.kind] || 'Cable', sp = rate(c.mbps);
     if (c.blocked) return ['warn', '<b>Cable plugged in</b>, but Windows does not let SyncPad use it yet.'];
     if (c.state === 'on') return ['on', `<b>Connected by cable</b>${sp ? ` · ${sp}` : ''}`];
+    if (c.found === 'no_address') return ['wait', '<b>Cable plugged in</b> · Windows is setting it up, this takes a few seconds'];
+    if (c.found === 'usb4_no_network') return ['warn', '<b>USB-C cable plugged in</b>, but Windows made no network over it. Unplug it and plug it in again, or use a network cable.'];
     if (c.state === 'waiting') return ['wait', `<b>${kind} plugged in</b>${sp ? ` · ${sp}` : ''} · ${S.link.peers.length ? 'waiting for SyncPad on the other laptop' : 'now set up the other laptop'}`];
     return ['', ''];
   },

@@ -102,13 +102,15 @@ class ShellControl(ctx: Context) : PhoneControl {
         return h.denied?.let(ShellReason::denied) ?: ""
     }
 
-    /** The helper that was told, and what: said once to each. */
+    /** The helper that was told, and what: not again at once, but later, as the person may have changed a setting since. */
     private var told: Pair<ShellLink.Helper, Boolean>? = null
+    private var toldAt = 0L
 
     /** Has the helper set whether Android asks before the screen is shown. False without a helper. [onChange] follows once it tried. */
     fun free(on: Boolean): Boolean {
         val h = ShellLink.now?.takeIf { it.version == version } ?: return false
-        if (told != h to on && queue.put(ShellMsg.Free(on))) told = h to on
+        val t = System.nanoTime()
+        if ((told != h to on || t - toldAt > ASK) && queue.put(ShellMsg.Free(on))) { told = h to on; toldAt = t }
         return true
     }
 
