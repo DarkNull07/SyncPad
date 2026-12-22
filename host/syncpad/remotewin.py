@@ -482,6 +482,8 @@ class ScreenStream:
         self.trouble = ""                # why there is no video now: locked, secure (a Windows prompt)
         self.bye = ""                    # why B ended it
         self.sizes = deque(maxlen=400)   # (arrival, bytes), for the data rate
+        self.route = None                # (host, port) it was opened on
+        self.moved = False               # closed here, to go on over a better route
         self.on_frame = on_frame
         self.decoder_factory = decoder
         self.latest = None
@@ -681,6 +683,7 @@ class WindowControl:
         self.sent_at = 0.0
         self.again = False                 # it went out by UDP only: said once more when the pointer rests
         self.held = set()                  # buttons down over there
+        self.session = None                # the link session it runs on: gone means a dropout, not a release
 
     @property
     def controller(self):
@@ -707,6 +710,7 @@ class WindowControl:
                 self.link.window = None
             return False
         self.active, self.sent = True, None
+        self.session = getattr(self.controller, "ch", None)
         self.held.clear()
         if x is not None:
             self.pos = (float(x), float(y))
@@ -985,7 +989,7 @@ class RemoteWindow:
         self._kbd = False                   # moving through the toolbar with the keyboard: show where
         self._stats = ""
         self._hint = ("", 0.0)
-        self._trouble_since = 0.0
+        self._trouble_since = self._started = self._route_since = 0.0
         self._bar_y = 0.0                   # full screen: 0 shown, -height hidden
         self._bar_want = False
         self._bar_top_since = self._bar_left = 0.0
@@ -1094,7 +1098,7 @@ class RemoteWindow:
                 since, looked = time.monotonic(), False
                 self._set("lost" if self.had else "connecting")
             c = self._controller()
-            route = getattr(c, "route", None) if c is not None else None
+            route = tuple(getattr(c, "route", None) or ()) if c is not None else None
             if c is None and not self.link.config.is_host(self.device_id):
                 self._ended = "lost"
                 self._set("forgotten")
@@ -1109,14 +1113,14 @@ class RemoteWindow:
                     looked = True
                     self._look_now(c)
                 long = time.monotonic() - since > SEARCH
-                self._ended = "lost" if long else "user"
+                self._ended = "user"
                 self._set(("asleep" if self.had else "missing") if long else ("lost" if self.had else "connecting"))
                 self._pause(0.1)
                 continue
             try:
-                ch, welcome = self.screen_opener(self.link.config, self.device_id, route[0], route[1], only=self.view_only)
+                ch, welcome = self.screen_opener(self.link.config, self.device_id, *route, only=self.view_only)
             except Refused as e:
-                self._ended = "refused"
+                self._ended = "user" if e.why == "stopped" else "refused"
                 self._set("stopped" if e.why == "stopped" else "refused", e.why)
                 self._pause(3600 if e.why == "stopped" else 3)
                 continue
@@ -1129,6 +1133,7 @@ class RemoteWindow:
             width, sharp = self._wish()
             s = ScreenStream(ch, welcome, self.mon_index, width, far=c.via == "internet", on_frame=self._frame,
                              decoder=self.decoder, pictures=pictures, sharp=sharp, only=self.view_only)
+            s.route, self._started = route, time.monotonic()
             self.stream = s
             self._set("live")
             self._refresh()
@@ -1140,10 +1145,10 @@ class RemoteWindow:
                 break
             since, looked = time.monotonic(), False
             if s.bye:
-                self._ended = "refused"
+                self._ended = "user" if s.bye == "stopped" else "refused"
                 self._set("stopped" if s.bye == "stopped" else "refused", s.bye)
                 self._pause(3600 if s.bye == "stopped" else 3)
-            else:
+            elif not s.moved:
                 self._set("lost" if self.had else "connecting")
                 self._pause(0.2)
 
@@ -1256,6 +1261,7 @@ class RemoteWindow:
         sh.DragAcceptFiles.argtypes = (wintypes.HWND, wintypes.BOOL)
         sh.DragAcceptFiles(self.hwnd, True)
         self._layout()
+        self._buttons()
         _u.ShowWindow(self.hwnd, 4 if QUIET else 1)
         if not QUIET:
             _u.SetForegroundWindow(self.hwnd)
@@ -1404,7 +1410,9 @@ class RemoteWindow:
                 return t
         else:
             self._trouble_since = 0.0
-        return None if s and s.latest else "starting"
+        if s and s.latest or self.had and time.monotonic() - self._started < 1.5:
+            return None                                  # also while it moves to a better way: the last picture stays
+        return "starting"
 
     def _card(self):
         now = self._card_now()
@@ -1547,8 +1555,9 @@ class RemoteWindow:
         with vc.Shapes(m.dc) as s:
             s.round(14 * k, h / 2 - 4 * k, 8 * k, 8 * k, 4 * k, t.acc if live else t.warn if not self._busy else t.bardim)
         vc.text(m.dc, f.title, self.name, round(32 * k), 0, self._name_w + 2, h - line, t.barink)
-        if self._hint_box[1] > round(60 * k) and not self.full:
-            vc.text(m.dc, f.body, self._hint_words(), self._hint_box[0], 0, self._hint_box[1], h - line, t.bardim)
+        words = self._hint_words()
+        if not self.full and f.width(f.body, words) <= self._hint_box[1]:         # whole or not at all
+            vc.text(m.dc, f.body, words, self._hint_box[0], 0, self._hint_box[1], h - line, t.bardim)
         if self._stats_box[1] and self._stats:
             vc.text(m.dc, f.body, self._stats, self._stats_box[0], 0, self._stats_box[1], h - line, t.bardim, vc.RIGHT)
         m.to(dc)
@@ -1561,7 +1570,7 @@ class RemoteWindow:
         if self._said:
             return ""
         if self.view_only:
-            return "View only: nothing here is touched"
+            return "View only. Turn it off to control"
         return "You control it. Scroll Lock gives your keyboard back" if self.control.active else "Click the picture to control"
 
     def hint(self, words, seconds=6.0):
@@ -1905,6 +1914,10 @@ class RemoteWindow:
                 self._layout()
             if self._said and not self._card_now():
                 self._card()
+            if not self._greeted and not self._said:
+                self._greeted = True
+                if not self.view_only:
+                    self.hint("Click the picture to control", 4.0)
             if not self._said:
                 dc = _u.GetDC(hwnd)
                 self._blit(dc)
@@ -1913,6 +1926,8 @@ class RemoteWindow:
             return 0
         if msg == WM_POINTER:
             self._pointer_posted = False
+            if wp:                                     # another phase, perhaps other monitors
+                self._buttons()
             if wp or self._card_now():
                 self._card()
             s = self.stream
@@ -2166,7 +2181,7 @@ class RemoteWindow:
         self._resume = False
         self.control.take()
 
-    _was_active = False
+    _was_active = _greeted = False
 
     def _active_changed(self):
         if self._was_active != self.control.active:
@@ -2175,9 +2190,12 @@ class RemoteWindow:
 
     def _tick(self):
         ctl, now = self.control, time.monotonic()
-        if ctl.check():
-            c = self._controller()
-            if c is None or not c.connected:
+        c = self._controller()
+        ended = ctl.check()
+        if not ended:
+            ctl.session = c.ch if c is not None else None        # it may move to a cable and go on
+        else:
+            if c is None or c.ch is None or c.ch is not ctl.session:
                 self._resume = True                    # the connection dropped: carry on when it is back
             elif c.flags & (wire.ST_LOCKED | wire.ST_SECURE):
                 self._resume = True
@@ -2204,11 +2222,23 @@ class RemoteWindow:
             else:
                 self._buttons()
                 self._layout()
+        self._follow_route(now)
         if self.full:
             self._bar_watch(now)
         if now - getattr(self, "_second", 0) >= 1.0:
             self._second = now
             self._each_second()
+
+    def _follow_route(self, now):
+        """Link moved to another way (a cable was plugged in): the picture goes there too, once that has lasted."""
+        c, s = self._controller(), self.stream
+        if self.phase != "live" or s is None or c is None or not c.connected or s.route in (None, tuple(getattr(c, "route", None) or s.route)):
+            self._route_since = 0.0
+            return
+        self._route_since = self._route_since or now
+        if now - self._route_since > 0.5 and not s.moved:
+            s.moved = True
+            s.close()
 
     def _bar_watch(self, now):
         """Full screen: the toolbar comes when the pointer rests at the top edge, and goes when it left."""

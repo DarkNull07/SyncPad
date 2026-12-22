@@ -414,7 +414,9 @@ class Button:
         if self.icon:
             text(dc, f.icon, self.icon, x, 0, round(17 * k), h, ink, CENTER)
             x += round((23 if show else 17) * k)
-        if show:
+        if show and not self.icon:
+            text(dc, f.strong, show, 0, 0, w, h, ink, CENTER)
+        elif show:
             text(dc, f.strong, show, x, 0, w - x - round((24 if self.menu else 0) * k) + (round(8 * k) if self.menu else 0), h, ink)
         if self.menu:
             text(dc, f.small, "\uE70D", w - round((21 if show else 18) * k), 0, round(12 * k), h, ink, CENTER)

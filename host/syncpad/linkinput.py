@@ -289,9 +289,9 @@ class FallbackLinkInput:
         if self._captured:
             if self._captured == ALL:
                 _u32.ClipCursor(None)
-            self._captured = OFF
             self._edge_hold = True
-            self._push(RELEASED, reason)
+            self._push(RELEASED, reason)          # before captured reads False: who sees that finds the reason
+            self._captured = OFF
         self._panic_since = 0.0
 
     def _apply_clip(self):
