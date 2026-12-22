@@ -142,7 +142,7 @@ def test_every_state_says_what_to_do():
         title, text, _ = explain(phase, "Desk")
         assert title and text.endswith("."), phase
     assert "Can control this laptop" in explain("refused", "Desk", "permission")[1]
-    assert "Link over the internet" in explain("refused", "Desk", "internet")[1]
+    assert "Connect over the internet" in explain("refused", "Desk", "internet")[1]
     assert explain("connecting", "Desk")[0] == "Connecting to Desk"
 
 

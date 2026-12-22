@@ -866,7 +866,7 @@ def explain(phase: str, name: str, why="", internet=False):
     if phase == "missing":
         s = f"Turn {name} on, and check that SyncPad runs there and that both laptops are online or joined by a cable."
         if not internet:
-            s += f" On different networks, turn on \u201cLink over the internet\u201d for each other on both laptops."
+            s += f" On different networks, turn on \u201cConnect over the internet\u201d for each other on both laptops."
         return f"Can't find {name}", s, "again"
     if phase == "locked":
         return f"{name} is locked", "Unlock it over there. The picture comes back by itself.", ""
@@ -882,9 +882,9 @@ def explain(phase: str, name: str, why="", internet=False):
         if why == "off":
             return f"Laptop link is off on {name}", f"On {name}, open SyncPad, Laptops, and turn it on.", "again"
         if why == "internet":
-            return f"{name} allows this only on the same network", f"On {name}, open SyncPad, Laptops, and turn on \u201cLink over the internet\u201d for this laptop.", "again"
+            return f"{name} allows this only on the same network", f"On {name}, open SyncPad, Laptops, and turn on \u201cConnect over the internet\u201d for this laptop.", "again"
         s = f"On {name}, open SyncPad, Laptops, and turn on \u201cCan control this laptop\u201d"
-        s += " and \u201cLink over the internet\u201d" if internet and why != "permission" else ""
+        s += " and \u201cConnect over the internet\u201d" if internet and why != "permission" else ""
         return f"{name} does not allow this yet", s + " for this laptop.", "again"
     return name, "", ""
 
