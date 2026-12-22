@@ -819,6 +819,32 @@ HEAD = struct.Struct(">BBIHHHHB")          # kind, flags, number, pointer x, y, 
 KIND = 0x11
 KEY, JPEG, POINTER_ONLY, ALIVE = 1, 2, 4, 8
 
+# The pointer's shape, in the unused width of a POINTER_ONLY message: the number Windows gives its own cursors
+# (arrow, text, wait, cross, up, five sizes, no, hand, working, help), 1 for a program's own. Phones ignore it.
+SHAPES = (32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651)
+OWN_SHAPE = 1
+
+
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [("size", UINT), ("flags", UINT), ("cursor", c_void_p), ("at", wintypes.POINT)]
+
+
+_cursors = {}
+
+
+def pointer_shape():
+    """One of SHAPES, or OWN_SHAPE when it is none of them or cannot be told."""
+    u = ctypes.windll.user32
+    if not _cursors:
+        load = ctypes.WINFUNCTYPE(c_void_p, c_void_p, c_void_p)(("LoadCursorW", u))
+        for n in SHAPES:
+            _cursors.setdefault(load(None, n), n)
+        _cursors.pop(None, None)
+    info = CURSORINFO(ctypes.sizeof(CURSORINFO))
+    if not u.GetCursorInfo(byref(info)) or not info.cursor:
+        return OWN_SHAPE
+    return _cursors.get(info.cursor, OWN_SHAPE)
+
 
 def worker(conn):
     """Runs on its own, so that neither a driver fault nor the work here can touch the pointer.
@@ -865,6 +891,7 @@ class _Worker:
         self.lost = False
         self.ready = False
         self.where = None
+        self.shape = 0                  # the pointer's shape as last told
 
     def run(self):
         try:
@@ -926,7 +953,7 @@ class _Worker:
             self.conn.send(("paused", m[1]))
 
     def begin(self):
-        self.paused, self.fresh, self.where = False, True, None
+        self.paused, self.fresh, self.where, self.shape = False, True, None, 0
 
     def view(self, o):
         other = o.get("monitor", self.o["monitor"]) != self.o["monitor"]
@@ -1025,10 +1052,10 @@ class _Worker:
         self.conn.send_bytes(HEAD.pack(KIND, KEY if key else 0, self.number, *self.where, *self.enc.size, min(len(self.mons), 255)) + data)
 
     def pointer(self):
-        at = self.at()
-        if at != self.where:
-            self.where = at
-            self.conn.send_bytes(HEAD.pack(KIND, POINTER_ONLY, 0, *at, 0, 0, min(len(self.mons), 255)))
+        at, shape = self.at(), pointer_shape()
+        if at != self.where or shape != self.shape:
+            self.where, self.shape = at, shape
+            self.conn.send_bytes(HEAD.pack(KIND, POINTER_ONLY, 0, *at, shape, 0, min(len(self.mons), 255)))
 
 
 class Stream:

@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,32 @@ LEFT, RIGHT, TOP, BOTTOM = 0, 1, 2, 3
 WHEEL_UNIT = 120 * 8      # one wheel notch in WHEEL events
 POS_ONE = 65536           # EDGE pos scale
 VK_SCROLL = 0x91
+# What a capture takes. A viewing window has the mouse itself, and needs at most the keys Windows would keep.
+OFF, ALL, KEYS = 0, 1, 2
+
+_asked = threading.local()
+taps = []                 # f(LinkEvent) -> True to keep a key or hotkey from going any further (remotewin)
+
+
+@contextmanager
+def capturing(what: int):
+    """capture(True) called by this thread in here takes only that: OFF, ALL or KEYS."""
+    old = getattr(_asked, "what", ALL)
+    _asked.what = what
+    try:
+        yield
+    finally:
+        _asked.what = old
+
+
+def _what(on) -> int:
+    return getattr(_asked, "what", ALL) if on else OFF
+
+
+def _tapped(events):
+    if not taps:
+        return events
+    return [e for e in events if e.kind not in (KEY, HOTKEY) or not any(t(e) for t in list(taps))]
 
 
 class SiConfig(ctypes.Structure):
@@ -156,8 +183,11 @@ class LinkInput:
         self.started = False
 
     def capture(self, on: bool, x: int = 0, y: int = 0) -> bool:
-        """Start (cursor parked and clipped at x,y) or end capture. Returns state."""
-        return bool(self._dll.si_capture(1 if on else 0, int(x), int(y)))
+        """Start (cursor parked and clipped at x,y) or end capture. Returns state. See capturing()."""
+        what = _what(on)
+        if what == KEYS and self.version() < 0x00010200:
+            what = OFF                      # an older DLL knows only everything or nothing
+        return bool(self._dll.si_capture(what, int(x), int(y)))
 
     @property
     def captured(self) -> bool:
@@ -177,7 +207,7 @@ class LinkInput:
     def poll(self, timeout: float = 0.0) -> list[LinkEvent]:
         n = self._dll.si_poll(self._buf, len(self._buf), int(timeout * 1000))
         b = self._buf
-        return [LinkEvent(b[i].kind, b[i].a, b[i].b, b[i].c, b[i].time) for i in range(n)]
+        return _tapped([LinkEvent(b[i].kind, b[i].a, b[i].b, b[i].c, b[i].time) for i in range(n)])
 
     def __enter__(self):
         return self
@@ -226,7 +256,7 @@ class FallbackLinkInput:
     def __init__(self):
         self._q: deque[LinkEvent] = deque(maxlen=8192)
         self._cv = threading.Condition()
-        self._captured = False
+        self._captured = OFF
         self._clip = (0, 0)
         self._edges: list[Edge] = []
         self._remote: set[int] = set()
@@ -257,14 +287,15 @@ class FallbackLinkInput:
 
     def _release(self, reason):
         if self._captured:
-            self._captured = False
-            _u32.ClipCursor(None)
+            if self._captured == ALL:
+                _u32.ClipCursor(None)
+            self._captured = OFF
             self._edge_hold = True
             self._push(RELEASED, reason)
         self._panic_since = 0.0
 
     def _apply_clip(self):
-        if self._captured:
+        if self._captured == ALL:
             x, y = self._clip
             _u32.ClipCursor(ctypes.byref(wintypes.RECT(x, y, x + 1, y + 1)))
 
@@ -277,7 +308,7 @@ class FallbackLinkInput:
                 if wp in (0x20B, 0x20C):
                     btns[wp] = (4 if (m.mouseData >> 16) == 2 else 3, 1 if wp == 0x20B else 0)
                 bt = btns.get(wp)
-                if self._captured:
+                if self._captured == ALL:
                     if bt:
                         b, down = bt
                         if down or b in self._btn_remote:
@@ -300,7 +331,7 @@ class FallbackLinkInput:
                     self._btn_remote.discard(bt[0])
                     self._push(BTN, bt[0], 0)
                     return 1
-                elif wp == 0x200:
+                elif wp == 0x200 and not self._captured:
                     self._edge_check(m.pt.x, m.pt.y)
         return _u32.CallNextHookEx(None, code, wp, lp)
 
@@ -406,8 +437,11 @@ class FallbackLinkInput:
                     self._clip = (ctypes.c_short(msg.lParam & 0xFFFF).value,
                                   ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value)
                     self._hb = time.monotonic()
-                    _u32.SetCursorPos(*self._clip)
-                    self._captured = True
+                    if msg.wParam == ALL:
+                        _u32.SetCursorPos(*self._clip)
+                    elif self._captured == ALL:
+                        _u32.ClipCursor(None)
+                    self._captured = int(msg.wParam)
                     self._apply_clip()
                 else:
                     self._release(R_API)
@@ -456,7 +490,7 @@ class FallbackLinkInput:
             self._thread.join(3)
             self._thread = None
         _u32.ClipCursor(None)
-        self._captured = False
+        self._captured = OFF
         self.started = False
 
     def capture(self, on, x=0, y=0) -> bool:
@@ -464,13 +498,13 @@ class FallbackLinkInput:
             return False
         self._cap_done.clear()
         lp = (int(x) & 0xFFFF) | ((int(y) & 0xFFFF) << 16)
-        _u32.PostThreadMessageW(self._tid, 0x0400 + 1, 1 if on else 0, lp)
+        _u32.PostThreadMessageW(self._tid, 0x0400 + 1, _what(on), lp)
         self._cap_done.wait(1)
-        return self._captured
+        return bool(self._captured)
 
     @property
     def captured(self) -> bool:
-        return self._captured
+        return bool(self._captured)
 
     def set_edges(self, edges) -> int:
         self._edges = list(edges)[:32]
@@ -489,7 +523,7 @@ class FallbackLinkInput:
                 self._cv.wait(timeout)
             out = list(self._q)
             self._q.clear()
-        return out
+        return _tapped(out)
 
     def __enter__(self):
         return self
