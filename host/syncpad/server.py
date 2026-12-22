@@ -584,12 +584,11 @@ class Server:
                 return
             if kind == KIND_MIRROR and (not self.mirror or device_id not in self.config.devices):
                 return                          # pairing happens on the control channel only
-            host = self.config.is_host(device_id)
+            host, refused = self.config.is_host(device_id), ""
             linkish = kind in (KIND_LINK, KIND_LINK_BULK)
             if host and kind == KIND_SCREEN:    # a paired laptop's remote window: see remotewin.py
-                from .remotewin import may_watch
-                if not may_watch(self.config, device_id, addr, bool(self.link)):
-                    return
+                from . import viewers
+                refused = viewers.refusal(self.config, device_id, addr, self.link)
             elif linkish != host or (linkish and not self.link):
                 return                          # laptops only use link sessions, phones never do
             hn = secrets.token_bytes(16)
@@ -603,6 +602,9 @@ class Server:
             sock.sendall(MAGIC + hn)
             hello = json.loads(ch.recv())       # fails unless the phone has the key
             if hello.get("t") != "hello":
+                return
+            if refused:                         # it proved who it is, so it may know why not
+                ch.send(json.dumps({"t": "refused", "why": refused}).encode())
                 return
             model = str(hello.get("model", "Phone"))[:60]
             if kind == KIND_LINK_BULK:
@@ -627,13 +629,16 @@ class Server:
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
-                ch.send(json.dumps({"t": "welcome", "video": 2}).encode())
+                ch.send(json.dumps({"t": "welcome", "video": 2, **({"lock": 1} if host else {})}).encode())
                 if kind == KIND_SCREEN:
                     ch.looking = False
+                    ch.watcher = viewers.begin(self.link, device_id, ch, addr, hello) if host else None
                     self._look(ch, True)
                     try:
                         self._screen(ch)
                     finally:
+                        if ch.watcher:
+                            ch.watcher.done()
                         self._look(ch, False)
                 else:
                     self._file(ch, device_id)
@@ -731,6 +736,8 @@ class Server:
         last = None
         while True:
             m = json.loads(ch.recv())
+            if ch.watcher:
+                ch.watcher.heard(m)
             if m.get("t") == "stream":
                 if self._stream(ch, m):
                     return
@@ -797,6 +804,8 @@ class Server:
                         stream.send("ack", n) if n else shown.set()
                         continue
                     r = json.loads(d)
+                    if ch.watcher:
+                        ch.watcher.heard(r)
                     if r.get("t") == "view":
                         v = self._view(r)
                         v.pop("rate"), v.pop("fps")
@@ -840,6 +849,8 @@ class Server:
                 elif got is None:
                     if lost and not resting.is_set():
                         last = self._still(ch, view, last, shown)
+                        if ch.watcher:
+                            ch.watcher.lost(last is not None)
                     else:                      # a still screen: show the line is alive, and hear back
                         ch.send(video.HEAD.pack(video.KIND, video.ALIVE, 0, 65535, 65535, 0, 0, 0))
                 elif got[0] == "lost":

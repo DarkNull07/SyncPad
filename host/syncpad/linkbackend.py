@@ -1048,13 +1048,12 @@ class LinkBackend:
         return self.link.enter_at(land.laptop, SIDE[land.edge], land.x, land.y)
 
     def _controlling(self, p):
-        if p is None:
+        if p is None or self.link.window is not None:     # the viewing window itself shows who is controlled
             return
         rect = self._primary_rect()
         mons = [(m.x, m.y, m.w, m.h) for m in self.local_monitors()]
         name = p.name
-        dim = self.link.window is None            # a remote window's own picture must stay bright
-        self.ui(lambda o: o.controlling(name, rect, mons, dim=dim, back="Scroll Lock"))
+        self.ui(lambda o: o.controlling(name, rect, mons, dim=True, back="Scroll Lock"))
 
 
 def install(server, input_factory="auto"):

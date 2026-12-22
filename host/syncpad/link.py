@@ -419,6 +419,9 @@ class LinkTarget:
             flags = self.desktop() & (wire.ST_LOCKED | wire.ST_SECURE)
             if not self.config.settings.get("link_enabled") or not perms.get("control"):
                 flags |= wire.ST_DENIED
+            from .viewers import only_looking
+            if only_looking(self, s.device_id):         # its window is view only: held to that here too
+                flags |= wire.ST_DENIED
             if self.blocked.get(s.device_id, 0) > time.monotonic():
                 flags |= wire.ST_BLOCKED
             if flags:
@@ -2004,6 +2007,8 @@ class Link:
             if self.target.active is not None:
                 self.target.panic()             # B's own person pressed it
             elif c is None:
+                from .viewers import stop_all
+                stop_all(self.target)           # somebody looks at this screen: that ends
                 return False                    # nobody controls anything: the keys mean nothing here
             if c:
                 c.release_all()
