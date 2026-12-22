@@ -22,8 +22,8 @@ And with **Laptop Link**, one Windows laptop's touchpad, mouse and keyboard cont
 Run SyncPad on two Windows laptops and one drives the other like a second monitor.
 
 - **Pairing:** open *Laptops* on one laptop and pick the other. Both show the same 6-digit code; accept on the
-  laptop that will be controlled. Without the list (another network), that laptop shows an 8-character code to type
-  on the first (2 minutes, 5 tries; it is used through CPace, so it cannot be guessed offline). Each side chooses
+  laptop that will be controlled. On different networks, one shows a 10-character code and you type it on the other
+  (2 minutes, one use, 5 tries; it is used through CPace, so it cannot be guessed offline). Each side chooses
   what the other may do: control, clipboard, and files (always, ask, never).
 - **Edge crossing:** drag the other laptop's monitors to where they really are. Push the pointer over the shared edge
   and the touchpad, mouse, wheel and keys go to that laptop; cross back the same way. *Switching* (Edge, Hotkey) and *Crossing wait*

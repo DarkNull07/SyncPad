@@ -214,17 +214,17 @@ pairing fingerprint, 16 hex) and `name`. Phones ignore the extra fields.
 
 ### Pairing (TCP 47800, before any session)
 
-    A -> B   "SPDP" | version u8 (2) | mode u8 (0 = 6-digit code, 1 = 8-char code) | A hostId 8 | 15 zero
+    A -> B   "SPDP" | version u8 (2) | mode u8 (0 = 6-digit code, 1 = typed code) | A hostId 8 | 15 zero
     B -> A   01 (go on) or 00 (refused: busy, or no code is showing)
     A -> B   SHA-256("syncpad-link1 commit" | A's part) 32
-    B -> A   ephB 32 | staticB 32 | len u16 | JSON {"name","h","p"}
-    A -> B   A's part: ephA 32 | staticA 32 | len u16 | JSON {"name","h":hostIdHex,"p":port}
+    B -> A   ephB 32 | staticB 32 | len u16 | JSON {"name","h","p","r"}
+    A -> B   A's part: ephA 32 | staticA 32 | len u16 | JSON {"name","h":hostIdHex,"p":port,"r":remoteId}
 
-`eph` are fresh X25519 keys, `static` each laptop's kept X25519 key (fingerprint =
+`r` is the laptop's iroh endpoint id, left out when it is not reachable from other networks. `eph` are fresh X25519 keys, `static` each laptop's kept X25519 key (fingerprint =
 first 16 hex of SHA-256("syncpad-link1 fp" | static)). B hangs up when A's part does not fit the hash.
 A is bound to its key before it sees B's, so someone in the middle cannot try keys until both 6-digit
 codes match: one guess in a million per attempt. T = SHA-256(the 29-byte head | A's part | B's part).
-With `shared` = X25519(eph) and `code` = the normalised 8-char code (empty in mode 0):
+With `shared` = X25519(eph) and `code` = the normalised 10-character code (empty in mode 0):
 
     sas   = HKDF(shared, T, "syncpad-link1 sas", 4) as u32 mod 1 000 000, 6 digits
     psk   = HKDF(shared | code, T, "syncpad-link1 psk")
@@ -242,7 +242,15 @@ T'. A sends HMAC(proof, "syncpad-link1 A code" | T'); a wrong proof costs one of
 lives 2 minutes and works once. Then B sends `01 | HMAC(psk, "syncpad-link1 B ok" | T)` (or `00`) and A answers
 `HMAC(psk, "syncpad-link1 A ok" | T)`. Both store the other as a device with `kind="host"`, the PSK
 under DPAPI, and permissions `control=false, clipboard=true, files="ask", internet=false`.
-Link turns on with the first pairing.
+Link turns on with the first pairing. In mode 1, when both sent `r`, both set `internet=true`: laptops that
+paired by a typed code may be anywhere.
+
+**Another network.** While B shows a code it also listens on a second iroh endpoint, ALPN `syncpad-pair/1`, whose
+secret key is `scrypt(code, "syncpad-pair/1 meeting point", N=2^16, r=8, p=1, 32)`. A gets the same key from the
+typed code, dials its public id and opens one stream that carries the exchange above, mode 1 only; nothing else is
+accepted there. B shows the code only once that endpoint is online, and closes it when the code is used, cancelled
+or 2 minutes old. The id is public to iroh's lookup service; scrypt keeps the code from being worked out from it
+while it is good, and CPace makes a code that leaks later worthless. Laptops on the same network are tried first.
 
 ### Session
 

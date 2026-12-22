@@ -389,6 +389,35 @@ class Api:
         ok = a.link.confirm_pair(str(peer_id), bool(accept), perms if accept else None)
         a.say("Declined" if not accept else "That laptop stopped waiting. Pair again from there" if ok is False else "Pairing allowed")
 
+    def link_show_code(self, perms=None):
+        """This laptop shows a code for one on another network; it arrives as a link_code event."""
+        fn = getattr(self._app.link, "show_code", None)
+        if fn is None:
+            return False
+        fn(dict(perms or {}))
+        return True
+
+    def link_code_perms(self, perms):
+        self._app.link.set_code_perms(dict(perms or {}))
+
+    def link_cancel_code(self):
+        self._app.waiting.pop("code", None)
+        self._app.link.cancel_code()
+
+    def link_type_code(self, code):
+        fn = getattr(self._app.link, "type_code", None)
+        if fn is None:
+            return False
+        fn(str(code)[:40])
+        return True
+
+    def link_cancel_type(self):
+        self._app.link.cancel_type()
+
+    def link_copy_code(self, code):
+        from . import winclip
+        return bool(winclip.set_text(str(code)[:20]))
+
     def link_connect(self, peer_id):
         self._app.link.connect(str(peer_id))
 
@@ -1048,6 +1077,9 @@ class WebApp:
         elif e.kind == "sas":
             # start_pair() returned "------" at once; the real code follows when both laptops know it.
             self.emit("link_sas", {"peer": peer_dict(p) if p else None, "code": str(e.data or "")})
+            return
+        elif e.kind in ("code", "code_gone", "code_failed"):
+            self.emit("link_" + e.kind, e.data)
             return
         elif e.kind == "file_offer":
             if e.data["id"] in self.asks:

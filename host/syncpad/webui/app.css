@@ -218,6 +218,11 @@ kbd{font:600 12px "Segoe UI";padding:2px 8px;border-radius:6px;background:var(--
 .code{font:600 44px/1.1 "Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace;letter-spacing:.1em;margin:18px 0 6px;padding:18px;border-radius:18px;background:var(--acc);color:var(--accink);text-align:center}
 .code.pending{opacity:.55;animation:codewait 1.4s ease-in-out infinite alternate}@keyframes codewait{to{opacity:.3}}
 .code span{display:inline-block;animation:digit .5s cubic-bezier(.34,1.4,.64,1) both;animation-delay:calc(var(--i)*45ms)}@keyframes digit{from{opacity:0;transform:translateY(10px)}}
+.code.long{font-size:34px;letter-spacing:.06em;padding:18px 8px;white-space:nowrap}.code.spent{opacity:.35;text-decoration:line-through}
+.codein{width:100%;margin-top:18px;padding:16px;border-radius:18px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:600 30px/1.1 "Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace;letter-spacing:.06em;text-align:center;text-transform:uppercase}
+.codein:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 30%,transparent)}.codein::placeholder{color:var(--dim);opacity:.4}.codein:disabled{opacity:.6}
+.scan.bad{color:var(--bad,#e5484d)}.lnk{background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+.found.short{min-height:64px}.far{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}.far b{display:block;font-weight:600}.far small{color:var(--dim)}.far .acts{margin-top:12px}
 .found{margin-top:16px;display:flex;flex-direction:column;gap:6px;min-height:120px}
 .found .li{cursor:pointer;border-radius:14px;padding:10px 12px;width:100%;text-align:left}.found .li:hover{border-color:var(--acc)}
 .scan{display:flex;align-items:center;gap:10px;color:var(--dim);font-size:13px;margin-top:14px}

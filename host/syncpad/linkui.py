@@ -153,6 +153,16 @@ class NullBackend:
 class FakeBackend:
     """Pretends to be a network of laptops, with believable delays."""
 
+    def show_code(self, perms=None):
+        self._later(1.2, lambda: self.cb(LinkEvent("code", data={"code": "K7QXM-4RPTB", "seconds": 118, "of": 120, "anywhere": True})))
+
+    def type_code(self, code):
+        self._later(1.5, lambda: self.cb(LinkEvent("code_failed", data="No laptop is showing this code")))
+
+    def set_code_perms(self, perms): pass
+    def cancel_code(self): pass
+    def cancel_type(self): pass
+
     def __init__(self, paired=True):
         self.cb = lambda e: None
         self._peers: dict[str, PeerInfo] = {}

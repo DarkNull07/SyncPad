@@ -433,6 +433,9 @@ class Meeting:
         if self.closed:
             return
         self.closed = True
+        loop = self.remote._loop
+        if not loop or loop.is_closed():
+            return
 
         async def end():
             for link in list(self.links):
@@ -442,10 +445,7 @@ class Meeting:
                     await self.ep.close()
                 except Exception:
                     pass
-        try:
-            asyncio.run_coroutine_threadsafe(end(), self.remote._loop)
-        except Exception:
-            pass
+        asyncio.run_coroutine_threadsafe(end(), loop)
 
 
 class Dial:

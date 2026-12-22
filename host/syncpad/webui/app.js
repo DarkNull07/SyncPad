@@ -246,10 +246,12 @@ const switchHtml = (key, label, help, on) => `<label class="ctl sw"><div><b>${es
 const Pair = {
   peer: null,
   open() {
-    this.peer = null; S.found.clear();
+    this.peer = null; this.mode = null; S.found.clear();
     Sheet.open(`${closeX}<div class="step"><h2>Add a laptop</h2><p class="sub">Open SyncPad on the other laptop. Laptops on this network show up here.</p>
-      <div class="scan"><span class="radar"></span><span id="scanline">Looking for laptops…</span></div><div class="found" id="found"></div>
-      <p class="note">Both laptops need SyncPad 0.8.2 or later and the same Wi-Fi or network.</p></div>`, () => this.cancel());
+      <div class="scan"><span class="radar"></span><span id="scanline">Looking for laptops…</span></div><div class="found short" id="found"></div>
+      <div class="far"><b>On another network?</b><small>One laptop shows a code, the other types it.</small>
+        <div class="acts"><button class="btn" data-type>Type a code</button><button class="btn" data-show>Show a code</button></div></div></div>`, () => this.cancel());
+    $('#sheetbox [data-type]').addEventListener('click', () => this.type()); $('#sheetbox [data-show]').addEventListener('click', () => this.show());
     api('link_discover');
     clearTimeout(this._slow); this._slow = setTimeout(() => { const l = $('#scanline'); if (l && !S.found.size) l.textContent = 'Still looking. Is SyncPad open on the other laptop?'; }, 9000);
   },
@@ -261,6 +263,57 @@ const Pair = {
     row = document.createElement('button'); row.className = 'li enter'; row.dataset.peer = p.id; row.innerHTML = html;
     row.addEventListener('click', () => this.start(p)); box.append(row);
     const l = $('#scanline'); if (l) l.textContent = `${S.found.size} found · still looking`;
+  },
+  /* ---- a code instead of the list: works from any network */
+  farNote: () => S.settings.remote === false ? '<p class="note" id="farnote">Connect from anywhere is off, so this only finds laptops on this network. <button class="lnk" data-far>Turn it on</button></p>' : '',
+  farBind() { $('#sheetbox [data-far]')?.addEventListener('click', async e => { e.target.disabled = true; await api('set_setting', 'remote', true); S.settings.remote = true; this.mode === 'show' ? this.show() : $('#farnote')?.remove(); }); },
+  show() {
+    api('link_stop_discover'); clearTimeout(this._slow); this.mode = 'show'; clearInterval(this._tick);
+    const perms = this.perms || { control: false, clipboard: true, files: 'ask' };
+    const b = Sheet.step(`${closeX}<h2>Type this on the other laptop</h2><p class="sub">There: Laptops, Add laptop, Type a code. It can be on any network.</p>
+      <div id="farcode"><div class="code long pending">${'<span>·</span>'.repeat(5)} ${'<span>·</span>'.repeat(5)}</div></div>
+      <div class="scan" id="farline"><span class="spin"></span>Getting a code…</div>
+      <div class="perms"><p class="note">The other laptop</p>${switchHtml('control', 'Can control this laptop', 'Its mouse and keyboard work here', perms.control)}${switchHtml('clipboard', 'Share clipboard', '', perms.clipboard)}${switchHtml('files', 'Ask before receiving files', '', perms.files === 'ask')}</div>
+      ${this.farNote()}<div class="acts"><button class="btn ghost" data-back>Back</button><button class="btn" data-copy disabled>Copy code</button></div>`);
+    const val = k => b.querySelector(`[data-perm="${k}"]`).checked;
+    const read = () => (this.perms = { control: val('control'), clipboard: val('clipboard'), files: val('files') ? 'ask' : 'yes' });
+    $$('.perms input', b).forEach(i => i.addEventListener('change', () => api('link_code_perms', read())));
+    b.querySelector('[data-back]').addEventListener('click', () => { this.cancel(); this.open(); });
+    b.querySelector('[data-copy]').addEventListener('click', async () => { if (await api('link_copy_code', this.far)) toast('Code copied', 'ok'); });
+    this.farBind(); this.far = null; api('link_show_code', read());
+  },
+  farCode(d) {
+    const box = $('#farcode'); if (!box || this.mode !== 'show') return;
+    this.far = d.code; let i = 0;
+    box.innerHTML = `<div class="code long" aria-label="Code ${esc([...d.code].join(' '))}">${[...d.code].map(c => c === '-' ? ' ' : `<span style="--i:${i++}">${esc(c)}</span>`).join('')}</div>`;
+    $('#sheetbox [data-copy]').disabled = false;
+    const end = Date.now() + d.seconds * 1000, line = $('#farline');
+    const paint = () => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); if (!line.isConnected) return clearInterval(this._tick);
+      line.textContent = `${d.anywhere ? 'Works from any network' : 'Works on this network only'} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left`; };
+    clearInterval(this._tick); paint(); this._tick = setInterval(paint, 1000);
+  },
+  farGone(why) {
+    const box = $('#farcode'); if (!box || this.mode !== 'show' || why === 'used') return;
+    clearInterval(this._tick); $('#sheetbox [data-copy]').disabled = true; $('.code', box)?.classList.add('spent');
+    $('#farline').innerHTML = `${why === 'tries' ? 'Too many wrong tries.' : 'This code ran out.'} <button class="lnk" data-new>Show a new code</button>`;
+    $('#farline [data-new]').addEventListener('click', () => this.show());
+  },
+  type() {
+    api('link_stop_discover'); clearTimeout(this._slow); this.mode = 'type';
+    const b = Sheet.step(`${closeX}<h2>Type the code</h2><p class="sub">On the other laptop: Laptops, Add laptop, Show a code.</p>
+      <input class="codein" id="codein" maxlength="14" placeholder="XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code">
+      <div class="scan" id="typeline" role="status"></div>${this.farNote()}
+      <div class="acts"><button class="btn ghost" data-back>Back</button><button class="btn primary" data-go disabled>Pair</button></div>`);
+    const f = $('#codein'), go = b.querySelector('[data-go]'), clean = () => f.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    f.addEventListener('input', () => { const end = f.selectionStart === f.value.length, c = clean(); if (end) f.value = c.length > 5 ? c.slice(0, 5) + '-' + c.slice(5) : c; go.disabled = c.length !== 10 || this.busy; });
+    const send = () => { if (clean().length !== 10 || this.busy) return; this.busy = true; f.disabled = go.disabled = true; $('#typeline').className = 'scan'; $('#typeline').innerHTML = '<span class="spin"></span>Looking for that laptop…'; api('link_type_code', clean()); };
+    f.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } }); go.addEventListener('click', send);
+    b.querySelector('[data-back]').addEventListener('click', () => { this.cancel(); this.open(); });
+    this.busy = false; this.farBind(); setTimeout(() => f.focus(), 80);
+  },
+  typeFailed(why) {
+    this.busy = false; const l = $('#typeline'), f = $('#codein'); if (!l || this.mode !== 'type') return;
+    l.className = 'scan bad'; l.textContent = `${why || 'That did not work'}.`.replace(/\.\.$/, '.'); f.disabled = false; $('#sheetbox [data-go]').disabled = false; f.focus(); f.select();
   },
   async start(p) {
     this.peer = p; api('link_stop_discover');
@@ -279,15 +332,16 @@ const Pair = {
     const s = $('#pairsub'); if (s) s.textContent = `Check that ${this.peer.name} shows the same code, then press Allow there.`;
   },
   paired(peer, ok) {
-    if (!Sheet.isOpen || !this.peer) return;
-    this.peer = null;
+    if (!Sheet.isOpen || !(this.peer || this.mode)) return;
+    if (this.mode && !ok) return;
+    this.peer = null; this.mode = null; this.busy = false; clearInterval(this._tick);
     Sheet.step(ok
       ? `<div class="done"><div class="check">${svg('check')}</div><h2>Paired with ${esc(peer.name)}</h2><p class="sub">Drag its screen to where it sits on your desk. The shared edge glows.</p></div><div class="acts"><button class="btn primary" data-done autofocus>Arrange screens</button></div>`
       : `<div class="done"><div class="check bad">${svg('x')}</div><h2>Not paired</h2><p class="sub">${esc(peer.name)} declined, or the codes did not match.</p></div><div class="acts"><button class="btn ghost" data-close>Close</button><button class="btn primary" data-again>Try again</button></div>`);
     Sheet.onClose = null;
     const b = $('#sheetbox'); b.querySelector('[data-done]')?.addEventListener('click', () => Sheet.close()); b.querySelector('[data-again]')?.addEventListener('click', () => this.open());
   },
-  cancel() { api('link_stop_discover'); if (this.peer) api('link_cancel_pair', this.peer.id); this.peer = null; clearTimeout(this._slow); },
+  cancel() { api('link_stop_discover'); clearInterval(this._tick); if (this.mode === 'show') api('link_cancel_code'); if (this.mode === 'type') api('link_cancel_type'); this.mode = null; this.busy = false; if (this.peer) api('link_cancel_pair', this.peer.id); this.peer = null; clearTimeout(this._slow); },
 };
 
 let askId = null;                 // the pairing request or file offer on screen
@@ -679,6 +733,9 @@ window.SP = {
           case 'link_request': permission(d.peer, d.code); break;
           case 'link_request_gone': askGone(d, 'The other laptop stopped pairing'); break;
           case 'file_offer_gone': askGone(d, 'Not received: nobody answered in time'); break;
+          case 'link_code': Pair.farCode(d); break;
+          case 'link_code_gone': Pair.farGone(d); break;
+          case 'link_code_failed': Pair.typeFailed(d); break;
           case 'link_sas': Pair.sas(d.peer && d.peer.id, d.code); break;
           case 'file_offer': Sheet.later(() => fileOffer(d)); break;
           case 'phone_list': R.phone(d); break;
