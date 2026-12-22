@@ -12,6 +12,12 @@ import time
 import zlib
 
 
+def ordered(mons):
+    """The main monitor first, then left to right: the order layout.enumerate_monitors uses, so that monitor
+    number 1 is the same one in the picture and where the clicks go."""
+    return sorted(mons, key=lambda m: (bool(m["left"] or m["top"]), m["left"], m["top"]))
+
+
 def _worker(conn):
     import mss
     from PIL import Image
@@ -27,7 +33,7 @@ def _worker(conn):
             try:
                 width, quality, index = req[:3]
                 last, wait = (req[3], req[4]) if len(req) > 4 else (None, 0)
-                mons = grab.monitors[1:] or grab.monitors
+                mons = ordered(grab.monitors[1:] or grab.monitors)
                 m = mons[min(max(index, 0), len(mons) - 1)]
                 start = time.perf_counter()
                 end = start + wait / 1000
@@ -63,7 +69,7 @@ def _worker(conn):
 def monitors():
     import mss
     with mss.MSS() as grab:
-        return grab.monitors[1:] or grab.monitors
+        return ordered(grab.monitors[1:] or grab.monitors)
 
 
 class Capturer:

@@ -469,8 +469,10 @@ def _capture(width, quality, monitor):
 
     import mss
     from PIL import Image
+
+    from .screen import ordered
     with mss.MSS() as grab:                   # made here, after moving to the desktop, so it sees that one
-        mons = grab.monitors[1:] or grab.monitors
+        mons = ordered(grab.monitors[1:] or grab.monitors)
         m = mons[min(max(monitor, 0), len(mons) - 1)]
         shot = grab.grab(m)
     img = Image.frombuffer("RGB", shot.size, shot.bgra, "raw", "BGRX", 0, 1)

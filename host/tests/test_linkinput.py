@@ -35,7 +35,7 @@ def test_struct_layouts():
 
 def test_dll_loads_and_version():
     d = li.LinkInput()
-    assert d.version() == 0x00010100
+    assert d.version() == 0x00010200
     for name in ("si_start", "si_stop", "si_capture", "si_set_edges", "si_poll",
                  "si_heartbeat", "si_set_hotkeys", "si_version", "si_captured"):
         assert hasattr(d._dll, name)
@@ -84,6 +84,37 @@ def test_capture_toggle_and_watchdog():
         d.capture(False)
         d.stop()
         ctypes.windll.user32.ClipCursor(None)
+
+
+@pytest.mark.parametrize("make", [li.LinkInput, li.FallbackLinkInput])
+def test_keys_only_leaves_the_mouse_alone(make):
+    d = make()
+    try:
+        assert d.start((), {"toggle_vk": 0, "cycle": False}, watchdog_ms=120, heartbeat=False)
+        d.heartbeat()
+        with li.capturing(li.KEYS):
+            assert d.capture(True, 5, 5)
+        assert d.captured and _clip_is_free()             # the pointer is not parked
+        with li.capturing(li.OFF):
+            assert not d.capture(True, 5, 5)
+        assert not d.captured
+        with li.capturing(li.KEYS):
+            assert d.capture(True)
+        time.sleep(0.25)                                  # the watchdog gives the keyboard back too
+        assert not d.captured
+    finally:
+        d.stop()
+
+
+def test_taps_take_keys_before_anybody_else():
+    evs = [li.LinkEvent(li.KEY, 0x57, 1, 0x7A), li.LinkEvent(li.KEY, 0x1E, 1, 0x41), li.LinkEvent(li.WHEEL, 960)]
+    tap = lambda e: e.kind == li.KEY and e.c == 0x7A
+    li.taps.append(tap)
+    try:
+        assert li._tapped(evs) == evs[1:]
+    finally:
+        li.taps.remove(tap)
+    assert li._tapped(evs) == evs
 
 
 def test_heartbeat_thread_keeps_capture():
