@@ -392,6 +392,8 @@ class Watcher:
     def refresh(self):
         new = (self.source or adapters)()
         if self.source is None:
+            if not new:                      # unplugged adapters are listed too: Windows did not answer
+                return False
             self.usb4 = has_usb4()
             self.peer_seen = self.usb4 and not any(a.type == "usb4" and a.up for a in new) and usb4_peer()
         had, state = bool(self.cables()), lambda l: [(a.name, a.type, a.up, a.ipv4, a.gateway) for a in l if a.real]
