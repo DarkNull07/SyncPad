@@ -176,56 +176,146 @@ function go(id, first) {
 }
 
 /* ================================================================ palette (Ctrl K) */
+Object.assign(I, {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', moon: '<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>',
+  toggle: '<rect x="2" y="6" width="20" height="12" rx="6"/><circle cx="16" cy="12" r="2.4"/>',
+});
+/* other words people type for a page. Shown nowhere, only searched. */
+const PAGE_WORDS = {
+  home: 'home start dashboard status', phones: 'android mobile pair pairing qr code scan wifi', laptops: 'computer pc desktop kvm wifi cable pair arrange monitors',
+  files: 'transfer send receive share drop downloads photos airdrop', screen: 'mirror mirroring cast scrcpy display android control', clip: 'copy paste',
+  p2p: 'transfer mobile', settings: 'options preferences configure wifi version about',
+};
 const Pal = {
-  open: false, sel: 0, items: [],
+  open: false, sel: 0, items: [], from: null, at: '',
+  /* g: heading, words: synonyms, top: suggested while nothing is typed (smallest first), quiet: only found by searching */
   entries() {
-    const e = [];
-    for (const s of SECTIONS) e.push({ g: 'Go to', label: s.label, icon: s.icon, hint: s.soon ? 'Soon' : s.group, run: () => go(s.id) });
-    const A = (label, icon, run, hint = 'Action') => e.push({ g: 'Actions', label, icon, hint, run });
-    A('Send files to the phone', 'up', () => api('choose_files'));
-    A('Pair a phone over USB', 'usb', () => api('pair_usb'));
-    A('Copy pairing link', 'link', () => api('copy_link'));
-    A('Add a laptop', 'laptop', () => { go('laptops'); Pair.open(); });
-    A('Share mouse and keyboard with a laptop', 'mouse', () => { go('laptops'); if (!S.link.peers.length) Pair.open('share'); }, 'Laptops');
-    A('View and control a laptop', 'view', () => { go('laptops'); if (!S.link.peers.length) Pair.open('view'); }, 'Laptops');
-    A('Connect laptops with a cable', 'cable', () => { go('laptops'); Cable.open(); }, 'Laptops');
-    A('Open received files', 'folder', () => api('open_folder'));
-    A('Test internet speed', 'speed', () => { go('settings'); api('speed_test'); });
-    A('Check for updates', 'refresh', () => api('version_click'));
-    A('Switch to dark theme', 'sun', () => Theme.set('dark', null), 'Theme'); A('Switch to light theme', 'sun', () => Theme.set('light', null), 'Theme'); A('Follow Windows theme', 'sun', () => Theme.set('system', null), 'Theme');
-    if (S.link.peers.some(p => p.status === 'control')) A('Return control to this laptop', 'laptop', () => api('link_release'));
-    for (const p of S.link.peers) A(`View and control · ${p.name}`, 'view', () => api('link_view', p.id, false), 'Laptops');
-    for (const p of S.link.peers) e.push({ g: 'Laptops', label: p.name, icon: 'laptop', hint: STATUS[p.status] || p.status, run: () => { go('laptops'); Peer.open(p.id); } });
-    for (const d of S.devices) e.push({ g: 'Phones', label: d.name, icon: 'phone', hint: d.live ? 'Connected' : 'Paired', run: () => go('phones') });
+    const e = [], peers = S.link.peers, upd = S.update || {}, live = S.devices.some(d => d.live);
+    const add = (g, label, icon, words, run, o) => e.push({ g, label, icon, words, run, ...o });
+    SECTIONS.forEach((s, i) => add('Go to', s.label, s.icon, `open go page ${PAGE_WORDS[s.id] || ''}`, () => go(s.id),
+      s.soon ? { hint: 'Soon', soon: true, quiet: true } : { keys: i < 9 ? ['Ctrl', i + 1] : null }));
+    if (peers.some(p => p.status === 'control')) add('Actions', 'Return control to this laptop', 'laptop', 'stop release back mouse keyboard', () => api('link_release'), { top: 0 });
+    for (const p of peers) {
+      add('Laptops', p.name, 'laptop', 'laptop computer pc details permissions', () => { go('laptops'); Peer.open(p.id); }, { hint: STATUS[p.status] || p.status, live: up(p) });
+      add('Laptops', `View and control · ${p.name}`, 'view', 'remote desktop anydesk teamviewer rdp screen window mirror', () => api('link_view', p.id, false), { top: up(p) ? 2 : null });
+    }
+    for (const d of S.devices) add('Phones', d.name, 'phone', 'phone android mobile', () => go('phones'), { hint: d.live ? 'Connected' : 'Paired', live: d.live });
+    const A = (...a) => add('Actions', ...a);
+    A('Send files to the phone', 'up', 'transfer share upload photos airdrop', () => api('choose_files'), { top: S.devices.length ? (live ? 1 : 4) : null });
+    A('Open received files', 'folder', 'downloads folder explorer transfer', () => api('open_folder'));
+    A('Pair a phone over USB', 'usb', 'add connect cable android mobile', () => api('pair_usb'), { top: S.devices.length ? null : 3 });
+    A('Copy pairing link', 'link', 'add phone connect pair share qr code', () => api('copy_link'), { top: S.devices.length ? null : 3 });
+    A('Add a laptop', 'plus', 'pair new connect computer pc wifi code', () => { go('laptops'); Pair.open(); }, { top: peers.length ? null : 3 });
+    A('Share mouse and keyboard with a laptop', 'mouse', 'kvm cursor pointer synergy barrier edge', () => { go('laptops'); if (!S.link.peers.length) Pair.open('share'); });
+    A('View and control a laptop', 'view', 'remote desktop anydesk teamviewer rdp screen mirror', () => { go('laptops'); if (!S.link.peers.length) Pair.open('view'); });
+    A('Connect laptops with a cable', 'cable', 'usb usbc usb4 thunderbolt ethernet lan wire fast', () => { go('laptops'); Cable.open(); });
+    A('Test internet speed', 'speed', 'wifi ping bandwidth network slow lag', () => { go('settings'); api('speed_test'); });
+    A(upd.state === 'ready' ? `Restart and update to ${upd.latest}` : upd.state === 'available' ? `Get SyncPad ${upd.latest}` : 'Check for updates', 'refresh', 'update upgrade new version check updates', () => api('version_click'),
+      { top: upd.state === 'ready' ? 5 : null });
+    const T = (label, icon, words, v) => add('Appearance', label, icon, `${words} mode theme color appearance`, () => Theme.set(v, null), { hint: Theme.pref === v ? 'In use' : '' });
+    T('Switch to dark theme', 'moon', 'night black', 'dark'); T('Switch to light theme', 'sun', 'day white bright', 'light'); T('Follow Windows theme', 'screen', 'system auto automatic', 'system');
+    // the switches on the Settings page, by their own words: opens the page with the switch focused
+    for (const box of $$('.page[data-page="settings"] .li input[data-set]')) { const li = box.closest('.li');
+      add('Settings', $('b', li).textContent, 'toggle', `setting option turn ${$('small', li).textContent} ${{ autostart: 'startup boot login', usb: 'cable', clipsync: 'clipboard paste sync', remote: 'internet wifi away', helper: 'uac password login' }[box.dataset.set] || ''}`,
+        () => { go('settings'); li.scrollIntoView({ block: 'center' }); box.focus({ focusVisible: true }); }, { hint: box.checked ? 'On' : 'Off', quiet: true }); }
     return e;
   },
+
+  /* ---- matching: every typed word must start a word of the label or its synonyms, or sit inside the label */
+  fold: s => String(s ?? '').replace(/[À-ɏ]/g, c => c.normalize('NFD')[0]).replace(/[A-Z]/g, c => c.toLowerCase()),   // same length as s
+  split: s => [...s.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map(m => ({ w: m[0], at: m.index })),
+  terms(q) {
+    q = this.fold(q).trim().toLowerCase().replace(/\bwi[\s-]fi\b/g, 'wifi');
+    const all = this.split(q).map(x => x.w), t = all.filter(w => !/^(a|an|the|to|my|of|on|in|with|and|for|how|this)$/.test(w));
+    return t.length ? t : all.length ? all : q ? [q] : [];
+  },
+  /* one letter missing, extra, wrong or swapped, for words of four letters or more */
+  close(a, b) {
+    if (a.length < 4 || a[0] !== b[0]) return false;
+    let i = 0; while (i < a.length && a[i] === b[i]) i++;
+    const r = a.slice(i), s = b.slice(i);
+    return s.startsWith(r.slice(1)) || s.slice(1).startsWith(r) || s.slice(1).startsWith(r.slice(1)) || (r[0] === s[1] && r[1] === s[0] && s.slice(2).startsWith(r.slice(2)));
+  },
+  match(e, terms, loose) {
+    const label = this.fold(e.label).toLowerCase(), same = label.length === e.label.length, lw = this.split(label), kw = this.split(this.fold(e.words).toLowerCase());
+    let score = 0; const marks = [];
+    for (const t of terms) {
+      const i = lw.findIndex(x => x.w.startsWith(t)), at = i < 0 ? label.indexOf(t) : lw[i].at;
+      if (i >= 0) score += 10 + (i === 0 ? 4 : 0) + (lw[i].w === t ? 1 : 0) + 3 * t.length / label.length;
+      else if (t.length > 1 && kw.some(x => x.w.startsWith(t))) { score += kw.some(x => x.w === t) ? 6 : 4; continue; }
+      else if (at >= 0 && (t.length > 1 || !lw.length)) score += 3;
+      else if (loose && [...lw, ...kw].some(x => this.close(t, x.w))) { score += 1; continue; }
+      else return null;
+      if (same) marks.push([at, at + t.length]);
+    }
+    if (terms.length > 1 && label.includes(terms.join(' '))) score += 4;
+    return { ...e, score: e.soon ? score / 4 : e.g === 'Go to' ? score + 1 : score, marks };
+  },
+  /* the label with its matched letters marked; every piece is escaped on its own */
+  mark(s, marks) {
+    let out = '', at = 0;
+    for (const [a, b] of [...(marks || [])].sort((x, y) => x[0] - y[0] || y[1] - x[1])) { if (b <= at) continue; const f = Math.max(a, at); out += esc(s.slice(at, f)) + `<mark>${esc(s.slice(f, b))}</mark>`; at = b; }
+    return out + esc(s.slice(at));
+  },
+
   show(on) {
-    this.open = on; $('#palette').classList.toggle('open', on); scrim(on, () => this.show(false));
-    if (on) { more(false); $('#palin').value = ''; this.fill(''); setTimeout(() => $('#palin').focus(), 20); }
+    if (on === this.open) return;
+    this.open = on; $('#palette').classList.toggle('open', on); $$('[data-palette]').forEach(b => b.setAttribute('aria-expanded', on));
+    if (on) { const f = document.activeElement; this.from = f && f !== document.body ? f : null; scrim(true, () => this.show(false));
+      more(false); this.at = ''; $('#palin').value = ''; this.fill(''); $('#palin').focus(); return; }
+    if (!Sheet.isOpen) scrim(false);          // a question that came up meanwhile keeps its own
+    if (document.activeElement === $('#palin')) { $('#palin').blur(); if (this.from && this.from.isConnected) this.from.focus({ preventScroll: true }); }
+    this.from = null;
   },
   fill(q) {
-    q = q.trim().toLowerCase();
-    const score = s => { s = s.toLowerCase(); if (!q) return 1; if (s.startsWith(q)) return 3; if (s.split(/\s+/).some(w => w.startsWith(q))) return 2; return s.includes(q) ? 1 : 0; };
-    this.items = this.entries().map(e => ({ ...e, s: score(e.label) })).filter(e => e.s).sort((a, b) => q ? b.s - a.s : 0);
-    this.sel = 0; const pl = $('#pallist');
-    if (!this.items.length) { pl.innerHTML = `<div class="palempty">Nothing matches “${esc(q)}”</div>`; return; }
-    let g = '', html = '';
-    this.items.forEach((e, i) => { if (!q && e.g !== g) { g = e.g; html += `<div class="pg">${esc(g)}</div>`; }
-      html += `<button class="pi${i ? '' : ' sel'}" role="option" data-i="${i}"><span class="pic">${svg(e.icon)}</span>${esc(e.label)}<small>${esc(e.hint)}</small></button>`; });
-    pl.innerHTML = html;
+    const terms = this.terms(q), all = this.entries(); let list;
+    if (!terms.length) {
+      const top = all.filter(e => e.top != null).sort((a, b) => a.top - b.top).slice(0, 4);
+      list = [...top.map(e => ({ ...e, g: 'Suggested' })), ...all.filter(e => !e.quiet && !top.includes(e))];
+    } else {
+      const find = loose => all.map(e => this.match(e, terms, loose)).filter(Boolean);
+      list = find(false); if (!list.length) list = find(true);
+      list.sort((a, b) => b.score - a.score);
+    }
+    const groups = new Map(); for (const e of list) groups.has(e.g) ? groups.get(e.g).push(e) : groups.set(e.g, [e]);      // the best hit's heading comes first
+    this.items = [...groups.values()].flat(); this.sel = 0;
+    const pl = $('#pallist'), n = this.items.length; let i = 0;
+    pl.innerHTML = [...groups].map(([g, es], k) => `<div role="group" aria-labelledby="palg${k}"><div class="pg" id="palg${k}">${esc(g)}</div>${es.map(e => this.row(e, i++)).join('')}</div>`).join('');
+    pl.hidden = !n; $('#palnone').hidden = !!n; if (!n) { const s = q.trim(); $('#palnone b').textContent = `Nothing found for “${s.length > 40 ? s.slice(0, 40) + '…' : s}”`; }
+    $('#palcount').textContent = !terms.length ? '' : n ? `${n} result${n === 1 ? '' : 's'}` : 'No results';
+    $('#palin').setAttribute('aria-expanded', !!n); this.pick(0);
   },
-  move(d) { if (!this.items.length) return; this.sel = (this.sel + d + this.items.length) % this.items.length;
-    $$('.pi', $('#pallist')).forEach((b, i) => b.classList.toggle('sel', i === this.sel)); $(`.pi[data-i="${this.sel}"]`).scrollIntoView({ block: 'nearest' }); },
-  run(i) { const e = this.items[i ?? this.sel]; if (e) { this.show(false); e.run(); } },
+  row(e, i) {
+    const hint = e.keys ? `<span class="pk" aria-hidden="true">${e.keys.map(k => `<kbd>${esc(k)}</kbd>`).join('')}</span>` : e.hint ? `<small class="${e.soon ? 'pi-soon' : e.live ? 'pi-on' : ''}">${esc(e.hint)}</small>` : '';
+    return `<div class="pi${e.soon ? ' later' : ''}" role="option" id="pal${i}" data-i="${i}" aria-selected="false"><span class="pi-i">${svg(e.icon)}</span><span class="pi-l">${this.mark(e.label, e.marks)}</span>${hint}</div>`;
+  },
+  pick(i, still) {
+    const n = this.items.length, inp = $('#palin'), pl = $('#pallist'); if (!n) { inp.removeAttribute('aria-activedescendant'); return; }
+    this.sel = i; $$('.pi', pl).forEach((b, k) => { b.classList.toggle('sel', k === i); b.setAttribute('aria-selected', k === i); });
+    inp.setAttribute('aria-activedescendant', 'pal' + i);
+    if (!still) { if (i) $('#pal' + i).scrollIntoView({ block: 'nearest' }); else pl.scrollTop = 0; }
+  },
+  move(d) { const n = this.items.length; if (n) this.pick((this.sel + d + n) % n); },
+  run(i) { const e = this.items[i ?? this.sel]; if (!e) return; if (this.from && this.from.matches('[data-palette]')) this.from = null; this.show(false); e.run(); },
+  /* every key while it is open comes through here (wire) */
+  key(e) {
+    if (e.isComposing) return;
+    const inp = $('#palin'), last = this.items.length - 1; if (document.activeElement !== inp) inp.focus();
+    const page = d => this.pick(Math.max(0, Math.min(last, this.sel + d)));
+    const act = { Escape: () => this.show(false), Tab: () => {}, Enter: () => { if (!e.repeat) this.run(); }, ArrowDown: () => this.move(1), ArrowUp: () => this.move(-1), PageDown: () => page(6), PageUp: () => page(-6),
+      Home: () => this.pick(0), End: () => this.pick(Math.max(0, last)) }[e.key];
+    if (!act || (e.shiftKey && /^(Home|End)$/.test(e.key))) return;          // Shift+Home still selects the typed text
+    e.preventDefault(); act();
+  },
   init() {
+    const p = $('#palette'), pl = $('#pallist'), row = e => { const b = e.target.closest('.pi'); return b ? +b.dataset.i : -1; }; let down = null;
     $('#palin').addEventListener('input', e => this.fill(e.target.value));
-    $('#palin').addEventListener('keydown', e => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); this.move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); this.move(-1); }
-      else if (e.key === 'Enter') { e.preventDefault(); this.run(); }
-    });
-    $('#pallist').addEventListener('click', e => { const b = e.target.closest('.pi'); if (b) this.run(+b.dataset.i); });
-    $('#pallist').addEventListener('mousemove', e => { const b = e.target.closest('.pi'); if (b && +b.dataset.i !== this.sel) { this.sel = +b.dataset.i; this.move(0); } });
-    $('#palette').addEventListener('click', e => { if (e.target.id === 'palette') this.show(false); });
+    pl.addEventListener('click', e => { const i = row(e); if (i >= 0) this.run(i); });
+    // only a mouse that really moved selects: rows also slide under a resting pointer
+    pl.addEventListener('mousemove', e => { const at = e.screenX + ',' + e.screenY, moved = this.at && this.at !== at, i = row(e); this.at = at; if (moved && i >= 0 && i !== this.sel) this.pick(i, true); });
+    p.addEventListener('mousedown', e => { down = e.target; if (e.target !== $('#palin') && e.target !== pl) e.preventDefault(); });      // typing goes on after a click
+    p.addEventListener('click', e => { if (e.target === p && down === p) this.show(false); });
+    document.addEventListener('focusin', e => { if (this.open && !p.contains(e.target)) this.show(false); });      // a question from another device took over
     $$('[data-palette]').forEach(b => b.addEventListener('click', () => this.show(true)));
   },
 };
@@ -838,8 +928,9 @@ function wire() {
 
   // keys
   document.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); Pal.show(!Pal.open); return; }
-    if (e.key === 'Escape') { if (Pal.open) Pal.show(false); else if (Sheet.isOpen) Sheet.close(); else more(false); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!e.repeat && (Pal.open || !Sheet.isOpen)) Pal.show(!Pal.open); return; }
+    if (Pal.open && !Sheet.isOpen) Pal.key(e);
+    else if (e.key === 'Escape') { if (Sheet.isOpen) Sheet.close(); else more(false); return; }
     if (e.ctrlKey && /^[1-9]$/.test(e.key) && !Pal.open && !Sheet.isOpen) { const s = SECTIONS[+e.key - 1]; if (s) { e.preventDefault(); go(s.id); } }
     if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) e.preventDefault();
   });
