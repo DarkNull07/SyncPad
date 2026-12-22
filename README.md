@@ -27,13 +27,13 @@ Run SyncPad on two Windows laptops and one drives the other like a second monito
   laptop that will be controlled. On different networks, one shows a 10-character code and you type it on the other
   (2 minutes, one use, 5 tries; it is used through CPace, so it cannot be guessed offline). Each side chooses
   what the other may do: control, clipboard, and files (always, ask, never).
-- **Edge crossing:** drag the other laptop's monitors to where they really are. Push the pointer over the shared edge
-  and the touchpad, mouse, wheel and keys go to that laptop; cross back the same way. *Switching* (Edge, Hotkey) and *Crossing wait*
-  in the Laptops tab stop accidental crossings.
+- **Share mouse and keyboard:** one mouse for both laptops, which sit side by side. Place the other laptop where it
+  really stands, then push the pointer over that edge: touchpad, mouse, wheel and keys go to it until you come back.
+  *Cross at the screen edge* can be turned off, and *Easy / Normal / Firm* sets how hard to push.
 - **Hotkeys:** `Ctrl+Alt+Right` / `Ctrl+Alt+Left` switch laptops, `Scroll Lock` returns, `Ctrl+Alt+Esc` always
   releases control at once (handled on its own thread, and every held key is released).
-- **Remote window:** open a paired laptop as a window here and control it by clicking into it. Its screen comes as
-  hardware H.264, over the local network or, when both allow it, over the internet.
+- **View and control:** the other laptop's screen in a window here, like a remote desktop. Click into it to use it, or only
+  watch. Hardware H.264, over a cable, the local network or, when both allow it, the internet.
 - **Clipboard and files:** text, HTML and pictures both ways; big items are fetched only when pasted. Drag files from
   Explorer across the edge into the folder under the pointer, or the Desktop. Files from a laptop set to *ask* show
   Accept / Decline (declined after a minute).
