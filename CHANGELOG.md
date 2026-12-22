@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0, 22 December 2026
+
+- Laptop Link: one laptop's touchpad, mouse and keyboard reach another, as if it were a second monitor. Push the pointer over the edge you set in the Laptops tab.
+- Ctrl+Alt+Left and Right switch laptops, Scroll Lock comes back, and Ctrl+Alt+Esc always returns control at once.
+- Pair two laptops by comparing a 6-digit code, or type the 8-character code the other laptop shows. Choose what each may do: control, clipboard, files (always, ask or never).
+- Remote window: a paired laptop's screen in a window, controlled by clicking into it. Works from other networks too.
+- Copy on one laptop and paste on the other, text, pictures and formatted text. Drag files across the edge into a folder or the Desktop.
+- A new laptop window: the website's look, light and dark, with Overview, Phones, Laptops, Files, Phone screen and Settings, and Ctrl+K to reach anything. The classic window is still in Settings.
+- The phone shows which laptops are linked and which one is in control.
+
 ## 0.7.1, 22 December 2026
 
 - Zooming: the pointer stays on the picture, and a pinch no longer scrolls the laptop

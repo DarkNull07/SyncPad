@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw, ImageTk
 from . import __version__
 from .config import local_ips
 from .fsapi import RUNNABLE
+from .linkui import LinkTab, NullBackend
 from .phonetab import PhoneTab
 from .update import SITE, Updater, tidy
 
@@ -30,8 +31,8 @@ FONT, SEMI = "Segoe UI", "Segoe UI Semibold"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 W, H, PAD = 400, 700, 20          # the small window, in 96-dpi pixels
 WIDE = 880                         # from this width, everything on one screen
-TABS = ("Share", "Phone", "Pair", "Settings")
-SIDE = ("Pair", "Settings")
+TABS = ("Share", "Phone", "Laptops", "Pair", "Settings")
+SIDE = ("Pair", "Laptops", "Settings")
 
 
 def ease(t):
@@ -176,6 +177,11 @@ class App:
         self.tab = "Share" if config.devices else "Pair"
         self.side = "Settings" if config.devices else "Pair"
         self.phone = PhoneTab(self, dict(BG=BG, S2=S2, S3=S3, INK=INK, DIM=DIM, ACCENT=ACCENT))
+        # Laptop-to-laptop link: the server provides the backend once it exists (see linkui.LinkBackend).
+        backend = getattr(server, "link_backend", None) or NullBackend()
+        self.laptops = LinkTab(self, backend, config.settings, on_event=lambda t: self.say(t), save=config.save)
+        if hasattr(backend, "attach_ui"):
+            backend.attach_ui(r, self.k)      # edge glow, capture pill, panic ring, "Controlled by" badge
         self.notice = None
         self.tray = None
         self._offered = None             # the version already offered in the window
@@ -340,7 +346,8 @@ class App:
         body = tk.Frame(f, bg=BG)
         body.place(x=self.s(PAD), y=self.s(164), width=self.s(pw), height=self.s(ph))
         self.pages = {"Share": self._share_page(body, pw, ph), "Phone": self.phone.build(body, pw, ph),
-                      "Pair": self._pair_page(body, pw, ph), "Settings": self._settings_page(body, pw, ph)}
+                      "Pair": self._pair_page(body, pw, ph), "Settings": self._settings_page(body, pw, ph),
+                      "Laptops": self.laptops.build(body, pw, ph)}
         self.columns = None
         self._show(self.tab)
 
@@ -369,7 +376,8 @@ class App:
         self.pick_tab = self.tabbar(frames[2], 0, 0, cols[2], SIDE, self.side, self.pick)
         body = tk.Frame(frames[2], bg=BG)
         body.place(x=0, y=self.s(62), width=self.s(cols[2]), height=self.s(ph - 62))
-        self.pages = {"Pair": self._pair_page(body, cols[2], ph - 62), "Settings": self._settings_page(body, cols[2], ph - 62)}
+        self.pages = {"Pair": self._pair_page(body, cols[2], ph - 62), "Settings": self._settings_page(body, cols[2], ph - 62),
+                      "Laptops": self.laptops.build(body, cols[2], ph - 62)}
         self._show(self.side)
         self.phone.shown()
 
@@ -389,6 +397,8 @@ class App:
         page.place(x=0, y=0, relwidth=1, relheight=1)
         if name == "Phone":
             self.phone.shown()
+        elif name == "Laptops":
+            self.laptops.shown()
 
     # ---- share
     def _share_page(self, parent, w, h):
@@ -667,6 +677,8 @@ class App:
                     self.recording(m[1])
                 elif m[0] == "files":
                     self._dropped(m[1], m[2])
+                elif m[0] == "link":
+                    self._link_menu(m[1])
                 else:
                     self.say(m[1])
         except queue.Empty:
@@ -675,11 +687,43 @@ class App:
             self.refresh()
         self._transfers()
         self.phone.pump()
+        self.laptops.pump()
         self._ticks = getattr(self, "_ticks", 0) + 1
         if self._ticks % 150 == 0:               # every 18 s: "checked 3 min ago" stays true
             self._show_version()
         # With the window closed there is nothing to draw, so look less often.
         self.root.after(120 if self.root.state() != "withdrawn" else 400, self._pump)
+
+    def _link_menu(self, what):
+        """The tray's Laptops menu."""
+        b = self.laptops.backend
+        if what == "release":
+            b.release()
+            self.say("Control released")
+        elif what == "pause":
+            on = not self.config.settings.get("link_paused")
+            self.config.settings["link_paused"] = on
+            self.config.save()
+            b.set_options({"paused": on})
+            self.say("Link paused" if on else "Link resumed")
+        elif what == "open":
+            self.show()
+            self.pick("Laptops")
+        elif isinstance(what, tuple) and what[0] == "window":
+            self.laptops.open_window(what[1])
+
+    def _window_items(self):
+        """The tray's remote-window list: one item per paired laptop (pystray asks each time it opens)."""
+        import pystray
+        try:
+            peers = [p for p in self.laptops.backend.peers() if p.paired]
+        except Exception:
+            peers = []
+        if not peers:
+            return [pystray.MenuItem("No paired laptops", None, enabled=False)]
+        def opener(pid):
+            return lambda: self.q.put(("link", ("window", pid)))
+        return [pystray.MenuItem(p.name, opener(p.id)) for p in peers]
 
     def _dropped(self, names, x):
         """Wide, files go where they were dropped: on the phone's folder, or to be sent."""
@@ -898,6 +942,12 @@ class App:
             import pystray
             self.tray = pystray.Icon("SyncPad", icon_image(), "SyncPad", pystray.Menu(
                 pystray.MenuItem("Open SyncPad", lambda: self.q.put("show"), default=True),
+                pystray.MenuItem("Laptops", pystray.Menu(
+                    pystray.MenuItem("Release control", lambda: self.q.put(("link", "release"))),
+                    pystray.MenuItem("Pause link", lambda: self.q.put(("link", "pause")),
+                                     checked=lambda item: bool(self.config.settings.get("link_paused"))),
+                    pystray.MenuItem("Arrange screens", lambda: self.q.put(("link", "open"))),
+                    pystray.MenuItem("Open remote window", pystray.Menu(self._window_items)))),
                 pystray.MenuItem("Quit", lambda: self.q.put("quit"))))
             self.tray.run_detached()
         except Exception:
@@ -930,6 +980,7 @@ class App:
             self.tray.stop()
         self.drop.close()
         self.phone.close()
+        self.laptops.close()
         if self.server.remote:
             self.server.remote.stop()
         self.server.stop()

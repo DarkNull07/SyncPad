@@ -1,0 +1,21 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>SyncPad · Choose a direction</title>
+<style>
+*{box-sizing:border-box;margin:0}body{background:#0D0E10;color:#F1F3F2;font:15px/1.55 "Segoe UI",system-ui;padding:40px}
+h1{font-size:34px;letter-spacing:-.02em}header p{color:#8D949A;max-width:760px;margin-top:6px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:30px}
+.c{background:#16181B;border:1px solid #23262b;border-radius:16px;overflow:hidden;transition:transform .3s cubic-bezier(.23,1,.32,1),border-color .2s}
+.c:hover{transform:translateY(-3px);border-color:#C8F250}
+.f{height:300px;overflow:hidden;position:relative;background:#000}.f iframe{width:1000px;height:680px;border:0;transform:scale(.47);transform-origin:0 0;position:absolute;left:0;top:0;pointer-events:none}
+.t{padding:18px}.t h2{font-size:19px}.t p{color:#a2a8ad;font-size:13.5px;margin:8px 0 14px}
+a.b{display:inline-block;background:#C8F250;color:#12150A;font-weight:600;padding:8px 16px;border-radius:10px;text-decoration:none;transition:transform .1s}a.b:active{transform:scale(.96)}
+@media (max-width:1100px){.grid{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1>SyncPad laptop app: three directions</h1><p>Each mockup is interactive: switch sections, drag the second laptop on the Laptops page (it snaps and the shared edge glows), press <b>Preview crossing</b> to see the capture pill, and press Ctrl K for the command palette. Future sections (Clipboard, Remote window, Phone control, Phone to phone) already have places in the navigation.</p></header>
+<div class="grid">
+<div class="c"><div class="f"><iframe src="direction-a.html" title="Direction A" loading="lazy"></iframe></div><div class="t"><h2>A · Refined</h2>
+<p>A close evolution of today's dark-and-lime look. The four tabs become a labelled sidebar grouped into Connect, Transfer and Control. A lime spring indicator slides between items, and cards are calm. This is the lowest-risk option: people who know the current app will recognise it right away, and new sections only add a row to a group. It suits a tool that should stay quiet and get out of the way.</p><a class="b" href="direction-a.html">Open A</a></div></div>
+<div class="c"><div class="f"><iframe src="direction-b.html" title="Direction B" loading="lazy"></iframe></div><div class="t"><h2>B · Materials</h2>
+<p>Apple-style translucent window (Mica/Acrylic on Windows 11) with a source-list sidebar, inset grouped lists, iOS switches and a frosted capture pill that blurs in. Groups can collapse, and search sits at the top of the sidebar. It feels the most premium and the most native to Windows 11, and it handles 12 or more sections well. It costs the most to build because real backdrop blur needs a webview or WinUI.</p><a class="b" href="direction-b.html">Open B</a></div></div>
+<div class="c"><div class="f"><iframe src="direction-c.html" title="Direction C" loading="lazy"></iframe></div><div class="t"><h2>C · Bold</h2>
+<p>Expressive and editorial: a warm paper canvas, a black top bar with a lime pill indicator, big type, and lime used as a fill colour, not only an accent. Five primary sections sit in the bar. Everything else goes into a "More" panel and the command palette, so the bar never grows. It is the most distinctive and fits the marketing site best. It also makes the biggest change for existing users. Now with a warm-charcoal dark theme: use the sun/moon button in its top bar, or Settings → Appearance (Light / Dark / System).</p><a class="b" href="direction-c.html">Open C</a></div></div>
+</div></body></html>

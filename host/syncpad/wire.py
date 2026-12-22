@@ -12,7 +12,8 @@ MAGIC = b"SPD1"
 TCP_PORT = 47800
 UDP_PORT = 47800
 DISCOVERY_PORT = 47801
-KIND_CONTROL, KIND_SCREEN, KIND_FILE = 1, 2, 3
+KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK = 1, 2, 3, 4
+KIND_LINK_BULK = 5                            # a link session's second stream: clipboard data and files
 MAX_FRAME = 4 * 1024 * 1024
 TAG = 16
 
@@ -20,6 +21,26 @@ M_STATE, M_BUTTON, M_UPING, M_FRAME, M_ACK, M_DATA = 0x01, 0x02, 0x09, 0x10, 0x1
 
 STATE = struct.Struct(">BIiiii")
 UDP_HEAD = struct.Struct(">IQ")
+
+# ---- laptop to laptop ("Link"). See docs/PROTOCOL.md, section Link.
+LINK_VERSION = 1
+(L_HELLO, L_LAYOUT, L_ENTER, L_LEAVE, L_EDGE, L_KEY, L_BTN, L_STATE,
+ L_CLIP, L_CLIP_GET, L_RELEASE_ALL, L_PING, L_DRAG) = range(0x40, 0x4D)
+M_LSTATE, M_LABS = 0x30, 0x31                 # UDP, controller to target
+LSTATE = struct.Struct(">BIqqqqI")            # type, epoch, dx, dy (1/256 px), wheel, hwheel (1/120 notch), buttons
+LABS = struct.Struct(">BIiiI")                # type, epoch, x, y (target virtual desktop px), buttons
+L_ENTER_S = struct.Struct(">BIBiiH")          # type, epoch, edge, x, y, modifiers held
+L_LEAVE_S = struct.Struct(">BIB")             # type, epoch, reason
+L_EDGE_S = struct.Struct(">BIBHB")            # type, epoch, side, position 0..65535, monitor
+L_KEY_S = struct.Struct(">BIIHB")             # type, epoch, seq, scancode (0x100 E0, 0x200 E1), down
+L_BTN_S = struct.Struct(">BIIBB")             # type, epoch, seq, button, down
+L_STATE_S = struct.Struct(">BIH")             # type, epoch, flags
+L_PING_S = struct.Struct(">BBQQ")             # type, reply, sender ns, responder ns
+EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM = 0, 1, 2, 3
+ST_LOCKED, ST_SECURE, ST_ELEVATED, ST_INJECT_FAILED, ST_BLOCKED, ST_DENIED = 1, 2, 4, 8, 16, 32
+LEAVE_USER, LEAVE_EDGE, LEAVE_PANIC, LEAVE_LOCKED, LEAVE_LOST, LEAVE_DENIED = 0, 1, 2, 3, 4, 5
+SC_E0, SC_E1 = 0x100, 0x200
+LINK_LABEL = b"syncpad-link1 "                # never equal to the phone labels, so keys never cross
 
 
 class WireError(Exception):
@@ -41,6 +62,17 @@ class Keys:
         salt = client_nonce + host_nonce
         self.c2s, self.s2c, self.udp_c2s, self.udp_s2c = (
             hkdf(psk, salt, b"syncpad1 " + label)
+            for label in (b"c2s", b"s2c", b"udp c2s", b"udp s2c"))
+
+
+class LinkKeys:
+    """Like Keys, for KIND_LINK sessions: c2s is controller to target."""
+
+    def __init__(self, psk: bytes, client_nonce: bytes, host_nonce: bytes, bulk: bool = False):
+        salt = client_nonce + host_nonce
+        pre = LINK_LABEL + (b"bulk " if bulk else b"")
+        self.c2s, self.s2c, self.udp_c2s, self.udp_s2c = (
+            hkdf(psk, salt, pre + label)
             for label in (b"c2s", b"s2c", b"udp c2s", b"udp s2c"))
 
 
@@ -146,3 +178,23 @@ class Totals:
         d = tuple(diff32(a, b) for a, b in zip(new, self.v))
         self.v = new
         return d
+
+
+class LTotals:
+    """M_LSTATE totals to whole pixels, per epoch. 64-bit totals never wrap, and pixels
+    come from floor(total / 256), so fractions are never lost and nothing drifts."""
+
+    def __init__(self):
+        self.epoch = None
+        self.v = (0, 0, 0, 0)
+
+    def reset(self, epoch: int):
+        self.epoch, self.v = epoch, (0, 0, 0, 0)
+
+    def update(self, epoch: int, dx: int, dy: int, w: int, h: int):
+        """(px, py, wheel, hwheel) to apply, or None for another epoch or an older total."""
+        if epoch != self.epoch:
+            return None
+        ox, oy, ow, oh = self.v
+        self.v = (dx, dy, w, h)
+        return (dx >> 8) - (ox >> 8), (dy >> 8) - (oy >> 8), w - ow, h - oh

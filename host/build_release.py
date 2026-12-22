@@ -27,6 +27,20 @@ def version_file() -> Path:
     return p
 
 
+# iroh's library is found by name at run time; pywebview brings its WebView2 loader DLLs, its JS and pythonnet.
+# The page itself goes to syncpad/webui inside the bundle, where webapp.WEBUI looks for it (sys._MEIPASS).
+HEAD = """from PyInstaller.utils.hooks import collect_all
+D, B, H = [], [], []
+for pkg in ("iroh", "webview", "clr_loader", "pythonnet"):
+    try:
+        d, b, h = collect_all(pkg)
+    except Exception:
+        continue
+    D += d; B += b; H += h
+H += ["clr"]
+D += [({webui!r}, "syncpad/webui")]
+"""
+
 SPEC = """
 a = Analysis([{script!r}], pathex=[{host!r}], binaries=B, datas=D, excludes={excludes!r},
              hiddenimports=H + ["pystray._win32", "PIL._tkinter_finder"])
@@ -46,7 +60,9 @@ def build(onefile: bool):
     spec = WORK / ("one.spec" if onefile else "folder.spec")
     version = str(version_file())
     # iroh's library, for reaching the laptop from other networks, is found by name at run time.
-    spec.write_text("from PyInstaller.utils.hooks import collect_all\nD, B, H = collect_all('iroh')\n" + SPEC.format(
+    spec.write_text(HEAD.format(webui=str(HOST / "syncpad" / "webui"))
+        # Link's input layer: hooks, Raw Input and the panic chord on their own thread (linkinput.find_dll).
+        + f"B += [({str(HOST / 'syncpad' / 'bin' / 'syncpad_input.dll')!r}, 'bin')]\n" + SPEC.format(
         script=str(HOST / "syncpad_host.py"), host=str(HOST), onefile=onefile, icon=str(HOST / "syncpad.ico"), version=version,
         excludes=["numpy", "PIL._avif", "PIL._imagingft", "PIL._imagingcms", "unittest", "pydoc", "pip", "setuptools"]), "utf-8")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", str(OUT),

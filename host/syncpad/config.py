@@ -13,6 +13,9 @@ from urllib.parse import quote
 from . import wire
 
 PAIR_TTL = 600
+LINK_PERMS = {"control": False, "clipboard": True, "files": "ask", "internet": False}
+LINK_HOTKEYS = {"switch": "scrolllock", "next": "ctrl+alt+right", "prev": "ctrl+alt+left",
+                "panic": "ctrl+alt+esc"}
 
 
 class _Blob(ctypes.Structure):
@@ -44,8 +47,12 @@ class Config:
         self.lock = threading.RLock()
         self.host_id = secrets.token_bytes(8)
         self.devices = {}   # id -> {"key": bytes, "name": str, "seen": float}
-        self.settings = {"usb": True, "clipsync": False, "save_dir": "", "remote": True}
+        self.settings = {"usb": True, "clipsync": False, "save_dir": "", "remote": True,
+                         "link_enabled": False, "link_layout": {}, "link_hotkeys": dict(LINK_HOTKEYS),
+                         "link_mode": "edge", "link_wait_ms": 40,
+                         "link_clip": True, "link_files": True, "link_monitors": {}}
         self._remote_key = None
+        self._link_key = None        # X25519 identity for laptop pairing; its fingerprint is shown and discovered
         self.remote_id = ""          # set once reachable from other networks; goes into the pairing code
         self._load()
         self.new_pairing()
@@ -63,19 +70,36 @@ class Config:
                 key = _dpapi(bytes.fromhex(v["key"]), False)
             except (OSError, ValueError):
                 continue   # config copied from another Windows account
-            self.devices[bytes.fromhex(d)] = {"key": key, "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
+            rec = {"key": key, "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
+            if v.get("kind") == "host":
+                rec.update(kind="host", perms={**LINK_PERMS, **v.get("perms", {})},
+                           fp=v.get("fp", ""), addrs=list(v.get("addrs", [])), port=int(v.get("port", wire.TCP_PORT)))
+            self.devices[bytes.fromhex(d)] = rec
         try:
             self._remote_key = _dpapi(bytes.fromhex(raw["remote_key"]), False) if raw.get("remote_key") else None
         except (OSError, ValueError):
             self._remote_key = None
+        try:
+            self._link_key = _dpapi(bytes.fromhex(raw["link_key"]), False) if raw.get("link_key") else None
+        except (OSError, ValueError):
+            self._link_key = None
+
+    @staticmethod
+    def _record(v):
+        out = {"key": _dpapi(v["key"], True).hex(), "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
+        if v.get("kind") == "host":
+            out.update(kind="host", perms=v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
+                       addrs=v.get("addrs", []), port=v.get("port", wire.TCP_PORT))
+        return out
 
     def save(self):
         with self.lock:
             data = {"host_id": self.host_id.hex(), "settings": self.settings, "devices": {
-                d.hex(): {"key": _dpapi(v["key"], True).hex(), "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
-                for d, v in self.devices.items()}}
+                d.hex(): self._record(v) for d, v in self.devices.items()}}
             if self._remote_key:
                 data["remote_key"] = _dpapi(self._remote_key, True).hex()
+            if self._link_key:
+                data["link_key"] = _dpapi(self._link_key, True).hex()
             self.folder.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1), "utf-8")
@@ -94,6 +118,61 @@ class Config:
             return (f"syncpad://pair?v=1&h={self.host_id.hex()}&d={self.pair_id.hex()}"
                     f"&k={self.pair_key.hex()}&n={quote(socket.gethostname())}&p={port}"
                     f"&a={','.join(local_ips())}" + (f"&r={self.remote_id}" if self.remote_id and self.settings.get("remote", True) else ""))
+
+    # ---- laptops (Link)
+    def link_secret(self) -> bytes:
+        """This laptop's long-lived X25519 private key, kept with DPAPI."""
+        with self.lock:
+            if not self._link_key:
+                self._link_key = secrets.token_bytes(32)
+                self.save()
+            return self._link_key
+
+    def link_fingerprint(self) -> str:
+        from .linkpair import fingerprint, public_of
+        return fingerprint(public_of(self.link_secret()))
+
+    def hosts(self):
+        """Paired laptops: {id: record}, copies."""
+        with self.lock:
+            return {d: dict(v, perms=dict(v["perms"])) for d, v in self.devices.items() if v.get("kind") == "host"}
+
+    def is_host(self, device_id: bytes) -> bool:
+        with self.lock:
+            return self.devices.get(device_id, {}).get("kind") == "host"
+
+    def add_host(self, device_id: bytes, key: bytes, name: str, fp: str, addrs=(), port=wire.TCP_PORT):
+        with self.lock:
+            old = self.devices.get(device_id, {})
+            perms = old.get("perms", dict(LINK_PERMS)) if old.get("kind") == "host" else dict(LINK_PERMS)
+            self.devices[device_id] = {"key": key, "name": str(name)[:60], "seen": time.time(), "remote": old.get("remote", ""),
+                                       "kind": "host", "perms": perms, "fp": fp, "addrs": list(addrs)[:6], "port": int(port)}
+            self.settings["link_enabled"] = True        # Link stays off until the first pairing
+            self.save()
+
+    def host_perms(self, device_id: bytes) -> dict:
+        with self.lock:
+            d = self.devices.get(device_id)
+            return dict(d["perms"]) if d and d.get("kind") == "host" else {}
+
+    def set_host_perms(self, device_id: bytes, **perms):
+        with self.lock:
+            d = self.devices.get(device_id)
+            if not d or d.get("kind") != "host":
+                return False
+            for k, v in perms.items():
+                if k in LINK_PERMS:
+                    d["perms"][k] = v
+            self.save()
+            return True
+
+    def host_seen(self, device_id: bytes, addr=None):
+        with self.lock:
+            d = self.devices.get(device_id)
+            if d and d.get("kind") == "host":
+                d["seen"] = time.time()
+                if addr and addr not in d["addrs"]:
+                    d["addrs"] = [addr] + d["addrs"][:5]
 
     def key_for(self, device_id: bytes):
         with self.lock:
@@ -142,7 +221,8 @@ class Config:
     def remote_allowed(self, endpoint: str) -> bool:
         with self.lock:
             return bool(self.settings.get("remote", True)) and any(
-                v.get("remote") == endpoint for v in self.devices.values())
+                v.get("remote") == endpoint and (v.get("kind") != "host" or v["perms"].get("internet"))
+                for v in self.devices.values())
 
     def forget(self, device_id: bytes):
         with self.lock:

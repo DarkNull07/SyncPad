@@ -90,6 +90,10 @@ class Hub(private val ctx: Context) : Sink {
     var current by mutableStateOf(prefs.getString("current", null)); private set
     var notice by mutableStateOf<String?>(null)
     var pendingPair by mutableStateOf<Laptop?>(null)
+    /** Paired laptops that said they can Link with another laptop (from discovery). */
+    var linkable by mutableStateOf(emptySet<String>()); private set
+    /** Host id -> whom that laptop is Linked with, as it last said. */
+    var linkStates by mutableStateOf(emptyMap<String, dev.syncpad.app.net.LinkState>()); private set
     val transfers = mutableStateListOf<Transfer>()
     var clipText by mutableStateOf(""); private set
     var clipFromLaptop by mutableStateOf(false); private set
@@ -213,6 +217,8 @@ class Hub(private val ctx: Context) : Sink {
         } }
         link.onMessage = ::message
         link.onIps = { l -> main.post { saveLaptop(l, makeCurrent = false) } }
+        link.onLinkState = { h, st -> main.post { if (linkStates[h] != st) linkStates = linkStates + (h to st) } }
+        link.onBeacon = { b -> main.post { val s = if (b.link) linkable + b.hostId else linkable - b.hostId; if (s != linkable) linkable = s } }
         pushOptions()
         runCatching {
             cm.registerNetworkCallback(NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),

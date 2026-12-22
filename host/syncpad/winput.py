@@ -148,6 +148,97 @@ def _key(vk: int, down: bool):
     return i
 
 
+def abs_coords(x: int, y: int, vs):
+    """Pixel on the virtual desktop to SendInput's 0..65535 ABSOLUTE|VIRTUALDESK units.
+    Windows maps back with floor(a * w / 65536), so ceil lands on exactly this pixel."""
+    vx, vy, vw, vh = vs
+    x = min(max(x, vx), vx + vw - 1)
+    y = min(max(y, vy), vy + vh - 1)
+    return math.ceil((x - vx) * 65536 / vw), math.ceil((y - vy) * 65536 / vh)
+
+
+def _scan(sc: int, down: bool):
+    """A scancode with SC_E0 (0x100) for extended keys. E1 (Pause) has no scancode form in
+    SendInput, so it goes as its virtual key."""
+    i = INPUT(type=1)
+    if sc & 0x200:
+        i.ki = KEYBDINPUT(0x13, 0x45, 0 if down else KEYUP, 0, 0)
+        return i
+    flags = SCANCODE | (0 if down else KEYUP) | (EXTENDED if sc & 0x100 else 0)
+    i.ki = KEYBDINPUT(0, sc & 0xFF, flags, 0, 0)
+    return i
+
+
+class ScanInput:
+    """What a Link target injects with: scancodes, high resolution wheel, and a record of
+    everything it holds down so release_all() can never leave a key stuck. Thread safe."""
+
+    def __init__(self, send=None):
+        self._send = send or _send
+        self._lock = threading.RLock()
+        self.keys, self.buttons = set(), set()
+        self.failed = False
+
+    def _do(self, *inputs):
+        try:
+            self._send(*inputs)
+            self.failed = False
+        except OSError:
+            self.failed = True
+
+    def cursor(self):
+        return cursor_pos()
+
+    def screen(self):
+        return virtual_screen()
+
+    def move_rel(self, dx: int, dy: int) -> None:
+        self._do(_mouse(dx, dy, 0, MOVE))
+
+    def move_to(self, x: int, y: int) -> None:
+        ax, ay = abs_coords(x, y, virtual_screen())
+        self._do(_mouse(ax, ay, 0, MOVE | ABSOLUTE | VIRTUALDESK))
+
+    def key_scan(self, sc: int, down: bool) -> None:
+        with self._lock:
+            if down:
+                self.keys.add(sc)
+            elif sc in self.keys:
+                self.keys.discard(sc)
+            else:
+                return                          # never send an up for a key this side did not press
+            self._do(_scan(sc, down))
+
+    def button(self, b: int, down: bool) -> None:
+        if b not in BUTTONS:
+            return
+        with self._lock:
+            if down:
+                self.buttons.add(b)
+            elif b in self.buttons:
+                self.buttons.discard(b)
+            else:
+                return
+            d, u, data = BUTTONS[b]
+            self._do(_mouse(0, 0, data, d if down else u))
+
+    def wheel_hr(self, v: int, horizontal: bool = False) -> None:
+        """Any multiple of 1/120 notch: precision touchpads scroll in small steps."""
+        if v:
+            self._do(_mouse(0, 0, v, HWHEEL if horizontal else WHEEL))
+
+    def release_all(self) -> int:
+        """Lets go of every key and button this object pressed. Returns how many."""
+        with self._lock:
+            held = [("k", k) for k in self.keys] + [("b", b) for b in self.buttons]
+            for kind, v in held:
+                if kind == "k":
+                    self.key_scan(v, False)
+                else:
+                    self.button(v, False)
+            return len(held)
+
+
 class WinInput:
     """Not thread safe by itself; Session serialises calls."""
 
@@ -165,11 +256,7 @@ class WinInput:
         self.move_to(at[0] + dx, at[1] + dy)
 
     def move_to(self, x: int, y: int) -> None:
-        vx, vy, vw, vh = virtual_screen()
-        x = min(max(x, vx), vx + vw - 1)
-        y = min(max(y, vy), vy + vh - 1)
-        ax = math.ceil((x - vx) * 65536 / vw)
-        ay = math.ceil((y - vy) * 65536 / vh)
+        ax, ay = abs_coords(x, y, virtual_screen())
         _send(_mouse(ax, ay, 0, MOVE | ABSOLUTE | VIRTUALDESK))
 
     def button(self, b: int, down: bool) -> None:

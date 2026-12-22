@@ -49,8 +49,11 @@ the AAD. Max frame 4 MiB (64 KiB for the phone's frames on control).
 Plaintext starting with `{` is JSON, anything else is binary.
 
 First phone frame: `{"t":"hello","model":...}`. Host answers
-`{"t":"welcome","sid":u32,"name":...,"udp":47800,"h":hostId,"ips":[...],"r":remoteId}`.
+`{"t":"welcome","sid":u32,"name":...,"udp":47800,"h":hostId,"ips":[...],"r":remoteId,"link":{"peer":name,"role":role}}`.
 `r` is the laptop's iroh endpoint id, or empty when it is not reachable from other networks.
+`link` says whom this laptop is Linked with: `role` is `controller` (this laptop drives `peer`), `target`
+(`peer` drives this laptop) or `idle` (`peer` is connected, or empty when none). When it changes the host
+sends `{"t":"linkstate","peer":name,"role":role}`. Older hosts leave `link` out.
 
 ## UDP packets
 
@@ -186,3 +189,152 @@ Everything inside is this same protocol, unchanged: each TCP connection the phon
 opens becomes one bidirectional QUIC stream, and each UDP packet one QUIC
 datagram. The laptop bridges them to its own server on loopback, from
 127.0.0.2, which is how it tells these sessions apart.
+
+## Link: laptop to laptop (version 1)
+
+One laptop (A, the controller) drives another (B, the target) with its own mouse and keyboard.
+Code: `host/syncpad/link.py`, `linkpair.py`, `linkclip.py`. Plan: `docs/LAPTOP_LINK_PLAN.md`.
+
+### Remote window
+
+A paired laptop may open a screen channel (`KIND_SCREEN`) with its link key. Both sides then
+use the link HKDF labels, the hello carries `role=host-window`, and everything after the
+welcome is the phone's screen protocol above (`stream`, H.264 pictures, `12 | number` acks,
+`view`, `key`, `novideo` and `next`). B accepts it only with "Can control this laptop" on,
+and through the iroh bridge (127.0.0.2) only with the internet permission too. Control uses
+the ordinary session: `L_ENTER` at the clicked pixel, then `M_LABS` (`>BIiiI`: epoch, x, y
+on B's virtual desktop, buttons) for the pointer, and `L_BTN`, `L_KEY` and wheel totals as usual.
+Code: `host/syncpad/remotewin.py`.
+
+### Discovery
+
+When Link is available the `SPD!` reply also carries `caps:["link"]`, `fp` (this laptop's
+pairing fingerprint, 16 hex) and `name`. Phones ignore the extra fields.
+
+### Pairing (TCP 47800, before any session)
+
+    A -> B   "SPDP" | version u8 (1) | mode u8 (0 = 6-digit code, 1 = 8-char code) | A hostId 8 | 15 zero
+    B -> A   01 (go on) or 00 (refused: busy, or no code is showing)
+    A -> B   ephA 32 | staticA 32 | len u16 | JSON {"name","h":hostIdHex,"p":port}
+    B -> A   ephB 32 | staticB 32 | len u16 | JSON {"name","h","p"}
+
+`eph` are fresh X25519 keys, `static` each laptop's kept X25519 key (fingerprint =
+first 16 hex of SHA-256("syncpad-link1 fp" | static)). T = SHA-256 of everything above.
+With `shared` = X25519(eph) and `code` = the normalised 8-char code (empty in mode 0):
+
+    sas   = HKDF(shared, T, "syncpad-link1 sas", 4) as u32 mod 1 000 000, 6 digits
+    psk   = HKDF(shared | code, T, "syncpad-link1 psk")
+    proof = HKDF(shared | code, T, "syncpad-link1 proof")
+
+Mode 0: both laptops show `sas`; only B's person can accept.
+
+Mode 1 runs CPace (draft-irtf-cfrg-cpace, X25519) on the code before any proof, so someone in the
+middle gets one guess per connection and nothing to test offline. G = Elligator2(SHA-512 of
+lv("CPace255") | lv(code) | lv(zero pad) | lv("syncpad-link1") | lv(T)), first 32 bytes little-endian,
+top bit cleared (`lv` = LEB128 length then bytes). A sends Ya = X25519(ya, G) (32 bytes), B answers
+Yb; K = X25519(y, other). Then T' = SHA-256(T | Ya | Yb), isk = HKDF(K | shared, T', "syncpad-link1 cpace
+isk"), psk = HKDF(isk, T', "... psk"), proof = HKDF(isk, T', "... proof"), and everything below uses
+T'. A sends HMAC(proof, "syncpad-link1 A code" | T'); a wrong proof costs one of 5 tries; the code
+lives 2 minutes and works once. Then B sends `01 | HMAC(psk, "syncpad-link1 B ok" | T)` (or `00`) and A answers
+`HMAC(psk, "syncpad-link1 A ok" | T)`. Both store the other as a device with `kind="host"`, the PSK
+under DPAPI, and permissions `control=false, clipboard=true, files="ask", internet=false`.
+Link turns on with the first pairing.
+
+### Session
+
+Same handshake as a phone with kind 4 (`KIND_LINK`) and A's hostId as the device id. Keys use
+the labels `syncpad-link1 c2s`, `... s2c`, `... udp c2s`, `... udp s2c` (c = A), so a link key
+never opens a phone session and back; a laptop's id is refused for kinds 1-3 and a phone's for 4.
+A's hello: `{"t":"hello","role":"host-link","model":name,"v":1,"caps":[...]}`. B answers
+`{"t":"welcome","v":1,"sid":u32,"udp":port,"name","screen":[vx,vy,vw,vh],"caps":[...]}`.
+After that all frames are binary, first byte the type. 4 s of silence ends the session.
+
+**Bulk stream.** Right after the welcome A opens a second connection for the same session, kind 5
+(`KIND_LINK_BULK`), same handshake, keys with labels `syncpad-link1 bulk c2s` / `... bulk s2c`. Its
+hello is `{"t":"hello","role":"host-link-bulk","sid":sid}`; B accepts it only for a live session of
+that same laptop and answers `{"t":"welcome","bulk":1}`. L_CLIP, L_CLIP_GET and M_DATA go on the bulk
+stream in both directions (each side falls back to control while bulk is down), so keys, clicks and
+pointer totals never queue behind clipboard data or files. It has no idle timeout and closes with
+the session.
+
+| Type | Name | Layout after the type byte | Way |
+|---|---|---|---|
+| 0x40 | L_HELLO | JSON (screen, monitors, caps) | both |
+| 0x41 | L_LAYOUT | JSON arrangement | both |
+| 0x42 | L_ENTER | epoch u32, edge u8, x i32, y i32, mods u16 | A→B |
+| 0x43 | L_LEAVE | epoch u32, reason u8 | A→B; B→A when another laptop took over |
+| 0x44 | L_EDGE | epoch u32, side u8, pos u16 (0..65535 along that side), monitor u8 | B→A |
+| 0x45 | L_KEY | epoch u32, seq u32, scancode u16 (0x100 = E0, 0x200 = E1), down u8 | A→B |
+| 0x46 | L_BTN | epoch u32, seq u32, button u8 (0 left, 1 right, 2 middle, 3 back, 4 forward), down u8 | A→B |
+| 0x47 | L_STATE | epoch u32, flags u16: 1 locked, 2 secure desktop, 4 elevated window, 8 injection failed, 16 blocked, 32 not allowed | B→A |
+| 0x48 | L_CLIP | JSON, see Clipboard | both |
+| 0x49 | L_CLIP_GET | JSON {"id","fmt":"text"/"files"} | both |
+| 0x4A | L_RELEASE_ALL | (none) | A→B |
+| 0x4B | L_PING | reply u8, sender ns u64, responder ns u64 | both |
+| 0x4C | L_DRAG | JSON, see Dragging files | both, control stream |
+| 0x30 | M_LSTATE | epoch u32, dx i64, dy i64, wheel i64, hwheel i64, bq u32 | A→B, UDP or TCP |
+| 0x31 | M_LABS | epoch u32, x i32, y i32, buttons u32 | A→B, UDP |
+| 0x20 | M_DATA | offer id 6 ASCII, index u16 (file, or 0xFF01 text, 0xFF02 html, 0xFF03 image), bytes | both, bulk stream |
+
+Edges: 0 left, 1 right, 2 top, 3 bottom, always B's own side. `x = y = -2^31` in L_ENTER keeps
+B's cursor where it is; otherwise it is placed there (virtual desktop pixels) with
+`ABSOLUTE|VIRTUALDESK`.
+
+**Epochs.** Each L_ENTER carries a new epoch. B applies L_KEY, L_BTN, M_LSTATE and M_LABS only
+for the current epoch of the session in control, so nothing from an earlier crossing can land.
+A later L_ENTER from another laptop wins; the earlier one gets L_LEAVE.
+
+**M_LSTATE totals.** dx, dy are running totals in 1/256 px, wheel and hwheel in 1/120 notch,
+all starting at 0 with each epoch and never wrapping. B moves by
+`floor(total/256) - floor(previous/256)`, so lost packets heal and nothing drifts. `bq` holds
+the button mask in bits 0-7 and a 24-bit sample number above; B ignores totals not newer than
+the last it applied (UDP can fall behind a TCP copy). A sends on every change at up to 1 kHz
+and repeats the last totals at 50 Hz, and sends a TCP copy before each button and before
+L_LEAVE, so a click lands exactly where the pointer was.
+
+**Never stuck.** B tracks every key and button it injected and releases them all on L_LEAVE,
+L_RELEASE_ALL, a lost session, 250 ms with nothing from A while in control, B locking or showing
+the secure desktop (then L_STATE locked, and A gets its cursor back), and panic. A key pressed on
+A before crossing keeps its key-up on A. B never sends a key-up for a key it did not press.
+
+**Control is B's choice.** L_ENTER is refused with L_STATE (32) unless Link is on and B allowed
+"Can control this laptop" for that laptop; with 16 for 30 s after Ctrl+Alt+Esc on B; with 1/2
+while locked. B never forwards injected input, and A refuses to enter the laptop that controls it.
+B appends each session (who, start, end, length, reason) to `link_audit.log`.
+
+**Edge return.** B owns its cursor; when it is pushed through the side it entered by, B sends
+L_EDGE and releases everything; A puts its own cursor at the matching point.
+
+### Clipboard
+
+On a copy the laptop sends `L_CLIP {"id","formats":[...],"size","hash","text"?,"sizes"?}` to every
+connected laptop it allows the clipboard. Formats: `text`, `html` (Windows "HTML Format" bytes as
+they are), `image` (PNG; a CF_DIB copy is turned into PNG only when fetched), `files`. Text up to 1 MB
+rides along. The receiver puts the rest on its clipboard with delayed rendering (SetClipboardData
+with no data, owned by a hidden window): only when a program pastes does WM_RENDERFORMAT fetch it
+with `L_CLIP_GET {"id","fmt"}`, which comes back as M_DATA with that format's index and then
+`L_CLIP {"id","fmt","end":true,"ok"}` (`ok:false` if the offer is gone). Images go on as both "PNG"
+and CF_DIB. A paste waits up to 10 s. Files: `{"formats":["files"],"files":[{"name","size"}],"size"}`;
+the receiver (if its "files" permission allows, or its person says yes) sends L_CLIP_GET, gets
+M_DATA chunks per file each ended by `L_CLIP {"id","i","end":true}`, stores them in
+`%TEMP%/SyncPad/drop/` and puts them on its clipboard as files. Each side checks its own
+permissions for the other when sending and when receiving.
+
+### Dragging files across the edge
+
+Where the drag starts, 2-px OLE drop targets (alpha 1, topmost) sit on every monitor side that no
+other monitor touches, shown only while the left button is down. An Explorer drag on one gives the
+file list (CF_HDROP). When control then crosses (A's L_ENTER, or B's L_EDGE back), that laptop first
+sends `L_DRAG {"id","files":[{"name","size"}],"size","count"}` on the control stream; the other
+laptop shows a ghost card that follows its cursor. Files are fetched like clipboard files
+(`L_CLIP_GET {"id","fmt":"files"}`), into the folder under the cursor at the drop: the Explorer window
+there (its visible tab, found with IShellWindows), else the Desktop. Progress shows on the card.
+
+- A to B: the press happened on A, so the release stays on A and A's drag drops on the edge strip
+  under the parked cursor; A then sends `L_DRAG {"id","drop":true}` and B drops at its cursor.
+- B to A: crossing back releases B's injected press, which ends B's drag on its strip (ignored there).
+  A's own mouse hook, on while the ghost shows, catches the release and drops.
+- `L_DRAG {"id","cancel":true}`: the drag left the strip without a drop. Ghosts that never drop go
+  away after 2 minutes or when control returns first.
+- Each side checks its own "files" permission for the other: `false` refuses, `"ask"` and `true`
+  allow a drag (letting go is the person's answer).

@@ -2,6 +2,7 @@
 
 Your Android phone as a trackpad, keyboard, air mouse, presenter, gamepad, shortcut deck,
 file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or Bluetooth.
+And with **Laptop Link**, one Windows laptop's touchpad, mouse and keyboard control another.
 
 **Download: [syncpad-dark.vercel.app](https://syncpad-dark.vercel.app)**, or from [Releases](https://github.com/DarkNull07/SyncPad/releases).
 
@@ -15,6 +16,38 @@ file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or B
    set to (Public or Private); at home, setting it to Private first is safer.
 2. **Phone:** open `SyncPad.apk` and allow the install.
 3. **Pair once:** scan the code in the laptop window, or press *Pair over USB*, or copy the link.
+
+## Laptop Link (0.8)
+
+Run SyncPad on two Windows laptops and one drives the other like a second monitor.
+
+- **Pairing:** open *Laptops* on one laptop and pick the other. Both show the same 6-digit code; accept on the
+  laptop that will be controlled. Without the list (another network), that laptop shows an 8-character code to type
+  on the first (2 minutes, 5 tries; it is used through CPace, so it cannot be guessed offline). Each side chooses
+  what the other may do: control, clipboard, and files (always, ask, never).
+- **Edge crossing:** drag the other laptop's monitors to where they really are. Push the pointer over the shared edge
+  and the touchpad, mouse, wheel and keys go to that laptop; cross back the same way. *Switching* (Edge, Hotkey) and *Crossing wait*
+  in the Laptops tab stop accidental crossings.
+- **Hotkeys:** `Ctrl+Alt+Right` / `Ctrl+Alt+Left` switch laptops, `Scroll Lock` returns, `Ctrl+Alt+Esc` always
+  releases control at once (handled on its own thread, and every held key is released).
+- **Remote window:** open a paired laptop as a window here and control it by clicking into it. Its screen comes as
+  hardware H.264, over the local network or, when both allow it, over the internet.
+- **Clipboard and files:** text, HTML and pictures both ways; big items are fetched only when pasted. Drag files from
+  Explorer across the edge into the folder under the pointer, or the Desktop. Files from a laptop set to *ask* show
+  Accept / Decline (declined after a minute).
+- **On the phone:** the status line shows the link, e.g. `A ⇄ B · A controlling`.
+
+Limits: Windows to Windows only; the Ctrl+Alt+Del screen and UAC prompts on the controlled laptop are out of reach;
+programs running as administrator there need SyncPad's *Lock screen and admin windows* switch, and SyncPad says when one is in front. Design notes:
+[docs/LAPTOP_LINK_PLAN.md](docs/LAPTOP_LINK_PLAN.md), wire format: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## The laptop window
+
+From 0.8 the window is drawn with WebView2 (part of Windows 11; Windows 10 may need the Evergreen runtime) in the
+website's style, light or dark: Overview, Phones, Laptops, Files, Phone screen and Settings, with `Ctrl+K` to jump
+anywhere. It is created only when opened, so SyncPad in the tray runs no browser process. If WebView2 is missing or the
+page does not load, the classic window opens instead; turn off *Use the new window* in Settings to keep the classic one.
+The design study is in [docs/design](docs/design/README.md).
 
 ## Files and shortcuts
 
@@ -90,6 +123,7 @@ Both apps check GitHub for a newer version (turn it off in Settings) and ask bef
     host/      Windows app (Python 3.14)
     android/   phone app (Kotlin)
     docs/PROTOCOL.md   the wire protocol
+    host/syncpad/webui the laptop window's page (HTML/CSS/JS, no build step)
 
 Laptop app, from `host/`:
 

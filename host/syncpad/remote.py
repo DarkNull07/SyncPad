@@ -17,7 +17,7 @@ import time
 
 ALPN = b"syncpad/1"
 FROM = "127.0.0.2"          # source address of bridged connections, so the server can say "Internet"
-PRIORITY = {1: 10, 2: 0, 3: -10}      # control, screen, file: higher is sent first
+PRIORITY = {1: 10, 2: 0, 3: -10, 4: 10}      # control, screen, file, laptop link: higher is sent first
 
 
 def available() -> bool:
@@ -38,6 +38,7 @@ class Remote:
         self.on_ready = lambda id_: None
         self._loop = None
         self._ep = None
+        self.dials = {}              # remote id -> Dial, laptops this one reaches over the internet
         self._thread = None
 
     # ---- lifecycle, from any thread
@@ -55,6 +56,8 @@ class Remote:
             return
         for link in list(self.links.values()):
             link.close()
+        for d in list(self.dials.values()):
+            d.close()
         try:
             if ep:
                 asyncio.run_coroutine_threadsafe(ep.close(), loop).result(3)   # ends the accept loop, and so the thread
@@ -64,6 +67,22 @@ class Remote:
             pass
         if t:
             t.join(3)
+
+    def dial(self, remote_id: str, timeout=12.0):
+        """Another laptop by its endpoint id, as loopback ports its link session can use:
+        (host, tcp port, udp port), or None while that laptop can't be reached."""
+        loop, ep = self._loop, self._ep
+        if not loop or not ep or loop.is_closed():
+            return None
+        d = self.dials.get(remote_id)
+        if d is None or d.closed:
+            d = self.dials[remote_id] = Dial(self, remote_id)
+        try:
+            if not asyncio.run_coroutine_threadsafe(d.ready(), loop).result(timeout):
+                return None
+        except Exception:
+            return None
+        return ("127.0.0.1", d.tcp_port, d.udp_port)
 
     def drop(self, remote_id: str):
         """Close a phone's connection, for example after it was forgotten."""
@@ -304,6 +323,141 @@ class Link:
             await send.finish()
         except Exception:
             pass
+
+
+class Dial:
+    """The outgoing side, for laptops: a loopback TCP listener whose every connection becomes a
+    stream to the other laptop, and a loopback UDP socket whose packets become datagrams.
+    The link session inside is SyncPad's own encrypted protocol, as on a LAN."""
+
+    def __init__(self, remote, rid):
+        self.remote, self.rid = remote, rid
+        self.conn = None
+        self.closed = False
+        self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.tcp.bind(("127.0.0.1", 0))
+        self.tcp.listen(4)
+        self.tcp.setblocking(False)
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(("127.0.0.1", 0))
+        self.udp.settimeout(1)
+        self.tcp_port, self.udp_port = self.tcp.getsockname()[1], self.udp.getsockname()[1]
+        self.back = None             # where the local UDP packets came from
+        self._lock = None
+
+    async def ready(self) -> bool:
+        if self.conn is not None:
+            return True
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            if self.conn is not None:
+                return True
+            from iroh import iroh_ffi as f
+            try:
+                addr = f.EndpointAddr(f.EndpointId.from_string(self.rid), None, [])
+                self.conn = await self.remote._ep.connect(addr, ALPN)
+            except Exception:
+                self.close()
+                return False
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._accept())
+            loop.create_task(self._datagrams())
+            threading.Thread(target=self._udp_out, daemon=True, name="syncpad-dial-udp").start()
+            return True
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            if self.conn:
+                self.conn.close(0, b"")
+        except Exception:
+            pass
+        for s in (self.tcp, self.udp):
+            try:
+                s.close()
+            except OSError:
+                pass
+        if self.remote.dials.get(self.rid) is self:
+            self.remote.dials.pop(self.rid, None)
+
+    async def _accept(self):
+        loop = asyncio.get_running_loop()
+        try:
+            while not self.closed:
+                s, _ = await loop.sock_accept(self.tcp)
+                loop.create_task(self._stream(s))
+        except Exception:
+            self.close()
+
+    async def _stream(self, s):
+        loop = asyncio.get_running_loop()
+        s.setblocking(False)
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        try:
+            bi = await self.conn.open_bi()
+            send, recv = bi.send(), bi.recv()
+            await send.set_priority(10)
+
+            async def down():
+                try:
+                    while True:
+                        d = await recv.read(65536)
+                        if not d:
+                            break
+                        await loop.sock_sendall(s, d)
+                except Exception:
+                    pass
+                try:
+                    s.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+            back = loop.create_task(down())
+            try:
+                while True:
+                    d = await loop.sock_recv(s, 65536)
+                    if not d:
+                        break
+                    await send.write_all(d)
+            except Exception:
+                pass
+            try:
+                await send.finish()
+            except Exception:
+                pass
+            await back
+        except Exception:
+            self.close()
+        finally:
+            s.close()
+
+    async def _datagrams(self):
+        while not self.closed:
+            try:
+                d = await self.conn.read_datagram()
+            except Exception:
+                self.close()
+                return
+            if self.back:
+                try:
+                    self.udp.sendto(d, self.back)
+                except OSError:
+                    pass
+
+    def _udp_out(self):
+        while not self.closed:
+            try:
+                d, self.back = self.udp.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            try:
+                self.conn.send_datagram(d)
+            except Exception:
+                pass
 
 
 def wait_until(pred, timeout):

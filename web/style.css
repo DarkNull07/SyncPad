@@ -172,6 +172,14 @@ h1 { font-size: clamp(3rem, 7.7vw, 10rem); letter-spacing: -.05em; line-height: 
 .setup li b { display: block; color: var(--ink); font-weight: 620; }
 
 /* ---------------------------------------------------------------- security */
+.link { padding-top: 12vh; padding-bottom: 6vh; }
+.link h2 { max-width: 14em; }
+.link .lead { margin-top: 22px; color: #c3c9cc; max-width: 58ch; }
+.link dl { margin: 48px 0 0; }
+.link dl div { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 6px 40px; padding: 24px 0; border-top: 1px solid var(--s2); }
+.link dt { font-weight: 620; font-size: 1.2em; letter-spacing: -.02em; line-height: 1.25; }
+.link dd { margin: 0; color: #c3c9cc; max-width: 58ch; }
+.link kbd { font: inherit; font-size: .86em; padding: 1px 7px; border: 1px solid var(--s2); border-radius: 6px; color: var(--ink); white-space: nowrap; }
 .safe { padding-top: 10vh; padding-bottom: 14vh; }
 .safe h2 { max-width: 15em; }
 .safe dl { margin: 56px 0 72px; }
@@ -262,7 +270,7 @@ footer .mark { width: 100%; font-size: 25.5vw; font-weight: 680; letter-spacing:
   .steps h3 { font-size: 1.85rem; }
   .setup { grid-template-columns: 1fr; padding-top: 10vh; }
   .qr { width: min(300px, 78vw); }
-  .safe dl div { grid-template-columns: 1fr; }
+  .safe dl div, .link dl div { grid-template-columns: 1fr; }
   .safe ul { columns: 1; }
   .pair { grid-template-columns: 1fr; }
   .pair article.mine { order: -1; }

@@ -303,7 +303,8 @@ fun ConnectPage(shell: Shell) {
                     Phase.CONNECTED -> "Connected over ${hub.status.via}" + if (hub.status.udp) ", low latency" else ""
                     Phase.SEARCHING -> "Searching"
                     Phase.OFF -> "Not connected"
-                }, Icons.Rounded.Laptop, if (here && hub.status.phase == Phase.CONNECTED) Accent else Ink, { hub.select(l) }) {
+                } + (hub.linkStates[l.hostId]?.label(l.name)?.takeIf { it.isNotEmpty() }?.let { " · $it" }
+                    ?: if (l.hostId in hub.linkable) " · Link ready" else ""), Icons.Rounded.Laptop, if (here && hub.status.phase == Phase.CONNECTED) Accent else Ink, { hub.select(l) }) {
                     TextButton({ hub.forget(l) }) { Text("Forget", color = Dim) }
                 }
             }

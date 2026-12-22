@@ -1,0 +1,719 @@
+"""The real backend behind the Laptops tab: linkui.LinkBackend on top of link.Link.
+
+It also drives the input layer (linkinput) and the on-screen overlays:
+
+    linkinput events -> edge spans from layout.Arrangement -> layout.cross() -> Link.enter_at()
+    Link.feed() while controlling; panic, hotkeys and the watchdog come from the input layer
+    return edges on the target come from the same arrangement (sent as L_LAYOUT) and land
+    back through layout.cross() on this laptop, or chain on to a third laptop.
+
+Everything that touches Tk happens on the Tk thread: overlay calls are queued and drained by
+a short after() loop started in attach_ui(). Without a UI (tests, console) they are dropped.
+"""
+from __future__ import annotations
+
+import ctypes
+import queue
+import threading
+import time
+from dataclasses import asdict
+
+from . import wire
+from .layout import Arrangement, Laptop, Monitor, enumerate_monitors
+from .linkui import CONNECTED, CONTROL, LOCKED, OFFLINE, SEARCHING, LinkEvent, PeerInfo
+
+LOCAL = "local"                  # the arrangement's id for this laptop (linkui uses the same)
+STATES = {"offline": OFFLINE, "searching": SEARCHING, "connected": CONNECTED, "controlling": CONTROL,
+          "locked": LOCKED}
+SIDE = {"left": wire.EDGE_LEFT, "right": wire.EDGE_RIGHT, "top": wire.EDGE_TOP, "bottom": wire.EDGE_BOTTOM}
+SIDE_NAME = {v: k for k, v in SIDE.items()}
+PANIC_SC = {0x1D, 0x38, 0x01}    # Ctrl, Alt, Esc (left or right: E0 bit masked off)
+PANIC_MS = 600
+GLOW_PX = 48                     # the edge glow starts this close to a shared edge
+
+
+def edge_coord(m: Monitor, side: str) -> int:
+    return {"left": m.x, "right": m.x + m.w - 1, "top": m.y, "bottom": m.y + m.h - 1}[side]
+
+
+def monitor_of(d) -> Monitor | None:
+    try:
+        return Monitor(**{k: v for k, v in d.items() if k in Monitor.__dataclass_fields__})
+    except (TypeError, AttributeError):
+        return None
+
+
+def _cursor():
+    try:
+        pt = (ctypes.c_long * 2)()
+        if ctypes.windll.user32.GetCursorPos(pt):
+            return pt[0], pt[1]
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
+def _set_cursor(x, y):
+    try:
+        ctypes.windll.user32.SetCursorPos(int(x), int(y))
+    except (OSError, AttributeError):
+        pass
+
+
+ASK_TIMEOUT = 60.0
+
+
+class FileAsk:
+    """One "may these files come in?" question; answer() from the UI, wait() on LinkClip's thread."""
+
+    def __init__(self, offer):
+        self.offer = offer
+        files = offer.get("files") or []
+        self.names = [str(f.get("name", "")) for f in files if isinstance(f, dict)]
+        self.size = int(offer.get("size", 0) or 0)
+        self._done = threading.Event()
+        self.ok = False
+
+    def answer(self, ok):
+        if not self._done.is_set():
+            self.ok = bool(ok)
+            self._done.set()
+
+    def wait(self, timeout):
+        self._done.wait(timeout)
+        self.answer(False)                 # unanswered counts as no
+        return self.ok
+
+    def summary(self):
+        n = len(self.names)
+        what = self.names[0] if n == 1 else f"{n} files" if n else "Files"
+        mb = self.size / 1e6
+        return what + (f" ({mb:.1f} MB)" if mb >= 0.1 else "")
+
+
+class AskHook:
+    """LinkBackend.clip: the window (webapp) sets on_ask(peer_id, offer, timeout) -> bool to answer
+    "may these files come in?" itself; left None, the tkinter window's toast (LinkEvent "ask") asks."""
+
+    def __init__(self):
+        self.on_ask = None
+
+
+class LinkBackend:
+    """linkui.LinkBackend for a running link.Link.
+
+    input_factory: () -> object with linkinput's API (start, stop, poll, capture, set_edges,
+    set_hotkeys); None turns input off (the default in tests). monitors: () -> [Monitor].
+    """
+
+    def __init__(self, link, input_factory=None, monitors=enumerate_monitors, cursor=_cursor,
+                 set_cursor=_set_cursor):
+        self.link, self.config = link, link.config
+        self.settings = self.config.settings
+        self.cb = lambda e: None
+        self.input_factory, self._monitors, self._cursor, self._set_cursor = input_factory, monitors, cursor, set_cursor
+        self.arr: Arrangement | None = None
+        self.edges = {}              # input edge id -> (monitor id, side, from px, to px), on this laptop
+        self.returns = {}            # peer hex -> [(monitor id, side, from px, to px)] on that laptop
+        self.found = {}              # peer hex -> discovery record
+        self.stopped = set()         # peers the person disconnected
+        self._pending_perms = {}     # B: request id -> perms chosen when its person accepted
+        self._requests = {}
+        self._pairs = {}             # peer hex -> cancel Event
+        self._discovering = threading.Event()
+        self.source = None
+        self._poller = None
+        self._run = False
+        self._held = set()
+        self._panic_t = None
+        self.ui_q: queue.Queue = queue.Queue()
+        self.overlays = None
+        self.root = None
+        link.on_status = self._on_status
+        link.on_target = self._on_target
+        link.on_notice = lambda s: self._emit(LinkEvent("warn", data=s))
+        link.on_pair_request = self._on_request
+        link.on_paired = self._on_paired
+        link.on_hello = self._on_hello
+        link.on_returned = self._on_returned
+        self.clip = AskHook()
+        link.on_ask = self._ask
+        self._load_layout()
+
+    # ================================================================ lifecycle
+    def start(self):
+        """Starts the input layer when Link is on and a laptop is paired."""
+        self._run = True
+        self._input_update()
+        return self
+
+    def stop(self):
+        self._run = False
+        self._stop_input()
+        self.ui(lambda o: o.close())
+
+    def attach_ui(self, root, k=1.0):
+        """Call from the Tk thread once the window exists: overlays and their 60 Hz pump."""
+        from .overlay import Overlays
+        self.root = root
+        try:
+            self.overlays = Overlays(root, k)
+        except Exception:
+            self.overlays = None
+        self._push_glows()
+        self._tick()
+
+    def ui(self, fn):
+        """Runs fn(overlays) on the Tk thread, if there is one."""
+        if self.root is not None:
+            self.ui_q.put(fn)
+
+    def _tick(self):
+        try:
+            while True:
+                fn = self.ui_q.get_nowait()
+                if self.overlays:
+                    try:
+                        fn(self.overlays)
+                    except Exception:
+                        pass
+        except queue.Empty:
+            pass
+        if self.overlays:
+            self._glow_near()
+            if self._panic_t is not None:
+                self.overlays.panic(min(1.0, (time.monotonic() - self._panic_t) * 1000 / PANIC_MS))
+        try:
+            self.root.after(16, self._tick)
+        except Exception:
+            pass
+
+    def _glow_near(self):
+        if self.link.current is not None or not self.edges:
+            return
+        at = self._cursor()
+        if at is None:
+            return
+        x, y = at
+        for i, (mid, side, a, z) in self.edges.items():
+            m = self._local_monitor(mid)
+            if m is None:
+                continue
+            along = y if side in ("left", "right") else x
+            if not a - GLOW_PX <= along <= z + GLOW_PX:
+                d = None
+            else:
+                c = edge_coord(m, side)
+                d = abs((x if side in ("left", "right") else y) - c)
+            self.overlays.near(i, d if d is not None and d <= GLOW_PX else None)
+
+    def _emit(self, e):
+        try:
+            self.cb(e)
+        except Exception:
+            pass
+
+    # ================================================================ linkui.LinkBackend
+    def set_listener(self, cb):
+        self.cb = cb
+
+    def local_monitors(self):
+        try:
+            return list(self._monitors())
+        except Exception:
+            return []
+
+    def peers(self):
+        return [self._peer(p) for p in self.link.peers()]
+
+    def discover(self):
+        if self._discovering.is_set():
+            return
+        self._discovering.set()
+
+        def run():
+            end = time.monotonic() + 30
+            while self._discovering.is_set() and time.monotonic() < end:
+                try:
+                    found = self.link.discover(1.0)
+                except OSError:
+                    found = []
+                for f in found:
+                    if f.get("paired"):
+                        continue
+                    self.found[f["h"]] = f
+                    self._emit(LinkEvent("found", PeerInfo(f["h"], f.get("name") or "Laptop", f.get("addr", ""))))
+            self._discovering.clear()
+        threading.Thread(target=run, daemon=True, name="syncpad-link-discover").start()
+
+    def stop_discover(self):
+        self._discovering.clear()
+
+    def start_pair(self, peer_id):
+        """Starts pairing on a thread and returns at once with "------". The 6-digit code follows as a
+        LinkEvent("sas", peer, code) as soon as both laptops know it; "paired" ends the attempt."""
+        f = self.found.get(peer_id)
+        if f is None:
+            self._emit(LinkEvent("paired", PeerInfo(peer_id, "Laptop"), False))
+            return "------"
+        cancel = threading.Event()
+        self._pairs[peer_id] = cancel
+
+        def sas(code, fp):
+            self._emit(LinkEvent("sas", PeerInfo(peer_id, f.get("name") or "Laptop", f.get("addr", "")), code))
+
+        def run():
+            from .linkpair import PairError
+            ok = False
+            try:
+                self.link.pair_start(f["addr"], f.get("port", wire.TCP_PORT), on_sas=sas, cancel=cancel)
+                ok = True
+            except (PairError, OSError):
+                pass
+            self._pairs.pop(peer_id, None)
+            p = next((x for x in self.peers() if x.id == peer_id), None) or PeerInfo(peer_id, f.get("name", "Laptop"))
+            self._emit(LinkEvent("paired", p, ok))
+            self._input_update()
+        threading.Thread(target=run, daemon=True, name="syncpad-link-pair").start()
+        return "------"
+
+    def cancel_pair(self, peer_id):
+        ev = self._pairs.pop(peer_id, None)
+        if ev:
+            ev.set()
+
+    def confirm_pair(self, peer_id, accept, perms=None):
+        """On B: peer_id is the request id from the "request" event."""
+        if accept:
+            self._pending_perms[peer_id] = dict(perms or {})
+        self._requests.pop(peer_id, None)
+        self.link.pair_confirm(peer_id, accept)
+
+    def connect(self, peer_id):
+        self.stopped.discard(peer_id)
+        try:
+            self.link._controller(bytes.fromhex(peer_id))
+        except ValueError:
+            pass
+
+    def open_window(self, peer_id):
+        """Remote window mode: that laptop's screen in a window here, controlled by clicking into it."""
+        from .remotewin import open_window
+        return open_window(self.link, peer_id)
+
+    def release(self):
+        self.link.release()
+
+    def _ask(self, pid, offer, timeout=ASK_TIMEOUT):
+        """On LinkClip's thread: files from a laptop whose permission is "ask". Blocks until the person
+        answers the toast (LinkEvent "ask", data=FileAsk), or declines after timeout."""
+        hook = self.clip.on_ask
+        if hook is not None:
+            try:
+                return bool(hook(pid, offer, timeout))
+            except Exception:
+                return False
+        if self.root is None:
+            return False                   # nobody to ask
+        p = self._peer_by_id(pid)
+        a = FileAsk(offer)
+        self._emit(LinkEvent("ask", peer=p or PeerInfo(pid, "A laptop"), data=a))
+        return a.wait(timeout)
+
+    def disconnect(self, peer_id=None):
+        ids = [peer_id] if peer_id else [d.hex() for d in list(self.link.controllers)]
+        if self.link.current is not None and (peer_id is None or self.link.current.device_id.hex() == peer_id):
+            self.link.release()
+        for pid in ids:
+            self.stopped.add(pid)
+            with self.link._lock:
+                c = self.link.controllers.pop(bytes.fromhex(pid), None)
+            if c:
+                c.stop()
+            self._on_status(pid, {"state": "offline"})
+
+    def forget(self, peer_id):
+        p = next((x for x in self.peers() if x.id == peer_id), PeerInfo(peer_id, "Laptop"))
+        self.link.forget(peer_id)
+        self.settings.get("link_monitors", {}).pop(peer_id, None)
+        self._emit(LinkEvent("forgotten", p))
+        self._input_update()
+
+    def set_perms(self, peer_id, perms):
+        known = {k: v for k, v in perms.items() if k in ("control", "clipboard", "files", "internet")}
+        self.link.set_permissions(peer_id, **known)
+
+    def set_layout(self, layout):
+        self.arr = layout
+        self._edges_update()
+
+    def set_options(self, opts):
+        if "mode" in opts:
+            self.settings["link_mode"] = str(opts["mode"]).lower()
+            self._edges_update()
+        if "wait_ms" in opts:
+            self.settings["link_wait_ms"] = int(opts["wait_ms"])
+            self._restart_input()
+        if "clipboard" in opts:
+            self.settings["link_clip"] = bool(opts["clipboard"])
+        if "files" in opts:
+            self.settings["link_files"] = bool(opts["files"])
+        if "paused" in opts:
+            self.link.paused_until = float("inf") if opts["paused"] else 0.0
+            if opts["paused"]:
+                self.link.release()
+        if "enabled" in opts:
+            self.link.set_enabled(bool(opts["enabled"]))
+            self._input_update()
+        self.config.save()
+
+    # ================================================================ peers
+    def _peer(self, rec) -> PeerInfo:
+        pid = rec["id"]
+        st = STATES.get(rec.get("state"), OFFLINE)
+        if st in (OFFLINE, SEARCHING) and any(s.device_id.hex() == pid for s in list(self.link.target.sessions.values())):
+            st = CONNECTED                 # it reached us; our way to it may still be coming up
+        if pid in self.stopped:
+            st = OFFLINE
+        return PeerInfo(pid, rec["name"], (rec.get("addrs") or [""])[0], self._peer_monitors(pid), st, True,
+                        rec.get("rtt_ms"), dict(rec.get("perms", {})))
+
+    def _peer_monitors(self, pid):
+        raw = None
+        c = self.link.controllers.get(bytes.fromhex(pid))
+        if c is not None and c.monitors():
+            raw = c.monitors()
+        if not raw:
+            for s in list(self.link.target.sessions.values()):
+                if s.device_id.hex() == pid and s.monitors:
+                    raw = s.monitors
+        if not raw:
+            raw = self.settings.get("link_monitors", {}).get(pid) or []
+        out = [m for m in (monitor_of(d) for d in raw) if m is not None]
+        if not out and c is not None and c.welcome:
+            vx, vy, vw, vh = c.screen()
+            out = [Monitor("main", vx, vy, vw, vh, 96, True)]
+        return out
+
+    def _peer_by_id(self, pid):
+        return next((self._peer(r) for r in self.link.peers() if r["id"] == pid), None)
+
+    def _on_status(self, pid, st):
+        p = self._peer_by_id(pid)
+        if p is not None:
+            self._emit(LinkEvent("status", p))
+        if st.get("state") == "controlling":
+            self._controlling(p)
+        elif self.link.current is None:
+            self._panic_t = None
+            self.ui(lambda o: o.released())
+
+    def _on_hello(self, pid, m):
+        mons = m.get("monitors")
+        if isinstance(mons, list) and mons:
+            store = self.settings.setdefault("link_monitors", {})
+            if store.get(pid) != mons:
+                store[pid] = mons
+                self.config.save()
+                if self.arr is not None:
+                    try:
+                        self.arr.laptop(pid)
+                        p = self._peer_by_id(pid)
+                        if p:
+                            self.arr.put(Laptop(pid, p.name, p.monitors))
+                            self._edges_update()
+                    except KeyError:
+                        pass
+        p = self._peer_by_id(pid)
+        if p is not None:
+            self._emit(LinkEvent("status", p))
+        c = self.link.controllers.get(bytes.fromhex(pid))
+        if c is not None and pid in self.returns:
+            c.spans = self._return_spans(pid)
+
+    def _on_target(self, st):
+        rect = self._primary_rect()
+        if st.get("controlled"):
+            name = st.get("by") or "another laptop"
+            self.ui(lambda o: o.controlled_by(name, rect))
+        else:
+            self.ui(lambda o: o.free())
+        pid = st.get("id")
+        if pid:
+            p = self._peer_by_id(pid)
+            if p:
+                self._emit(LinkEvent("status", p))
+
+    def _on_request(self, req):
+        self._requests[req.id] = req
+        self._emit(LinkEvent("request", PeerInfo(req.id, req.name, req.addr[0] if req.addr else ""), req.sas))
+
+    def _on_paired(self, pid, name, request_id=None):
+        perms = self._pending_perms.pop(request_id, None) if request_id else None
+        if perms:
+            self.set_perms(pid, perms)
+        p = self._peer_by_id(pid) or PeerInfo(pid, name, paired=True)
+        self._emit(LinkEvent("paired", p, True))
+        self._input_update()
+
+    # ================================================================ layout
+    def _load_layout(self):
+        raw = self.settings.get("link_layout")
+        try:
+            if isinstance(raw, str) and raw:
+                self.arr = Arrangement.from_json(raw)
+            elif isinstance(raw, dict) and raw.get("laptops"):
+                self.arr = Arrangement.from_dict(raw)
+        except (ValueError, KeyError, TypeError):
+            self.arr = None
+        if self.arr is not None:
+            try:
+                local = self.arr.laptop(LOCAL)
+                mons = self.local_monitors()
+                if mons:
+                    self.arr.put(Laptop(LOCAL, local.name, mons, local=True))
+            except KeyError:
+                pass
+
+    def _local_monitor(self, mid):
+        try:
+            return self.arr.laptop(LOCAL).monitor(mid)
+        except (KeyError, AttributeError):
+            return None
+
+    def _primary_rect(self):
+        mons = self.local_monitors()
+        p = next((m for m in mons if m.primary), mons[0] if mons else None)
+        return (p.x, p.y, p.w, p.h) if p else (0, 0, 1920, 1080)
+
+    def _return_spans(self, pid):
+        out = []
+        try:
+            lap = self.arr.laptop(pid)
+        except (KeyError, AttributeError):
+            return None
+        for mid, side, a, z in self.returns.get(pid, []):
+            m = lap.monitor(mid)
+            out.append([SIDE[side], edge_coord(m, side), a, z])
+        return out
+
+    def _edges_update(self):
+        """Recomputes this laptop's crossing edges and every peer's return edges."""
+        from .linkinput import Edge
+        self.edges, self.returns = {}, {}
+        arr = self.arr
+        mode = str(self.settings.get("link_mode", "edge")).lower()
+        if arr is not None and mode == "edge":
+            try:
+                spans = arr.edge_pixels(LOCAL)
+            except KeyError:
+                spans = []
+            for i, s in enumerate(spans):
+                self.edges[i] = s
+            for lap in arr.laptops:
+                if not lap.local:
+                    self.returns[lap.id] = arr.edge_pixels(lap.id)
+        for d, c in list(self.link.controllers.items()):
+            pid = d.hex()
+            spans = self._return_spans(pid) if pid in self.returns else None
+            if mode != "edge":
+                spans = []                # hotkey mode: nothing on the target leads back by itself
+            try:
+                c.send_layout(spans)
+            except Exception:
+                pass
+        src = self.source
+        if src is not None:
+            try:
+                src.set_edges(self._input_edges())
+            except Exception:
+                pass
+        self._push_glows()
+
+    def _input_edges(self):
+        from .linkinput import BOTTOM, LEFT, RIGHT, TOP, Edge
+        sides = {"left": LEFT, "right": RIGHT, "top": TOP, "bottom": BOTTOM}
+        out = []
+        for i, (mid, side, a, z) in self.edges.items():
+            m = self._local_monitor(mid)
+            if m is not None:
+                out.append(Edge(i, sides[side], edge_coord(m, side), a, z))
+        return out
+
+    def _push_glows(self):
+        spans = []
+        for i, (mid, side, a, z) in self.edges.items():
+            m = self._local_monitor(mid)
+            if m is None:
+                continue
+            rect = (m.x, a, m.w, z - a + 1) if side in ("left", "right") else (a, m.y, z - a + 1, m.h)
+            spans.append((i, rect, side))
+        self.ui(lambda o: o.set_edges(spans))
+
+    # ================================================================ input
+    def _wanted(self):
+        return (self._run and self.input_factory is not None and bool(self.settings.get("link_enabled"))
+                and bool(self.config.hosts()))
+
+    def _input_update(self):
+        if self._wanted():
+            if self.source is None:
+                self._start_input()
+        else:
+            self._stop_input()
+
+    def _restart_input(self):
+        if self.source is not None:
+            self._stop_input()
+            self._input_update()
+
+    def _start_input(self):
+        self._edges_update()
+        try:
+            src = self.input_factory()
+            ok = src.start(self._input_edges(), {"panic_ms": PANIC_MS},
+                           dwell_ms=int(self.settings.get("link_wait_ms", 40)), watchdog_ms=500)
+        except Exception:
+            ok = False
+        if not ok:
+            return False
+        self.source = src
+        self.link.attach_source(self)
+        self._poller = threading.Thread(target=self._poll, args=(src,), daemon=True, name="syncpad-link-input")
+        self._poller.start()
+        return True
+
+    def _stop_input(self):
+        src, self.source = self.source, None
+        if src is None:
+            return
+        try:
+            src.capture(False)
+        except Exception:
+            pass
+        try:
+            src.stop()
+        except Exception:
+            pass
+
+    # Link calls these (attach_source)
+    def capture(self, on):
+        src = self.source
+        if src is None:
+            return
+        if on:
+            at = self._cursor() or (0, 0)
+            src.capture(True, at[0], at[1])
+        else:
+            src.capture(False)
+            self._held.clear()
+            self._panic_t = None
+
+    def place(self, side, pos):
+        pass                              # returns land through _on_returned
+
+    def _poll(self, src):
+        while self.source is src:
+            try:
+                evs = src.poll(0.05)
+            except Exception:
+                time.sleep(0.05)
+                continue
+            for ev in evs:
+                try:
+                    self.handle_input(ev)
+                except Exception:
+                    pass
+
+    def handle_input(self, ev):
+        """One linkinput.LinkEvent (kind, a, b, c)."""
+        from . import linkinput as li
+        k = ev.kind
+        if k == li.MOVE:
+            self.link.feed(("move", ev.a, ev.b))
+        elif k == li.WHEEL:
+            self.link.feed(("wheel", ev.a // 8, ev.b // 8))       # 960 per notch -> 120 per notch
+        elif k == li.KEY:
+            sc = ev.a & 0xFF
+            if ev.b:
+                self._held.add(sc)
+                if PANIC_SC <= self._held and self._panic_t is None and self.link.current is not None:
+                    self._panic_t = time.monotonic()
+            else:
+                self._held.discard(sc)
+                if sc in PANIC_SC:
+                    self._panic_t = None
+                    self.ui(lambda o: o.panic(0))
+            self.link.feed(("key", ev.a, bool(ev.b)))
+        elif k == li.BTN:
+            self.link.feed(("btn", ev.a, bool(ev.b)))
+        elif k == li.EDGE:
+            self.crossed(ev.a, ev.b / li.POS_ONE)
+        elif k == li.HOTKEY:
+            action = {li.HK_TOGGLE: "switch", li.HK_NEXT: "next", li.HK_PREV: "prev"}.get(ev.a)
+            if action:
+                self.link.feed(("hotkey", action))
+        elif k == li.PANIC:
+            self._panic_t = None
+            self.link.feed(("panic",))
+            self.ui(lambda o: (o.panic(0), o.released()))
+            self._emit(LinkEvent("warn", data="Panic: control returned, Link paused for 10 seconds"))
+        elif k == li.RELEASED:
+            if ev.a == li.R_PANIC:
+                self.link.feed(("panic",))
+            elif ev.a in (li.R_WATCHDOG, li.R_LOCK) and self.link.current is not None:
+                self.link.feed(("released", "watchdog"))
+        elif k == li.LOCK:
+            if self.link.current is not None:
+                self.link.release()
+
+    def crossed(self, edge_id, frac):
+        """The input layer saw the cursor push through edge `edge_id` at 0..1 along it."""
+        e = self.edges.get(edge_id)
+        if e is None or self.arr is None or self.link.current is not None:
+            return False
+        mid, side, a, z = e
+        px = a + round(frac * (z - a))
+        land = self.arr.cross(LOCAL, mid, side, px)
+        if land is None or land.laptop in self.stopped:
+            return False
+        ok = self.link.enter_at(land.laptop, SIDE[land.edge], land.x, land.y)
+        if ok:
+            self.ui(lambda o: o.crossed(edge_id))
+        return ok
+
+    def _on_returned(self, pid, side, pos, mon):
+        """The target says the cursor pushed through one of its return edges."""
+        spans = self.returns.get(pid)
+        if mon is None or self.arr is None or not spans or mon >= len(spans):
+            return False
+        mid, s, a, z = spans[mon]
+        px = a + round(pos * (z - a))
+        land = self.arr.cross(pid, mid, s, px)
+        if land is None:
+            return False
+        if land.laptop == LOCAL:
+            self._set_cursor(land.x, land.y)
+            return True
+        return self.link.enter_at(land.laptop, SIDE[land.edge], land.x, land.y)
+
+    def _controlling(self, p):
+        if p is None:
+            return
+        rect = self._primary_rect()
+        mons = [(m.x, m.y, m.w, m.h) for m in self.local_monitors()]
+        name = p.name
+        self.ui(lambda o: o.controlling(name, rect, mons, dim=True, back="Scroll Lock"))
+
+
+def install(server, input_factory="auto"):
+    """Turns Link on in a server and returns the backend the Laptops tab should use."""
+    link = server.link or server.enable_link()
+    if server.remote is not None:
+        link.dialer = server.remote.dial
+    if input_factory == "auto":
+        from .linkinput import create
+        input_factory = create
+    backend = LinkBackend(link, input_factory=input_factory)
+    server.link_backend = backend
+    return backend.start()

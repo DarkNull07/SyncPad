@@ -1,0 +1,276 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SyncPad · B · Materials</title><style>
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{display:grid;place-items:center;min-height:100vh;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.win{width:960px;height:640px;position:relative;display:grid;overflow:hidden;isolation:isolate}
+.title{display:flex;align-items:center;gap:10px;height:40px;padding:0 0 0 16px;-webkit-app-region:drag;font-size:12px}
+.title .wc{margin-left:auto;display:flex}.title .wc i{width:46px;height:40px;display:grid;place-items:center;font-style:normal;opacity:.7}
+.title .wc i:hover{background:rgba(255,255,255,.08)}.title .wc i:last-child:hover{background:#c42b1c;opacity:1}
+.nav{position:relative;overflow:auto}.ind{position:absolute;left:0;top:0;pointer-events:none;transform:translate(var(--x,0),var(--y,0));width:var(--w,0);height:var(--h,0)}
+.nitem{position:relative;z-index:1;display:flex;align-items:center;gap:10px;width:100%;text-align:left;transition:color .2s,transform .1s}
+.nitem:active{transform:scale(.97)}.nitem .badge.soon{font-size:0;width:6px;height:6px;padding:0;border-radius:50%;background:currentColor!important;opacity:.35}.nitem .lab{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nitem .badge{margin-left:auto;flex:none;font-size:10px;text-transform:uppercase;letter-spacing:.06em;padding:1px 6px;border-radius:99px}
+.stage{position:relative;overflow:hidden}
+.page{position:absolute;inset:0;padding:28px 32px;overflow:auto;opacity:0;pointer-events:none;transform:translateY(calc(var(--dir,1)*10px));
+ transition:opacity .18s ease,transform .32s cubic-bezier(.23,1,.32,1),filter .2s;filter:blur(2px)}
+.page.show{opacity:1;pointer-events:auto;transform:none;filter:none;transition:opacity .26s ease .04s,transform .42s cubic-bezier(.23,1,.32,1) .02s,filter .3s}
+h1{font-size:28px;line-height:1.1;letter-spacing:-.02em;font-weight:600}.sub{margin-top:4px}
+.ph{margin-bottom:22px}.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}.hero{grid-column:1/-1;display:flex;align-items:center;gap:18px}
+.card{padding:18px;transition:transform .2s cubic-bezier(.23,1,.32,1),box-shadow .2s,border-color .2s}.card:hover{transform:translateY(-1px)}
+.k{font-size:11px;text-transform:uppercase;letter-spacing:.08em}.v{font-size:17px;font-weight:600;margin-top:2px}.m{font-size:12.5px;margin-top:4px}
+.hero .btn{margin-left:auto}.pulse{width:14px;height:14px;border-radius:50%;position:relative;flex:none}
+.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:pulse 2.4s cubic-bezier(.23,1,.32,1) infinite}
+@keyframes pulse{to{transform:scale(3);opacity:0}}
+.drop{grid-column:1/-1;display:grid;place-content:center;gap:2px;text-align:center;height:130px;cursor:pointer}.drop.over{transform:scale(1.01)}
+.event{margin-top:14px;font-size:12.5px}
+.btn{padding:8px 16px;font-weight:600;transition:transform .1s ease-out,background .2s,box-shadow .2s;white-space:nowrap}.btn:active{transform:scale(.96)}.btn.sm{padding:5px 12px;font-size:12.5px}
+.row{display:flex;gap:10px;margin-top:14px}.split{display:grid;grid-template-columns:260px 1fr;gap:16px}
+.qrcard{display:flex;flex-direction:column;align-items:center;text-align:center}.qrcard .row .btn{flex:1;padding:8px 6px}
+.qr{width:176px;height:176px;border-radius:12px;background:#fff;
+ background-image:conic-gradient(from 90deg at 2px 2px,#111 25%,#fff 0),linear-gradient(#fff,#fff);background-size:16px 16px;position:relative;
+ -webkit-mask:radial-gradient(circle,#000 99%,transparent) center/100% 100%}
+.qr::before,.qr::after{content:"";position:absolute;width:40px;height:40px;border:8px solid #111;border-radius:8px;background:#fff;top:12px;left:12px;box-shadow:0 0 0 4px #fff}
+.qr::after{left:auto;right:12px}
+.list{display:flex;flex-direction:column;gap:8px}.li{display:flex;align-items:center;gap:14px;padding:12px 14px;transition:background .2s,transform .2s cubic-bezier(.23,1,.32,1)}
+.li>div{flex:1;min-width:0}.li b{display:block;font-weight:600}.li small{display:block;font-size:12px}
+.dot{width:9px;height:9px;border-radius:50%}.fi{width:32px;height:32px;display:grid;place-items:center;border-radius:9px}
+.bar{display:block;height:3px;border-radius:3px;margin-top:7px;overflow:hidden}.bar i{display:block;height:100%;border-radius:3px;transition:width .6s cubic-bezier(.23,1,.32,1)}
+.bar .live{background-size:200% 100%!important;animation:sheen 1.6s linear infinite}@keyframes sheen{to{background-position:-200% 0}}
+.sw{cursor:pointer}.sw input{position:absolute;opacity:0}.track{width:42px;height:24px;border-radius:99px;position:relative;transition:background .25s;flex:none}
+.knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .35s cubic-bezier(.34,1.3,.64,1),width .15s}
+.sw:active .knob{width:22px}.sw input:checked+.track .knob{transform:translateX(18px)}.sw input:checked+.track:active .knob{transform:translateX(14px)}
+.sw input:focus-visible+.track{outline:2px solid currentColor;outline-offset:2px}
+.arrange{position:relative;height:300px;overflow:hidden;touch-action:none}
+.mon{position:absolute;left:0;top:0;width:var(--w);height:var(--h);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;user-select:none}
+.mon small{font-size:11px}.peer{cursor:grab;transition:box-shadow .2s,scale .2s cubic-bezier(.23,1,.32,1)}.peer.grab{cursor:grabbing;scale:1.03}
+.edge{position:absolute;border-radius:4px;opacity:0;transition:opacity .2s;pointer-events:none}.edge.on{opacity:1}
+.lap>.card{flex:1}.code{font:600 30px/1.1 "Cascadia Mono",ui-monospace,monospace;letter-spacing:.12em;margin:6px 0 2px}
+kbd{font:600 12px "Segoe UI";padding:2px 8px;border-radius:6px}.lap .btn{margin-top:10px}
+.screenwrap{display:flex;gap:28px;align-items:center;justify-content:center}.phone{width:188px;height:388px;border-radius:34px;padding:8px}
+.pscreen{height:100%;border-radius:27px;padding:22px 16px;background:linear-gradient(160deg,#2c3e50,#0f1418 60%,#1d2b1a)}
+.ptime{color:#fff;font-size:34px;font-weight:300;text-align:center;margin:20px 0 30px}.papps{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.papps i{aspect-ratio:1;border-radius:10px;background:rgba(255,255,255,.18)}.tools{display:flex;flex-direction:column;gap:8px}
+.soon{height:100%;display:grid;place-content:center;justify-items:center;text-align:center;gap:10px;max-width:420px;margin:auto}
+.soonic{font-size:34px;width:72px;height:72px;display:grid;place-items:center;border-radius:20px}.chip{font-size:11.5px;padding:4px 10px;border-radius:99px}
+/* capture pill */
+.pill{position:absolute;left:50%;top:14px;z-index:20;display:flex;align-items:center;gap:10px;padding:8px 16px 8px 10px;border-radius:99px;font-size:13px;font-weight:600;
+ transform:translate(-50%,-70px) scale(.9);opacity:0;transition:transform .5s cubic-bezier(.34,1.25,.64,1),opacity .2s;cursor:pointer}
+.pill.show{transform:translate(-50%,0) scale(1);opacity:1}.pill kbd{font-size:11px}
+.pill .pd{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px}
+/* palette */
+.palette{position:absolute;inset:0;z-index:30;display:grid;justify-items:center;align-items:start;padding-top:90px;opacity:0;pointer-events:none;transition:opacity .18s}
+.palette.open{opacity:1;pointer-events:auto}.palbox{width:460px;transform:translateY(-8px) scale(.97);transition:transform .35s cubic-bezier(.23,1,.32,1);overflow:hidden}
+.palette.open .palbox{transform:none}.palbox input{width:100%;padding:16px 18px;font:inherit;font-size:15px;background:none;border:0;outline:0;color:inherit}
+.pallist{max-height:300px;overflow:auto;padding:6px}.pi{display:flex;width:100%;align-items:center;gap:12px;padding:9px 12px;border-radius:9px;text-align:left}
+.pi small{margin-left:auto;font-size:11px;opacity:.55}.pi.sel,.pi:hover{background:rgba(255,255,255,.07)}
+.kbdhint{font-size:11px;padding:2px 6px;border-radius:5px;margin-left:auto}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.15s!important;transition-delay:0s!important}
+ .page,.page.show,.pill,.pill.show,.palbox{transform:none!important;filter:none!important}.pill{transform:translate(-50%,0)!important}}
+
+:root{--ink:#F5F5F7;--dim:rgba(235,235,245,.6);--acc:#C8F250;--on:#12150A;--sep:rgba(255,255,255,.08)}
+body{background:radial-gradient(1200px 700px at 20% 10%,#2b3a1f,transparent 60%),radial-gradient(900px 700px at 90% 90%,#1b2638,transparent 60%),#0b0c0e;color:var(--ink);
+ font-family:"Segoe UI Variable Display","Segoe UI",system-ui}
+.win{border-radius:14px;grid-template:1fr/228px 1fr;background:rgba(22,23,26,.55);backdrop-filter:blur(40px) saturate(160%);border:1px solid rgba(255,255,255,.09);
+ box-shadow:0 40px 100px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06)}
+.title{position:absolute;inset:0 0 auto 228px;z-index:5;background:linear-gradient(rgba(28,29,33,.75),rgba(28,29,33,0));backdrop-filter:blur(12px);-webkit-mask:linear-gradient(#000 70%,transparent)}
+.title .logo,.title b{display:none}.search{display:none}
+.nav{padding:14px 10px;background:rgba(255,255,255,.035);border-right:1px solid var(--sep)}
+.navhead{display:flex;align-items:center;gap:9px;padding:4px 8px 10px;font-weight:600}.navhead i{width:22px;height:22px;border-radius:7px;background:linear-gradient(145deg,#d9ff7a,#8fbf1f);box-shadow:0 2px 8px rgba(200,242,80,.35)}
+.navsearch{display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;margin-bottom:6px;border-radius:8px;background:rgba(255,255,255,.06);color:var(--dim);font-size:12.5px}
+.navsearch:hover{background:rgba(255,255,255,.09)}.kbdhint{background:rgba(255,255,255,.08)}
+.ngroup{font-size:11px;font-weight:600;color:rgba(235,235,245,.38);padding:12px 10px 4px;display:flex;align-items:center;cursor:pointer}
+.ngroup::after{content:"⌄";margin-left:auto;opacity:0;transition:opacity .2s}.nav:hover .ngroup::after{opacity:.6}
+.nitem{padding:6px 10px;border-radius:7px;color:rgba(245,245,247,.86);font-size:13.5px}.nitem:hover{background:rgba(255,255,255,.04)}
+.nitem .ic{width:22px;height:22px;display:grid;place-items:center;border-radius:6px;background:rgba(255,255,255,.07);font-size:12px}
+.nitem.active .ic{background:var(--acc);color:var(--on)}.ind{background:rgba(255,255,255,.10);border-radius:7px}
+.badge.new{background:var(--acc);color:var(--on)}.badge.soon{color:rgba(235,235,245,.35);padding:0}
+.sub,.m,.k,small,.event{color:var(--dim)}.k{text-transform:none;letter-spacing:0;font-size:12px;font-weight:600}
+.page{padding:44px 34px 28px}h1{font-size:30px;font-weight:700;letter-spacing:-.025em}
+.card,.li{background:rgba(255,255,255,.05);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}.card:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.25)}
+.list{gap:0;background:rgba(255,255,255,.05);border-radius:14px;overflow:hidden}.list .li{background:none;border-radius:0;box-shadow:none;border-bottom:1px solid var(--sep)}.list .li:last-child{border:0}.list .li:hover{background:rgba(255,255,255,.03)}
+.hero{background:linear-gradient(135deg,rgba(200,242,80,.16),rgba(255,255,255,.04) 55%)}.pulse{background:#34C759}
+.drop{border:1.5px dashed rgba(255,255,255,.18);background:none;box-shadow:none}.drop:hover,.drop.over{border-color:var(--acc);background:rgba(200,242,80,.05)}
+.event a{color:var(--acc)}.btn{background:rgba(255,255,255,.1);border-radius:99px;font-weight:500}.btn:hover{background:rgba(255,255,255,.15)}.btn.primary{background:var(--acc);color:var(--on);font-weight:600}
+.dot{background:#34C759}.dot.off{background:rgba(255,255,255,.25)}.fi{background:rgba(255,255,255,.08)}
+.bar{background:rgba(255,255,255,.1)}.bar i{background:var(--acc)}.bar .live{background:linear-gradient(90deg,var(--acc),#fff,var(--acc))}
+.track{background:rgba(120,120,128,.36)}.sw input:checked+.track{background:#34C759}.knob{box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.arrange{border-radius:18px;background:rgba(0,0,0,.25);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+.mon{border-radius:12px;background:linear-gradient(160deg,#3a4f8a,#1d2540);box-shadow:0 0 0 1px rgba(255,255,255,.15),0 10px 24px rgba(0,0,0,.35);color:#fff}
+.peer{background:linear-gradient(160deg,#6b8a2a,#26330f)}.peer.grab{box-shadow:0 0 0 1px rgba(255,255,255,.3),0 24px 50px rgba(0,0,0,.5)}.mon small{color:rgba(255,255,255,.7)}
+.edge{background:#fff;box-shadow:0 0 14px 2px rgba(200,242,80,.9),0 0 34px 6px rgba(200,242,80,.4)}
+kbd{background:rgba(255,255,255,.1);color:var(--ink)}.phone{background:#111;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 30px 60px rgba(0,0,0,.5)}
+.soonic{background:rgba(255,255,255,.07);backdrop-filter:blur(10px)}.chip{background:rgba(255,255,255,.07);color:var(--dim)}
+.pill{background:rgba(30,31,34,.6);backdrop-filter:blur(30px) saturate(180%);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 16px 40px rgba(0,0,0,.4)}
+.pill .pd{background:var(--acc);color:var(--on)}.pill kbd{background:rgba(255,255,255,.12)}
+.pill:not(.show){filter:blur(8px)}.pill{transition:transform .5s cubic-bezier(.34,1.25,.64,1),opacity .2s,filter .3s}
+.palette{background:rgba(0,0,0,.25);backdrop-filter:blur(2px)}.palbox{background:rgba(40,41,45,.7);backdrop-filter:blur(40px) saturate(180%);border-radius:16px;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 30px 80px rgba(0,0,0,.5)}
+.palbox input{border-bottom:1px solid var(--sep)}
+@media (prefers-reduced-transparency:reduce){.win,.pill,.palbox{backdrop-filter:none;background:#1c1d20}}
+</style></head><body>
+<div class="win"><div class="title"><span class="logo"></span><b>SyncPad</b><span class="crumb"></span><button class="search" data-palette>Search or jump to… <span class="kbdhint">Ctrl K</span></button><span class="wc"><i>—</i><i>▢</i><i>✕</i></span></div><nav class="nav"><div class="navhead"><i></i>SyncPad</div>
+<button class="navsearch" data-palette>⌕ Search <span class="kbdhint">Ctrl K</span></button><div class="ind"></div><div class="ngroup">Connect</div>
+<button class="nitem" data-page="home" title="Overview"><span class="ic">◎</span><span class="lab">Overview</span></button>
+<button class="nitem" data-page="phones" title="Phones"><span class="ic">▯</span><span class="lab">Phones</span></button>
+<button class="nitem" data-page="laptops" title="Laptops"><span class="ic">▭</span><span class="lab">Laptops</span><span class="badge new">new</span></button>
+<div class="ngroup">Transfer</div>
+<button class="nitem" data-page="files" title="Files"><span class="ic">⇅</span><span class="lab">Files</span></button>
+<button class="nitem" data-page="clip" title="Clipboard"><span class="ic">❐</span><span class="lab">Clipboard</span><span class="badge soon">soon</span></button>
+<div class="ngroup">Control</div>
+<button class="nitem" data-page="screen" title="Phone screen"><span class="ic">▣</span><span class="lab">Phone screen</span></button>
+<button class="nitem" data-page="remote" title="Remote window"><span class="ic">⧉</span><span class="lab">Remote window</span><span class="badge soon">soon</span></button>
+<button class="nitem" data-page="pcontrol" title="Phone control"><span class="ic">✥</span><span class="lab">Phone control</span><span class="badge soon">soon</span></button>
+<button class="nitem" data-page="p2p" title="Phone to phone"><span class="ic">⇄</span><span class="lab">Phone to phone</span><span class="badge soon">soon</span></button>
+<div class="ngroup">General</div><button class="nitem" data-page="settings" title="Settings"><span class="ic">⚙</span><span class="lab">Settings</span></button></nav>
+<main class="stage">
+<section class="page" data-page="home">
+ <header class="ph"><h1>Connected</h1><p class="sub">Pixel 8 over Wi-Fi · 4 ms · Work-laptop linked</p></header>
+ <div class="grid">
+  <div class="card hero"><div class="pulse"></div><div><div class="k">Phone</div><div class="v">Pixel 8</div><div class="m">Wi-Fi · 4 ms · Battery 82%</div></div><button class="btn">Disconnect</button></div>
+  <div class="card"><div class="k">Laptop link</div><div class="v">Work-laptop</div><div class="m">Right edge · cursor shared</div></div>
+  <div class="card"><div class="k">Last file</div><div class="v">IMG_2041.jpg</div><div class="m">3.2 MB · received 2 min ago</div></div>
+  <div class="card drop" data-drop><div class="v">Drop files here</div><div class="m">or click to choose · sends to Pixel 8</div></div>
+ </div>
+ <div class="event">SyncPad 0.8.0 is out. <a href="#">Get it</a></div>
+</section>
+
+<section class="page" data-page="phones">
+ <header class="ph"><h1>Phones</h1><p class="sub">Paired devices and pairing</p></header>
+ <div class="split">
+  <div class="card qrcard"><div class="qr" aria-label="Pairing QR code"></div><div class="m">Scan with the SyncPad app</div>
+   <div class="row"><button class="btn primary">Pair over USB</button><button class="btn">Copy link</button></div></div>
+  <div class="list">
+   <div class="li on"><span class="dot"></span><div><b>Pixel 8</b><small>Connected · Wi-Fi</small></div><button class="btn sm">Forget</button></div>
+   <div class="li"><span class="dot off"></span><div><b>Galaxy Tab S9</b><small>Last seen yesterday</small></div><button class="btn sm">Forget</button></div>
+  </div>
+ </div>
+</section>
+
+<section class="page" data-page="laptops">
+ <header class="ph"><h1>Laptops</h1><p class="sub">Drag screens to match your desk. The shared edge glows.</p></header>
+ <div class="arrange" id="arrange">
+  <div class="mon me" data-x="0" data-y="0" style="--w:220px;--h:138px"><span>This laptop</span><small>2560×1600</small></div>
+  <div class="mon peer" data-x="1" data-y="0" style="--w:190px;--h:120px"><span>Work-laptop</span><small>1920×1200 · 6 ms</small></div>
+  <div class="edge" id="edge"></div>
+ </div>
+ <div class="row lap">
+  <div class="card pair6"><div class="k">Pair a laptop</div><div class="code">482 913</div><div class="m">Type this code on the other laptop · expires in 2:00</div></div>
+  <div class="card"><div class="k">Release shortcut</div><div class="v"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd></div><button class="btn" id="simcap">Preview crossing</button></div>
+ </div>
+</section>
+
+<section class="page" data-page="files">
+ <header class="ph"><h1>Files</h1><p class="sub">Transfers and phone storage</p></header>
+ <div class="list">
+  <div class="li"><span class="fi">↓</span><div><b>IMG_2041.jpg</b><small>3.2 MB · from Pixel 8</small><i class="bar"><i style="width:100%"></i></i></div><button class="btn sm">Open</button></div>
+  <div class="li"><span class="fi">↑</span><div><b>Report-Q4.pdf</b><small>Sending · 61%</small><i class="bar"><i class="live" style="width:61%"></i></i></div><button class="btn sm">Cancel</button></div>
+  <div class="li"><span class="fi">↓</span><div><b>notes.txt</b><small>Waiting for the phone</small><i class="bar"><i style="width:0"></i></i></div><button class="btn sm">Remove</button></div>
+ </div>
+ <div class="row"><button class="btn primary">Save to laptop</button><button class="btn">Open received files</button></div>
+</section>
+
+<section class="page" data-page="screen">
+ <header class="ph"><h1>Phone screen</h1><p class="sub">Hardware H.264 · 60 fps · 9 ms</p></header>
+ <div class="screenwrap"><div class="phone"><div class="pscreen"><div class="ptime">9:41</div><div class="papps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div>
+  <div class="tools"><button class="btn">Full screen</button><button class="btn">Type</button><button class="btn">Hide bars</button><button class="btn">Rotate</button></div></div>
+</section>
+
+<section class="page" data-page="clip"><div class="soon"><div class="soonic">❐</div>
+<h2>Clipboard history</h2><p>Everything you copied on any device, searchable, with pin and send-to.</p><span class="chip">Planned · slot reserved in navigation</span></div></section>
+<section class="page" data-page="remote"><div class="soon"><div class="soonic">⧉</div>
+<h2>Remote window</h2><p>View and drive a single window from the linked laptop, without sharing the whole desktop.</p><span class="chip">Planned · slot reserved in navigation</span></div></section>
+<section class="page" data-page="pcontrol"><div class="soon"><div class="soonic">✥</div>
+<h2>Phone control</h2><p>Mouse and keyboard on the phone through the laptop link.</p><span class="chip">Planned · slot reserved in navigation</span></div></section>
+<section class="page" data-page="p2p"><div class="soon"><div class="soonic">⇄</div>
+<h2>Phone to phone</h2><p>Move files and clipboard between two paired phones.</p><span class="chip">Planned · slot reserved in navigation</span></div></section>
+
+<section class="page" data-page="settings">
+ <header class="ph"><h1>Settings</h1><p class="sub">SyncPad 0.7.0 · up to date</p></header>
+ <div class="list settings">
+  <label class="li sw"><div><b>Keep the USB link ready</b></div><input type="checkbox" checked><span class="track"><span class="knob"></span></span></label><label class="li sw"><div><b>Send copied text to the phone</b></div><input type="checkbox" checked><span class="track"><span class="knob"></span></span></label><label class="li sw"><div><b>Reachable from other networks</b></div><input type="checkbox" checked><span class="track"><span class="knob"></span></span></label><label class="li sw"><div><b>Lock screen and admin windows</b></div><input type="checkbox" ><span class="track"><span class="knob"></span></span></label><label class="li sw"><div><b>Check for updates automatically</b></div><input type="checkbox" checked><span class="track"><span class="knob"></span></span></label><label class="li sw"><div><b>Start with Windows</b></div><input type="checkbox" checked><span class="track"><span class="knob"></span></span></label>
+  <div class="li"><div><b>Internet speed</b><small>Ping 18 ms · 94 Mbps</small></div><button class="btn sm">Test</button></div>
+ </div>
+</section>
+</main><div class="pill" id="pill" role="status"><span class="pd">▭</span>Controlling Work-laptop<kbd>Ctrl Alt Space</kbd> to return</div>
+<div class="palette" id="palette"><div class="palbox"><input id="palin" placeholder="Jump to a section, device, or setting…" aria-label="Search"><div class="pallist" id="pallist"></div></div></div></div>
+<script>
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Apple-style spring: damping ratio + response (s). Interruptible: retargets from live value+velocity.
+class Spring{constructor(v,d=1,r=.35,cb){this.v=v;this.t=v;this.vel=0;this.d=d;this.r=r;this.cb=cb;this.raf=0}
+ to(t,o={}){this.t=t;if(o.velocity!=null)this.vel=o.velocity;if(RM||document.hidden){this.v=t;this.vel=0;this.cb(t);return}
+  if(!this.raf){let last=performance.now();const k=(2*Math.PI/this.r)**2,c=4*Math.PI*this.d/this.r;
+  const step=n=>{let dt=Math.min(.032,(n-last)/1000);last=n;
+   this.vel+=(-k*(this.v-this.t)-c*this.vel)*dt;this.v+=this.vel*dt;this.cb(this.v);
+   if(Math.abs(this.vel)<.05&&Math.abs(this.v-this.t)<.05){this.v=this.t;this.vel=0;this.cb(this.v);this.raf=0}else this.raf=requestAnimationFrame(step)};
+  this.raf=requestAnimationFrame(step)}}set(v){this.v=this.t=v;this.vel=0;this.cb(v)}}
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+
+// nav + indicator
+const ind=$('.ind'),items=$$('.nitem');let cur='home';
+const iy=new Spring(0,1,.32,v=>ind&&ind.style.setProperty('--y',v+'px'));
+const ih=new Spring(36,1,.32,v=>ind&&ind.style.setProperty('--h',v+'px'));
+const ix=new Spring(0,1,.32,v=>ind&&ind.style.setProperty('--x',v+'px'));
+const iw=new Spring(80,1,.32,v=>ind&&ind.style.setProperty('--w',v+'px'));
+function go(id,first){const el=items.find(b=>b.dataset.page===id)||$(`[data-page="${id}"].more-target`);
+ items.forEach(b=>b.classList.toggle('active',b.dataset.page===id));
+ const pages=$$('.page'),idx=p=>NAVORDER.indexOf(p),dir=idx(id)>=idx(cur)?1:-1;
+ pages.forEach(p=>{const on=p.dataset.page===id;p.style.setProperty('--dir',dir);p.classList.toggle('show',on);p.setAttribute('aria-hidden',!on)});
+ cur=id;const b=items.find(b=>b.dataset.page===id&&b.offsetParent);if(b&&ind){const r=b.getBoundingClientRect(),p=ind.parentElement.getBoundingClientRect();
+  const f=first?'set':'to';iy[f](r.top-p.top+ind.parentElement.scrollTop);ih[f](r.height);ix[f](r.left-p.left);iw[f](r.width)}
+ const mbt=$('#morebtn');mbt&&mbt.classList.toggle('active',!b);
+ if(id==='laptops')layout(true)}
+const NAVORDER=items.map(b=>b.dataset.page);
+items.forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();palette(true)}
+ if(e.key==='Escape'){palette(false);more(false)}});
+
+// command palette (scales to any number of sections)
+const pal=$('#palette'),pin=$('#palin'),pl=$('#pallist');
+function palette(on){pal.classList.toggle('open',on);if(on){pin.value='';fill('');setTimeout(()=>pin.focus(),20)}}
+function fill(q){pl.innerHTML='';NAVITEMS.filter(n=>n[1].toLowerCase().includes(q.toLowerCase())).forEach((n,i)=>{const d=document.createElement('button');
+ d.className='pi'+(i?'':' sel');d.innerHTML=`<span class="ic">${n[2]}</span>${n[1]}<small>${n[3]}</small>`;d.onclick=()=>{palette(false);go(n[0])};pl.append(d)})}
+pin&&pin.addEventListener('input',()=>fill(pin.value));
+pin&&pin.addEventListener('keydown',e=>{if(e.key==='Enter'){const s=$('.pi.sel',pl);s&&s.click()}});
+pal&&pal.addEventListener('click',e=>{if(e.target===pal)palette(false)});
+$$('[data-palette]').forEach(b=>b.onclick=()=>palette(true));
+const NAVITEMS=items.map(b=>[b.dataset.page,b.title,($('.ic',b)?.textContent||'⚙'),b.closest('[data-group]')?.dataset.group||'Go to']);
+// overflow "More" (used by top-nav direction)
+const mb=$('#morebtn'),mm=$('#moremenu');function more(on){mm&&mm.classList.toggle('open',on??!mm.classList.contains('open'))}
+mb&&(mb.onclick=()=>more());mm&&mm.addEventListener('click',e=>{const b=e.target.closest('[data-goto]');if(b){more(false);go(b.dataset.goto)}});
+
+// monitor arrangement: 1:1 drag with grab offset, X/Y springs, snap to edges, edge glow
+const A=$('#arrange'),me=$('.mon.me'),peer=$('.mon.peer'),edge=$('#edge');
+let pos={x:0,y:0};const px=new Spring(0,1,.4,v=>{pos.x=v;place()}),py=new Spring(0,1,.4,v=>{pos.y=v;place()});
+function dims(el){return{w:parseFloat(getComputedStyle(el).getPropertyValue('--w')),h:parseFloat(getComputedStyle(el).getPropertyValue('--h'))}}
+let anchor={x:0,y:0};const ax=new Spring(0,1,.45,v=>{anchor.x=v;place()}),ay=new Spring(0,1,.45,v=>{anchor.y=v;place()});
+function base(){const a=A.getBoundingClientRect(),m=dims(me),p=dims(peer);return{cx:a.width/2-(Math.min(0,anchor.x)+Math.max(m.w,anchor.x+p.w))/2,cy:a.height/2-(Math.min(0,anchor.y)+Math.max(m.h,anchor.y+p.h))/2}}
+function center(k,first){first?(ax.set(k.x),ay.set(k.y)):(ax.to(k.x),ay.to(k.y))}
+function place(){const b=base();me.style.transform=`translate(${b.cx}px,${b.cy}px)`;peer.style.transform=`translate(${b.cx+pos.x}px,${b.cy+pos.y}px)`;glow()}
+function snaps(){const m=dims(me),p=dims(peer),r=[];
+ for(const y of[0,(m.h-p.h)/2,m.h-p.h])r.push({x:m.w+6,y,side:'right'},{x:-p.w-6,y,side:'left'});
+ for(const x of[0,(m.w-p.w)/2,m.w-p.w])r.push({x,y:-p.h-6,side:'top'},{x,y:m.h+6,side:'bottom'});return r}
+let side='right';
+function glow(){const b=base(),m=dims(me),p=dims(peer);let s=null,d=1e9;for(const k of snaps()){const dd=Math.hypot(k.x-pos.x,k.y-pos.y);if(dd<d){d=dd;s=k}}
+ const near=d<70;edge.classList.toggle('on',near);if(!near)return;side=s.side;
+ if(s.side==='right'||s.side==='left'){const top=Math.max(0,pos.y),bot=Math.min(m.h,pos.y+p.h);
+  Object.assign(edge.style,{left:b.cx+(s.side==='right'?m.w:0)-2+'px',top:b.cy+top+'px',width:'4px',height:Math.max(0,bot-top)+'px'})}
+ else{const l=Math.max(0,pos.x),r=Math.min(m.w,pos.x+p.w);Object.assign(edge.style,{top:b.cy+(s.side==='bottom'?m.h:0)-2+'px',left:b.cx+l+'px',height:'4px',width:Math.max(0,r-l)+'px'})}}
+function layout(first){const s=snaps().find(k=>k.side===side)||snaps()[0];first?(px.set(s.x),py.set(s.y)):(px.to(s.x),py.to(s.y));center(s,first)}
+if(peer){let drag=null,hist=[];
+ peer.addEventListener('pointerdown',e=>{peer.setPointerCapture(e.pointerId);peer.classList.add('grab');drag={ox:e.clientX-pos.x,oy:e.clientY-pos.y};hist=[[e.clientX,e.clientY,e.timeStamp]];
+  px.to(px.v);py.to(py.v)});
+ peer.addEventListener('pointermove',e=>{if(!drag)return;hist.push([e.clientX,e.clientY,e.timeStamp]);hist=hist.slice(-5);
+  px.set(e.clientX-drag.ox);py.set(e.clientY-drag.oy)});
+ const up=e=>{if(!drag)return;drag=null;peer.classList.remove('grab');const a=hist[0],z=hist[hist.length-1],dt=Math.max(1,z[2]-a[2])/1000;
+  const vx=(z[0]-a[0])/dt,vy=(z[1]-a[1])/dt,proj=v=>(v/1000)*.99/(1-.99);
+  const tx=pos.x+proj(vx),ty=pos.y+proj(vy);let best=null,d=1e9;for(const k of snaps()){const dd=Math.hypot(k.x-tx,k.y-ty);if(dd<d){d=dd;best=k}}
+  side=best.side;const sp=Math.hypot(vx,vy)>400;px.d=py.d=sp?.8:1;px.to(best.x,{velocity:vx});py.to(best.y,{velocity:vy});center(best)};
+ peer.addEventListener('pointerup',up);peer.addEventListener('pointercancel',up);addEventListener('resize',()=>layout(true))}
+
+// capture pill
+const pill=$('#pill');$('#simcap')&&($('#simcap').onclick=()=>{pill.classList.add('show');clearTimeout(pill._t);pill._t=setTimeout(()=>pill.classList.remove('show'),3200)});
+pill&&pill.addEventListener('click',()=>pill.classList.remove('show'));
+// press feedback on pointer-down is pure CSS (:active). Drop zone hover:
+$$('[data-drop]').forEach(d=>{d.addEventListener('dragover',e=>{e.preventDefault();d.classList.add('over')});d.addEventListener('dragleave',()=>d.classList.remove('over'))});
+go('home',true);
+</script></body></html>

@@ -1,0 +1,1284 @@
+"""The SyncPad window as a WebView2 page (Direction C), with the tray icon.
+
+The page lives in syncpad/webui. Python keeps everything it did before; the
+page asks through `Api` (window.pywebview.api) and hears back through one
+batched call, SP.recv([...events]), made from the pump thread.
+
+The window is made only when it is opened from the tray, and destroyed when it
+is closed, so SyncPad in the tray costs no WebView2 process. Native overlays
+(capture pill, edge glow, the "press the shortcut" card) stay Tk windows, run
+on their own thread (see OverlayThread).
+
+If WebView2 or pywebview is missing, or settings["ui"] == "classic", the old
+tkinter window (ui.App) is used instead: see choose_app().
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import queue
+import sys
+import threading
+import time
+import winreg
+from pathlib import Path
+
+import segno
+
+from . import __version__
+from .config import local_ips
+from .fsapi import RUNNABLE
+from .layout import Arrangement, Laptop, Monitor
+from .linkui import CONNECTED, CONTROL, OFFLINE, LinkEvent, NullBackend, PeerInfo
+from .ui import autostart_enabled, icon_image, set_autostart, size_text
+from .update import SITE, Updater, tidy
+
+def webui_dir() -> Path:
+    """Where index.html is: next to this file from source, syncpad/webui inside a PyInstaller bundle."""
+    base = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and base:
+        return Path(base).resolve() / "syncpad" / "webui"
+    return Path(__file__).resolve().parent / "webui"
+
+
+WEBUI = webui_dir()
+
+
+def page_url() -> str:
+    """A proper file:/// URL (spaces become %20). Handing pywebview a bare path made it guess, and Edge showed
+    ERR_FILE_NOT_FOUND; an absolute file URI is loaded as is."""
+    return (WEBUI / "index.html").resolve().as_uri()
+EDGE_CLIENT = r"SOFTWARE\{}Microsoft\EdgeUpdate\Clients\{{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}}"
+W, H, MIN_W, MIN_H = 1040, 700, 760, 560
+DEFAULT_MON = Monitor("main", 0, 0, 1920, 1080, 96, True)
+
+
+def log(msg):
+    try:
+        p = Path(os.environ.get("LOCALAPPDATA", ".")) / "SyncPad" / "window.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+# ================================================================ choosing a window
+def webview2_version() -> str | None:
+    """The installed WebView2 Runtime's version, or None. Same check Microsoft documents for installers."""
+    for hive, wow in ((winreg.HKEY_LOCAL_MACHINE, "WOW6432Node\\"), (winreg.HKEY_LOCAL_MACHINE, ""), (winreg.HKEY_CURRENT_USER, "")):
+        try:
+            with winreg.OpenKey(hive, EDGE_CLIENT.format(wow)) as k:
+                v = str(winreg.QueryValueEx(k, "pv")[0])
+                if v and v != "0.0.0.0":
+                    return v
+        except OSError:
+            pass
+    return None
+
+
+def web_available() -> bool:
+    if not (WEBUI / "index.html").exists() or not webview2_version():
+        return False
+    try:
+        import webview  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def choose_app(config, server, usb, hidden=False):
+    """The new window when it can run, the classic one otherwise or when chosen in Settings."""
+    if config.settings.get("ui", "web") != "classic" and web_available():
+        return WebApp(config, server, usb, hidden=hidden)
+    from .ui import App
+    return App(config, server, usb, hidden=hidden)
+
+
+# ================================================================ helpers
+def qr_svg(link: str) -> str:
+    qr = segno.make(link, error="l", micro=False)
+    import io
+    b = io.BytesIO()
+    qr.save(b, kind="svg", scale=1, border=0, dark="#0E0F0C", light=None, xmldecl=False, svgns=True, nl=False)
+    return "data:image/svg+xml;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def mon_dict(m: Monitor) -> dict:
+    return {"id": m.id, "x": m.x, "y": m.y, "w": m.w, "h": m.h, "dpi": m.dpi, "primary": m.primary, "label": m.label()}
+
+
+def peer_dict(p: PeerInfo) -> dict:
+    return {"id": p.id, "name": p.name, "host": p.host, "status": p.status, "paired": p.paired, "rtt": p.rtt_ms,
+            "perms": dict(p.perms), "monitors": [mon_dict(m) for m in p.monitors]}
+
+
+def arr_dict(arr: Arrangement) -> list:
+    """Every laptop with its monitors' rectangles on the shared plane, inches."""
+    out = []
+    for l in arr.laptops:
+        out.append({"id": l.id, "name": l.name, "local": l.local, "ox": l.ox, "oy": l.oy,
+                    "rects": [dict(mon_dict(m), r=l.rect(m)) for m in l.monitors]})
+    return out
+
+
+# ================================================================ native overlays
+class OverlayThread:
+    """A hidden Tk root on its own thread, for overlay.py's click-through windows and the recording card."""
+
+    def __init__(self):
+        self.q: queue.Queue = queue.Queue()
+        self.root = None
+        self.overlays = None
+        self.notice = None
+        self._started = False
+
+    def call(self, fn):
+        """Runs fn(self) on the Tk thread."""
+        if not self._started:
+            self._started = True
+            threading.Thread(target=self._run, daemon=True, name="syncpad-overlays").start()
+        self.q.put(fn)
+
+    def _run(self):
+        import tkinter as tk
+        from .overlay import Overlays
+        self.root = tk.Tk()
+        self.root.withdraw()
+        k = self.root.winfo_fpixels("1i") / 96
+        self.overlays = Overlays(self.root, k)
+        self.k = k
+
+        def pump():
+            try:
+                while True:
+                    fn = self.q.get_nowait()
+                    if fn is None:
+                        self.overlays.close()
+                        self.root.destroy()
+                        return
+                    try:
+                        fn(self)
+                    except Exception:
+                        pass
+            except queue.Empty:
+                pass
+            self.root.after(30, pump)
+        self.root.after(0, pump)
+        self.root.mainloop()
+
+    def recording(self, on):
+        def go(o):
+            import ctypes
+            import tkinter as tk
+            if o.notice:
+                o.notice.destroy()
+                o.notice = None
+            if not on:
+                return
+            s = lambda n: round(n * o.k)
+            n = o.notice = tk.Toplevel(o.root)
+            n.overrideredirect(True)
+            n.attributes("-topmost", True)
+            n.configure(bg="#0C0C0A")
+            w, h = s(420), s(104)
+            n.geometry(f"{w}x{h}+{(n.winfo_screenwidth() - w) // 2}+{s(60)}")
+            tk.Frame(n, bg="#C8F250").place(x=0, y=0, width=s(6), relheight=1)
+            tk.Label(n, text="Press the shortcut now", font=("Segoe UI Semibold", 16), fg="#F2EFE6", bg="#0C0C0A").place(x=s(28), y=s(18))
+            tk.Label(n, text="SyncPad on your phone is recording one key combination.", font=("Segoe UI", 10),
+                     fg="#B5B0A3", bg="#0C0C0A").place(x=s(28), y=s(60))
+            try:
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(int(n.frame(), 16), 33, ctypes.byref(ctypes.c_int(2)), 4)
+            except (OSError, ValueError):
+                pass
+        self.call(go)
+
+    def stop(self):
+        if self._started:
+            self.q.put(None)
+
+
+# ================================================================ the bridge
+class Api:
+    """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
+
+    def __init__(self, app: "WebApp"):
+        self._app = app
+
+    # ---- start
+    def init(self):
+        return self._app.snapshot()
+
+    def ready(self):
+        """The page has its state and theme: only now does the window appear (no blank or error page is ever shown)."""
+        a = self._app
+        a.page_ready = True
+        log("page ready")
+        w = a.window
+        if w:
+            a.title_colors(a.dark)
+            if a.maximized:
+                w.maximize()
+            w.show()
+            a.raise_window()
+        return True
+
+    # ---- window
+    def minimize(self):
+        w = self._app.window
+        w and w.minimize()
+
+    def toggle_max(self):
+        a = self._app
+        if a.window:
+            if a.maximized:
+                a.window.restore()
+            else:
+                a.window.maximize()
+            a.maximized = not a.maximized
+            a.config.settings["zoomed"] = a.maximized
+            a.config.save()
+        return a.maximized
+
+    def close(self):
+        self._app.close_window()
+
+    def quit(self):
+        self._app.q.put("quit")
+
+    # ---- settings
+    def set_setting(self, key, value):
+        return self._app.set_setting(str(key), value)
+
+    def set_theme(self, pref):
+        if pref in ("light", "dark", "system"):
+            self._app.config.settings["theme"] = pref
+            self._app.config.save()
+        return pref
+
+    def theme_applied(self, dark):
+        """The page painted light or dark (also when Windows switched and the preference is "system")."""
+        self._app.dark = bool(dark)
+        self._app.title_colors(bool(dark))
+        return True
+
+    def answer_file(self, ask_id, accept):
+        """The Accept / Decline prompt for a file another laptop offers."""
+        return self._app.answer_file(str(ask_id), bool(accept))
+
+    def open_window(self, peer_id):
+        return self.link_open_window(peer_id)
+
+    # ---- phones and files
+    def choose_files(self):
+        import webview
+        w = self._app.window
+        if not w:
+            return []
+        paths = w.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True) or []
+        self._app.send(list(paths))
+        return len(paths)
+
+    def send_paths(self, paths):
+        self._app.send([str(p) for p in paths or []])
+
+    def set_drop_target(self, target):
+        self._app.drop_target = str(target or "send")
+
+    def open_transfer(self, tid):
+        t = self._app.transfer(tid)
+        if t and t.path:
+            self._app.open_path(t.path)
+
+    def remove_transfer(self, tid):
+        t = self._app.transfer(tid)
+        if t and t.state == "waiting":
+            self._app.server.withdraw(t)
+            self._app.dirty.add("transfers")
+
+    def open_folder(self):
+        os.startfile(self._app.server.save_dir())
+
+    def pair_usb(self):
+        a = self._app
+        ok = a.usb.pair(a.config.pair_link(a.server.port))
+        a.say("Tap Pair on the phone" if ok else "Install the SyncPad app on the phone first")
+        a.dirty.add("status")
+
+    def copy_link(self):
+        a = self._app
+        from . import winclip
+        if winclip.set_text(a.config.pair_link(a.server.port)):
+            if a.server.clip:
+                a.server.clip.seq = winclip.sequence()       # our own link must not be synced to the phone
+            a.say("Link copied. Treat it like a password.")
+        else:
+            a.say("Could not reach the clipboard. Try again.")
+
+    def forget_device(self, did):
+        self._app.forget(str(did))
+
+    def speed_test(self):
+        self._app.speed_test()
+
+    def version_click(self):
+        self._app.version_click()
+
+    def update_now(self):
+        self._app.update_now()
+
+    def update_later(self):
+        self._app.offered = self._app.updater.latest
+
+    def event_click(self):
+        self._app.event_click()
+
+    def open_site(self):
+        os.startfile(SITE)
+
+    # ---- phone storage
+    def phone_list(self, path=""):
+        self._app.phone_job("list", path)
+
+    def phone_open(self, path, name, size=-1):
+        self._app.phone_job("open", path, name, size)
+
+    def phone_save(self, items):
+        for i in items or []:
+            self._app.phone_job("save", i.get("path"), i.get("name"), i.get("size", -1))
+
+    def phone_explorer(self):
+        self._app.phone_job("explorer")
+
+    # ---- laptops (LinkBackend)
+    def link_discover(self):
+        self._app.link.discover()
+
+    def link_stop_discover(self):
+        self._app.link.stop_discover()
+
+    def link_start_pair(self, peer_id):
+        return self._app.link.start_pair(str(peer_id))
+
+    def link_cancel_pair(self, peer_id):
+        self._app.link.cancel_pair(str(peer_id))
+
+    def link_confirm_pair(self, peer_id, accept, perms=None):
+        a = self._app
+        a.link.confirm_pair(str(peer_id), bool(accept), perms if accept else None)
+        a.say("Pairing allowed" if accept else "Declined")
+
+    def link_connect(self, peer_id):
+        self._app.link.connect(str(peer_id))
+
+    def link_release(self):
+        self._app.link.release()
+
+    def link_disconnect(self, peer_id=None):
+        self._app.link.disconnect(peer_id)
+
+    def link_forget(self, peer_id):
+        self._app.link.forget(str(peer_id))
+
+    def link_set_perms(self, peer_id, perms):
+        a = self._app
+        a.link.set_perms(str(peer_id), dict(perms))
+        p = a.peers.get(peer_id)
+        if p:
+            p.perms = dict(perms)
+
+    def link_open_window(self, peer_id):
+        """Remote window mode: the backend opens a native viewer of that laptop (LinkBackend.open_window)."""
+        a = self._app
+        fn = getattr(a.link, "open_window", None)
+        if fn is None:
+            a.say("Remote window needs the newer link backend", "warn")
+            return False
+        try:
+            fn(str(peer_id))
+        except Exception as e:
+            a.say(f"Could not open the remote window: {e}", "warn")
+            return False
+        return True
+
+    def link_move(self, lid, ox, oy):
+        """The page dropped a laptop at (ox, oy) inches. Snapped here too, then saved; returns the final place."""
+        return self._app.move_laptop(str(lid), float(ox), float(oy))
+
+    def link_set_option(self, key, value):
+        return self._app.set_link_option(str(key), value)
+
+
+# ================================================================ the app
+class WebApp:
+    size_text = staticmethod(size_text)
+
+    def __init__(self, config, server, usb, hidden=False):
+        self.config, self.server, self.usb = config, server, usb
+        self.hidden = hidden
+        self.q: queue.Queue = queue.Queue()
+        self.out: list = []                     # events for the page, sent in one batch per tick
+        self.out_lock = threading.Lock()
+        self.dirty: set = set()
+        server.on_change = lambda: self.q.put("refresh")
+        server.on_event = lambda s: self.q.put(("event", s))
+        usb.on_change = lambda: self.q.put("refresh")
+        server.on_record = lambda on: self.q.put(("record", on))
+        server.on_alert = lambda s: self.q.put(("alert", s))
+        tidy()
+        self.helper_old = False
+        threading.Thread(target=self._helper_check, daemon=True).start()
+        if autostart_enabled():
+            set_autostart(True)
+        self.updater = Updater(__version__, lambda: self.q.put("refresh"), lambda: self.config.settings.get("updates", True)).start()
+        self.overlay = OverlayThread()
+        # Laptop-to-laptop link: the server provides the backend (linkui.LinkBackend); until then nobody is found.
+        self.link = getattr(server, "link_backend", None) or NullBackend()
+        self.link_q: queue.Queue = queue.Queue()
+        self.link.set_listener(self.link_q.put)
+        self.asks: dict = {}
+        self.dark = False
+        clip = getattr(self.link, "clip", None)
+        if clip is not None and hasattr(clip, "on_ask"):
+            clip.on_ask = self.ask_file
+        if hasattr(self.link, "attach_ui") and not isinstance(self.link, NullBackend):
+            # Link's edge glow, capture pill and panic ring live on the overlay thread's hidden Tk root.
+            self.overlay.call(lambda o: self.link.attach_ui(o.root, o.k))
+        self.peers = {p.id: p for p in self.link.peers()}
+        self.arr = self._load_layout()
+        self.window = None
+        self.page_ready = False
+        self.maximized = bool(config.settings.get("zoomed"))
+        self.drop_target = "send"
+        self.offered = None
+        self.told = False
+        self.speed_state: dict = {}
+        self.event_text = ""
+        self.event_until = 0.0
+        self._seen_transfers = None
+        self._link = None
+        self._status = None
+        self.load_failed = None
+        self.want_show = threading.Event()
+        self.quitting = False
+        self.phone_jobs: queue.Queue = queue.Queue()
+        self.temp = None
+        threading.Thread(target=self._phone_worker, daemon=True, name="syncpad-phone").start()
+        self.tray = None
+        self._tray()
+        threading.Thread(target=self._pump_loop, daemon=True, name="syncpad-pump").start()
+        if not hidden:
+            self.want_show.set()
+
+    def _helper_check(self):
+        from . import agent
+        try:
+            if agent.outdated():
+                self.helper_old = True
+                self.q.put("refresh")
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- window life
+    def run(self):
+        """Main thread: waits for "open", shows the window until it closes, repeats."""
+        import webview
+        webview.settings["DRAG_REGION_SELECTOR"] = ".drag"
+        webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
+        webview.settings["ALLOW_DOWNLOADS"] = False
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        while True:
+            self.want_show.wait()
+            self.want_show.clear()
+            if self.quitting:
+                break
+            self._open_window(webview)
+            if self.load_failed:
+                self._fallback()
+                return
+            if self.quitting:
+                break
+        self._shutdown()
+
+    def _fallback(self):
+        """The page never came up: the classic window takes over for this run (and says why in the log)."""
+        log(f"web window failed to load ({self.load_failed}); using the classic window")
+        self.quitting = True
+        if self.tray:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+        from .ui import App
+        App(self.config, self.server, self.usb).run()
+
+    def _open_window(self, webview):
+        theme = self.config.settings.get("theme", "system")
+        size = str(self.config.settings.get("window", ""))
+        try:
+            w, h = (max(MIN_W, int(v)) for v in size.split("x")) if "x" in size else (W, H)
+        except ValueError:
+            w, h = W, H
+        # A plain path: pywebview turns it into a proper file:// URL (spaces included); no query string,
+        # the theme comes from init() and the window is shown only once the page has painted with it.
+        url = page_url()
+        log(f"opening {url}")
+        self.load_failed = None
+        self.dark = self._dark(theme)
+        bg = "#1A1916" if self.dark else "#F4F2EC"
+        self.page_ready = False
+        win = webview.create_window("SyncPad", url, js_api=Api(self), width=w, height=h, min_size=(MIN_W, MIN_H),
+                                    frameless=True, easy_drag=False, background_color=bg, hidden=True)
+        win.events.loaded += lambda: self._loaded(win)
+        win.events.closed += lambda: self._closed(win)
+        win.events.resized += lambda width, height: self._resized(width, height)
+        self.window = win
+
+        def watchdog():
+            time.sleep(12)
+            if self.window is win and not self.page_ready and not self.quitting:
+                self.load_failed = "no ready() from the page within 12 s"
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+        threading.Thread(target=watchdog, daemon=True).start()
+        icon = Path(sys.executable).with_name("syncpad.ico") if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent / "syncpad.ico"
+        try:
+            webview.start(gui="edgechromium", private_mode=True, icon=str(icon) if icon.exists() else None,
+                          debug=bool(os.environ.get("SYNCPAD_DEVTOOLS")))
+        except Exception as e:           # no WebView2 runtime, pythonnet trouble, ...
+            self.load_failed = f"webview.start: {e!r}"
+        self.window = None
+        self.page_ready = False
+
+    @staticmethod
+    def _dark(theme):
+        if theme in ("dark", "light"):
+            return theme == "dark"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+        except OSError:
+            return False
+
+    def _loaded(self, win):
+        try:
+            from webview.dom import DOMEventHandler
+            win.dom.document.events.drop += DOMEventHandler(self._dropped, prevent_default=True, stop_propagation=False)
+        except Exception:
+            pass
+        self.q.put("refresh")
+
+    def _dropped(self, e):
+        try:
+            files = e.get("dataTransfer", {}).get("files", [])
+            names = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
+        except Exception:
+            names = []
+        if names:
+            self.q.put(("files", names))
+
+    def _resized(self, width, height):
+        if not self.maximized and width >= MIN_W:
+            k = self._scale()
+            self.config.settings["window"] = f"{round(width / k)}x{round(height / k)}"
+
+    @staticmethod
+    def _scale():
+        try:
+            import ctypes
+            return ctypes.windll.user32.GetDpiForSystem() / 96
+        except Exception:
+            return 1.0
+
+    def _closed(self, win):
+        if self.window is win:
+            self.window = None
+        self.page_ready = False
+        self.config.save()
+
+    def close_window(self):
+        """The window's ✕: back to the tray; the WebView2 process goes away with the window."""
+        w = self.window
+        self.config.save()
+        if self.tray is None:
+            self.q.put("quit")
+            return
+        if w:
+            w.destroy()
+
+    def show(self):
+        w = self.window
+        if w:
+            try:
+                w.restore()
+                w.show()
+                w.evaluate_js("window.focus()")
+            except Exception:
+                pass
+            self.raise_window()
+        else:
+            self.want_show.set()
+
+    def raise_window(self):
+        """Brings the window to the front, also when a second launch asks (the "show" message on self.q)."""
+        hwnd = self.hwnd()
+        if not hwnd:
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            if u.IsIconic(hwnd):
+                u.ShowWindow(hwnd, 9)                 # SW_RESTORE
+            fg = u.GetForegroundWindow()
+            if fg == hwnd:
+                return
+            # Windows only lets the foreground's owner hand the foreground over: borrow its input queue for a
+            # moment (for this thread and the window's), tap Alt, and lift the window above everything once.
+            other = u.GetWindowThreadProcessId(fg, None) if fg else 0
+            mine = {ctypes.windll.kernel32.GetCurrentThreadId(), u.GetWindowThreadProcessId(hwnd, None)}
+            joined = [t for t in mine if other and t != other and u.AttachThreadInput(t, other, True)]
+            u.keybd_event(0x12, 0, 0, 0)              # a tap of Alt lets a background process take the foreground
+            u.keybd_event(0x12, 0, 2, 0)
+            flags = 0x0001 | 0x0002 | 0x0040          # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+            u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)   # HWND_TOPMOST
+            u.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)   # HWND_NOTOPMOST: in front, but not pinned there
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+            u.SetActiveWindow(hwnd)
+            u.SetFocus(hwnd)
+            for t in joined:
+                u.AttachThreadInput(t, other, False)
+        except Exception:
+            pass
+
+    def hwnd(self) -> int:
+        """The window's own handle (never FindWindow by title: another "SyncPad" window could answer)."""
+        w = self.window
+        try:
+            return int(w.native.Handle.ToInt64()) if w and w.native else 0
+        except Exception:
+            return 0
+
+    def title_colors(self, dark: bool):
+        """Keeps the native frame (border, Alt+Tab, snap preview) in the page's theme. Windows 11: caption and
+        border colours; Windows 10 20H1+: immersive dark mode (19 on older builds)."""
+        hwnd = self.hwnd()
+        if not hwnd:
+            return
+        import ctypes
+        dwm = ctypes.windll.dwmapi
+        on = ctypes.c_int(1 if dark else 0)
+        for attr in (20, 19):
+            if dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(on), 4) == 0:
+                break
+        bgr = lambda h: ctypes.c_int(int(h[5:7] + h[3:5] + h[1:3], 16))
+        cap = bgr("#090908" if dark else "#0E0F0C")     # the page's title bar (--deep)
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap), 4)    # DWMWA_CAPTION_COLOR
+        dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(cap), 4)    # DWMWA_BORDER_COLOR
+        txt = bgr("#F2EFE6")
+        dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(txt), 4)    # DWMWA_TEXT_COLOR
+
+    def quit(self):
+        self.quitting = True
+        if self.window:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+        self.want_show.set()
+
+    def _shutdown(self):
+        if self.tray:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+        self.overlay.stop()
+        if self.temp:
+            import shutil
+            shutil.rmtree(self.temp, ignore_errors=True)
+        try:
+            self.link.disconnect(None)
+        except Exception:
+            pass
+        if self.server.remote:
+            self.server.remote.stop()
+        self.server.stop()
+
+    # ---------------------------------------------------------------- talking to the page
+    def emit(self, kind, data=None):
+        with self.out_lock:
+            self.out.append({"k": kind, "d": data})
+
+    def say(self, text, tone="info"):
+        self.event_text, self.event_until = text, time.monotonic() + 6
+        self.emit("toast", {"text": text if len(text) < 140 else text[:138] + "…", "tone": tone})
+
+    def _flush(self):
+        w = self.window
+        with self.out_lock:
+            batch, self.out = self.out, []
+        if not batch or not w or not self.page_ready:
+            if batch and not (w and self.page_ready):
+                # Nothing to show them on; snapshot() rebuilds everything when the window opens.
+                pass
+            return
+        try:
+            w.evaluate_js(f"window.SP&&SP.recv({json.dumps(batch, default=str)})")
+        except Exception:
+            pass
+
+    def snapshot(self):
+        self._seen_transfers = None
+        self._status = None
+        return {
+            "version": __version__,
+            "theme": self.config.settings.get("theme", "system"),
+            "settings": self.settings_state(),
+            "status": self.status_state(),
+            "qr": qr_svg(self.config.pair_link(self.server.port)),
+            "devices": self.devices_state(),
+            "transfers": self.transfers_state(),
+            "update": self.update_state(),
+            "speed": self.speed_state,
+            "link": self.link_state(),
+            "maximized": self.maximized,
+            "webview2": webview2_version(),
+        }
+
+    # ---- state for the page
+    def settings_state(self):
+        s = self.config.settings
+        try:
+            from . import agent
+            helper = agent.installed()
+        except Exception:
+            helper = False
+        return {"usb": bool(s.get("usb")), "clipsync": bool(s.get("clipsync")), "remote": bool(s.get("remote", True)),
+                "helper": bool(helper), "updates": bool(s.get("updates", True)), "autostart": autostart_enabled(),
+                "ui": s.get("ui", "web"), "frozen": bool(getattr(sys, "frozen", False))}
+
+    def status_state(self):
+        live = self.server.all_sessions()
+        st = {"connected": bool(live), "paired": bool(self.config.devices), "phone": "", "via": "", "viewing": bool(self.server.viewers)}
+        if live:
+            s = live[0]
+            via = s.via
+            if via == "Internet" and self.server.remote:
+                route = dict((p, (kind, ms)) for p, kind, ms in self.server.remote.paths()).get(
+                    self.config.devices.get(s.device_id, {}).get("remote", ""))
+                if route:
+                    via += ", direct" if route[0] == "direct" else ", through a relay"
+            st["phone"], st["via"] = s.model, via
+        ips = local_ips()
+        r = self.server.remote
+        on = self.config.settings.get("remote", True)
+        st["away"] = "on" if r and r.online and on else "starting" if r and r.id and on else "off"
+        st["address"] = (", ".join(ips[:2]) if ips else "No network")
+        st["port"] = self.server.port
+        u = self.usb
+        st["usb"] = "noadb" if u.adb is None else "waiting" if u.waiting else "ready" if u.ready else "off"
+        st["helper_old"] = self.helper_old
+        return st
+
+    def devices_state(self):
+        live = {s.device_id for s in self.server.all_sessions()}
+        return [{"id": did, "name": d.get("name", "Phone")[:40], "live": did in live} for did, d in list(self.config.devices.items())]
+
+    def transfers_state(self):
+        out = []
+        for t in list(self.server.transfers)[:40]:
+            out.append({"id": id(t), "name": t.name, "state": t.state, "done": t.done, "size": t.size, "to_phone": t.to_phone,
+                        "has_path": bool(t.path), "sdone": size_text(t.done), "ssize": size_text(max(t.size, t.done))})
+        return out
+
+    def update_state(self):
+        u = self.updater
+        return {"state": u.state, "latest": u.latest, "text": u.describe(), "current": __version__,
+                "button": {"ready": "Update now", "available": "Get it", "checking": "Checking", "downloading": "Downloading"}.get(u.state, "Check now"),
+                "busy": u.state in ("checking", "downloading"), "helper_old": self.helper_old}
+
+    def link_state(self):
+        s = self.config.settings
+        return {"peers": [peer_dict(p) for p in self.peers.values()], "arrangement": arr_dict(self.arr),
+                "options": {"mode": s.get("link_mode", "Edge"), "wait": s.get("link_wait", "40 ms"),
+                            "clipboard": s.get("link_clip", True), "files": s.get("link_files", True),
+                            "paused": bool(s.get("link_paused"))},
+                "real": not isinstance(self.link, NullBackend)}
+
+    # ---------------------------------------------------------------- pump
+    def _pump_loop(self):
+        tick = 0
+        while not self.quitting:
+            try:
+                self._pump(tick)
+            except Exception as e:      # one bad event must not stop the window updating
+                try:
+                    sys.stderr.write(f"pump: {e!r}\n")
+                except Exception:
+                    pass
+            tick += 1
+            # With the window closed there is nothing to draw, so look less often.
+            time.sleep(0.12 if self.window else 0.4)
+
+    def _pump(self, tick):
+        try:
+            while True:
+                m = self.q.get_nowait()
+                if m == "refresh":
+                    self.dirty |= {"status", "devices", "update", "settings"}
+                elif m == "speed":
+                    self.emit("speed", self.speed_state)
+                elif m == "show":
+                    self.show()
+                elif m == "quit":
+                    self.quit()
+                    return
+                elif m[0] == "alert":
+                    self.notify(m[1])
+                elif m[0] == "record":
+                    self.overlay.recording(m[1])
+                elif m[0] == "files":
+                    (self.phone_send if self.drop_target == "phone" else self.send)(m[1])
+                elif m[0] == "link":
+                    self._link_menu(m[1])
+                elif m[0] == "event":
+                    self.say(m[1])
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                self._link_event(self.link_q.get_nowait())
+        except queue.Empty:
+            pass
+        link = self.config.pair_link(self.server.port)
+        if link != self._link:
+            self._link = link
+            if self._link is not None:
+                self.emit("qr", qr_svg(link))
+        if not self.window:
+            self._offer_update_closed()
+            self.dirty.clear()
+            with self.out_lock:
+                self.out = [e for e in self.out if e["k"] == "toast"][-3:]
+            return
+        # Transfers: sent only when something in them changed.
+        tr = self.transfers_state()
+        sig = [(t["id"], t["state"], t["done"]) for t in tr]
+        if sig != self._seen_transfers:
+            self._seen_transfers = sig
+            self.emit("transfers", tr)
+        st = self.status_state()
+        if st != self._status or "status" in self.dirty:
+            self._status = st
+            self.emit("status", st)
+        if "devices" in self.dirty:
+            self.emit("devices", self.devices_state())
+        if "update" in self.dirty or tick % 150 == 0:
+            self.emit("update", self.update_state())
+            self._offer_update_open()
+        if "settings" in self.dirty:
+            self.emit("settings", self.settings_state())
+        if "link" in self.dirty:
+            self.emit("link", self.link_state())
+        self.dirty.clear()
+        self._flush()
+
+    def _offer_update_open(self):
+        u = self.updater
+        if u.state == "ready" and self.offered != u.latest and self.page_ready:
+            self.offered = u.latest
+            self.emit("offer_update", {"latest": u.latest})
+
+    def _offer_update_closed(self):
+        u = self.updater
+        if u.state == "ready" and self.offered != u.latest and not self.told:
+            self.told = True
+            self.notify(f"SyncPad {u.latest} is ready. Open SyncPad to update.")
+
+    # ---------------------------------------------------------------- link
+    def _load_layout(self):
+        raw = self.config.settings.get("link_layout")
+        arr = None
+        if raw:
+            try:
+                arr = Arrangement.from_json(raw)
+            except (ValueError, KeyError, TypeError):
+                arr = None
+        try:
+            mons = self.link.local_monitors() or [DEFAULT_MON]
+        except Exception:
+            mons = [DEFAULT_MON]
+        local = Laptop("local", "This laptop", mons, local=True)
+        if arr is None:
+            arr = Arrangement([local])
+        else:
+            arr.put(local)
+        for p in self.peers.values():
+            arr.put(Laptop(p.id, p.name, p.monitors or [DEFAULT_MON]))
+        for l in list(arr.laptops):
+            if not l.local and l.id not in self.peers:
+                arr.remove(l.id)
+        return arr
+
+    def _save_layout(self):
+        self.config.settings["link_layout"] = self.arr.to_json()
+        self.config.save()
+        try:
+            self.link.set_layout(self.arr)
+        except Exception:
+            pass
+
+    def move_laptop(self, lid, ox, oy):
+        try:
+            lap = self.arr.laptop(lid)
+        except KeyError:
+            return None
+        if lap.local:
+            return None
+        old = lap.ox, lap.oy
+        lap.ox, lap.oy = ox, oy
+        nx, ny, segs = self.arr.snap(lid, 0.6)
+        lap.ox, lap.oy = nx, ny
+        if self.arr.overlaps():
+            lap.ox, lap.oy = old
+        self._save_layout()
+        self.dirty.add("link")
+        return {"ox": lap.ox, "oy": lap.oy, "touching": bool(segs)}
+
+    def set_link_option(self, key, value):
+        s = self.config.settings
+        if key == "mode" and value in ("Edge", "Hotkey", "Window"):
+            s["link_mode"] = value
+            self.link.set_options({"mode": value.lower()})
+        elif key == "wait" and value in ("0 ms", "40 ms", "120 ms"):
+            s["link_wait"] = value
+            self.link.set_options({"wait_ms": int(value.split()[0])})
+        elif key == "clipboard":
+            s["link_clip"] = bool(value)
+            self.link.set_options({"clipboard": bool(value)})
+        elif key == "files":
+            s["link_files"] = bool(value)
+            self.link.set_options({"files": bool(value)})
+        elif key == "paused":
+            s["link_paused"] = bool(value)
+            self.link.set_options({"paused": bool(value)})
+        else:
+            return False
+        self.config.save()
+        return True
+
+    def _link_event(self, e: LinkEvent):
+        p = e.peer
+        if e.kind == "found":
+            self.emit("link_found", peer_dict(p))
+            return
+        if e.kind == "paired":
+            if e.data:
+                self.peers[p.id] = p
+                self.arr.put(Laptop(p.id, p.name, p.monitors or [DEFAULT_MON]))
+                self._save_layout()
+                self.say(f"Paired with {p.name}", "ok")
+            self.emit("link_paired", {"peer": peer_dict(p), "ok": bool(e.data)})
+        elif e.kind == "status":
+            old = self.peers.get(p.id)
+            self.peers[p.id] = p
+            if p.monitors and (not old or old.monitors != p.monitors):
+                self.arr.put(Laptop(p.id, p.name, p.monitors))
+            if old and old.status != "locked" and p.status == "locked":
+                self.say(f"{p.name} locked, control returned", "warn")
+        elif e.kind == "forgotten":
+            self.peers.pop(p.id, None)
+            self.arr.remove(p.id)
+            self._save_layout()
+            self.say(f"Forgot {p.name}")
+        elif e.kind == "request":
+            self.emit("link_request", {"peer": peer_dict(p), "code": str(e.data)})
+            if not self.window:
+                self.notify(f"{p.name} wants to pair. Open SyncPad to answer.")
+                self.q.put("show")
+        elif e.kind == "sas":
+            # start_pair() returned "------" at once; the real code follows when both laptops know it.
+            self.emit("link_sas", {"peer": peer_dict(p) if p else None, "code": str(e.data or "")})
+            return
+        elif e.kind == "file_offer":
+            self.emit("file_offer", e.data)
+            if not self.window:
+                self.notify(f"{p.name if p else 'A laptop'} is sending files. Open SyncPad to answer.")
+                self.q.put("show")
+            return
+        elif e.kind == "warn":
+            self.say(str(e.data), "warn")
+        self.dirty.add("link")
+
+    # ---- incoming files from another laptop ("ask" permission)
+    def ask_file(self, peer_id, offer, timeout=60.0) -> bool:
+        """Called on the link's thread (linkclip.on_ask): shows Accept / Decline and waits for the answer."""
+        ask_id = "%x" % (int(time.monotonic() * 1000) ^ id(offer))
+        ev = threading.Event()
+        self.asks[ask_id] = [ev, False]
+        p = self.peers.get(peer_id)
+        files = offer.get("files") if isinstance(offer, dict) else None
+        files = [f for f in files or [] if isinstance(f, dict)]
+        self.link_q.put(LinkEvent("file_offer", p, {
+            "id": ask_id, "from": p.name if p else "A laptop", "names": [str(f.get("name", "file")) for f in files][:6],
+            "count": len(files), "size": size_text(sum(int(f.get("size", 0) or 0) for f in files))}))
+        ev.wait(timeout)
+        return bool(self.asks.pop(ask_id, [None, False])[1])
+
+    def answer_file(self, ask_id, accept):
+        a = self.asks.get(ask_id)
+        if not a:
+            return False
+        a[1] = accept
+        a[0].set()
+        return True
+
+    def _link_menu(self, what):
+        if what == "release":
+            self.link.release()
+            self.say("Control released")
+        elif what == "pause":
+            on = not self.config.settings.get("link_paused")
+            self.set_link_option("paused", on)
+            self.dirty.add("link")
+            self.say("Link paused" if on else "Link resumed")
+        elif what == "open":
+            self.show()
+            self.emit("go", "laptops")
+
+    # ---------------------------------------------------------------- actions
+    def set_setting(self, key, value):
+        s, on = self.config.settings, bool(value)
+        if key == "usb":
+            s["usb"] = self.usb.enabled = on
+        elif key == "clipsync":
+            s["clipsync"] = on
+        elif key == "remote":
+            s["remote"] = on
+            if not on and self.server.remote:
+                for link in list(self.server.remote.links.values()):
+                    link.close()
+        elif key == "updates":
+            s["updates"] = on
+        elif key == "autostart":
+            set_autostart(on)
+        elif key == "helper":
+            self._set_helper(on)
+            return self.settings_state()
+        elif key == "ui":
+            s["ui"] = "classic" if value == "classic" else "web"
+            self.say("The classic window is used from the next start" if s["ui"] == "classic" else "The new window stays on")
+        else:
+            return self.settings_state()
+        self.config.save()
+        self.dirty |= {"settings", "status"}
+        return self.settings_state()
+
+    def _set_helper(self, on):
+        """Installing or removing the helper needs administrator rights: Windows asks first."""
+        from . import agent
+        if not getattr(sys, "frozen", False):
+            self.say("This works in the installed app, not when run from source", "warn")
+        elif agent.start_elevated("--install-helper" if on else "--uninstall-helper",
+                                  lambda ok, msg: self.q.put(("event", ("Done. SyncPad now works on the lock screen and in admin windows."
+                                                                       if on else "Done. The lock-screen helper is removed.") if ok
+                                                              else f"That did not work: {msg or 'see C:\\ProgramData\\SyncPad\\helper.log'}"))):
+            self.say("Approve the Windows prompt")
+        else:
+            self.say("Not changed: the Windows prompt was declined", "warn")
+
+        def later():
+            for d in (4, 6, 15):
+                time.sleep(d)
+                self.dirty.add("settings")
+        threading.Thread(target=later, daemon=True).start()
+
+    def update_helper(self):
+        from . import agent
+        self.helper_old = False
+        if agent.start_elevated("--install-helper", lambda ok, msg: self.q.put(("event", "Lock-screen helper updated" if ok else f"That did not work: {msg}"))):
+            self.say("Approve the Windows prompt")
+        else:
+            self.helper_old = True
+            self.say("Not changed: the Windows prompt was declined", "warn")
+        self.dirty.add("update")
+
+    def event_click(self):
+        u = self.updater
+        if self.helper_old:
+            self.update_helper()
+        elif u.state == "ready":
+            self.update_now()
+        elif u.state == "available":
+            os.startfile(SITE + "/#download")
+
+    def version_click(self):
+        u = self.updater
+        if u.state == "ready":
+            self.update_now()
+        elif u.state == "available":
+            os.startfile(SITE + "/#download")
+        else:
+            u.check_now()
+            self.dirty.add("update")
+
+    def update_now(self):
+        try:
+            if self.updater.apply():
+                self.q.put("quit")
+        except OSError:
+            self.say("The update could not be installed. Get it from the website instead.", "warn")
+
+    def speed_test(self):
+        """Measured against Cloudflare's nearest server, like the phone's test."""
+        if self.speed_state.get("phase") in ("ping", "download", "upload"):
+            return
+        from .speed import SpeedTest
+        self.speed_state = {"phase": "ping"}
+        self.emit("speed", self.speed_state)
+        t = SpeedTest(lambda st: (setattr(self, "speed_state", dict(st)), self.q.put("speed")))
+        threading.Thread(target=t.run, daemon=True, name="syncpad-speed").start()
+
+    def transfer(self, tid):
+        return next((t for t in list(self.server.transfers) if id(t) == int(tid)), None)
+
+    def open_path(self, path):
+        # Programs sent from the phone are shown in their folder, never run from here.
+        p = Path(path)
+        if p.suffix.lower() in RUNNABLE:
+            os.startfile(p.parent)
+        elif p.exists():
+            os.startfile(p)
+        else:
+            self.say("That file has been moved or deleted", "warn")
+
+    def send(self, paths):
+        files = [p for p in paths if os.path.isfile(p)]
+        for p in files:
+            try:
+                self.server.offer(p)
+            except OSError:
+                self.say(f"Cannot read {os.path.basename(p)}", "warn")
+        if len(files) < len(paths):
+            self.say("Folders cannot be sent yet. Zip them first.", "warn")
+        elif files:
+            self.say(f"Sending {len(files)} file{'s' if len(files) > 1 else ''} to the phone")
+
+    def forget(self, did):
+        peer = self.config.devices.get(did, {}).get("remote", "")
+        self.config.forget(did)
+        if peer and self.server.remote:
+            self.server.remote.drop(peer)
+        for s in self.server.all_sessions():
+            if s.device_id == did:
+                s.close()
+        self.dirty |= {"devices", "status"}
+
+    def notify(self, text):
+        if self.tray:
+            try:
+                self.tray.notify(text, "SyncPad")
+            except Exception:
+                pass
+
+    # ---------------------------------------------------------------- phone storage
+    phone_path = ""
+
+    def phone_job(self, kind, *args):
+        self.phone_jobs.put((kind, args))
+
+    def phone_send(self, paths):
+        """Files dropped on the phone's folder go into it."""
+        if not self.phone_path:
+            self.say("Open a phone folder first, then drop files into it")
+            return
+        for p in paths:
+            if os.path.isfile(p):
+                self.phone_job("put", p, self.phone_path)
+            else:
+                self.say("Folders cannot be sent yet. Zip them first.", "warn")
+
+    def _phone_worker(self):
+        from .server import PhoneError
+        while True:
+            kind, args = self.phone_jobs.get()
+            try:
+                self._phone_do(kind, *args)
+            except PhoneError as e:
+                self.emit("phone_error", str(e)) if kind == "list" else self.say(str(e), "warn")
+            except OSError as e:
+                msg = e.strerror or "That did not work"
+                self.emit("phone_error", msg) if kind == "list" else self.say(msg, "warn")
+            except Exception as e:
+                self.say(f"That did not work: {e}", "warn")
+
+    def _phone_do(self, kind, *a):
+        srv = self.server
+        if kind == "list":
+            path = a[0] or ""
+            v = srv.phone_list(path)
+            items = sorted((i for i in v.get("items", []) if isinstance(i, dict) and i.get("n")),
+                           key=lambda i: (not i.get("d"), str(i["n"]).lower()))
+            self.phone_path = path
+            name = str(v.get("name") or path.rstrip("/").rsplit("/", 1)[-1]) if path else "Phone storage"
+            self.emit("phone_list", {"path": path, "parent": v.get("parent"), "name": name[:60],
+                                     "items": [{"n": str(i["n"]), "d": bool(i.get("d")), "s": int(i.get("s", -1) or -1),
+                                                "t": i.get("t"), "p": i.get("p") or (path.rstrip("/") + "/" + str(i["n"]))} for i in items]})
+        elif kind == "open":
+            path, name, size = a
+            import tempfile
+            if self.temp is None:
+                self.temp = Path(tempfile.mkdtemp(prefix="SyncPad-"))
+            self.say(f"Opening {name}")
+            got = srv.phone_get(path, str(name), int(size), self.temp)
+            if got.suffix.lower() in RUNNABLE:
+                os.startfile(got.parent)
+            else:
+                try:
+                    os.startfile(got)
+                except OSError:
+                    os.startfile(got.parent)
+        elif kind == "save":
+            path, name, size = a
+            got = srv.phone_get(path, str(name), int(size), srv.save_dir())
+            self.say(f"Saved {got.name} to Downloads\\SyncPad", "ok")
+        elif kind == "put":
+            p, here = a
+            srv.phone_put(Path(p), here)
+            self.say(f"Sent {os.path.basename(p)}", "ok")
+            if here == self.phone_path:
+                self._phone_do("list", here)
+        elif kind == "explorer":
+            import subprocess
+            from .phonetab import EXPLORER
+            from .system import tool
+            self.say("Looking for the phone in Windows")
+            try:
+                r = subprocess.run([tool("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", EXPLORER], capture_output=True,
+                                   text=True, timeout=25, creationflags=0x08000000, stdin=subprocess.DEVNULL)
+                ok = "ok" in r.stdout
+            except subprocess.SubprocessError:
+                ok = False
+            if not ok:
+                self.say("Plug the phone in and set its USB mode to File transfer")
+
+    # ---------------------------------------------------------------- tray
+    def _tray(self):
+        self.tray = None
+        try:
+            import pystray
+            self.tray = pystray.Icon("SyncPad", icon_image(), "SyncPad", pystray.Menu(
+                pystray.MenuItem("Open SyncPad", lambda: self.q.put("show"), default=True),
+                pystray.MenuItem("Laptops", pystray.Menu(
+                    pystray.MenuItem("Release control", lambda: self.q.put(("link", "release"))),
+                    pystray.MenuItem("Pause link", lambda: self.q.put(("link", "pause")),
+                                     checked=lambda item: bool(self.config.settings.get("link_paused"))),
+                    pystray.MenuItem("Arrange screens", lambda: self.q.put(("link", "open"))))),
+                pystray.MenuItem("Quit", lambda: self.q.put("quit"))))
+            self.tray.run_detached()
+        except Exception:
+            self.tray = None

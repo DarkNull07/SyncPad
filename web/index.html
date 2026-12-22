@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SyncPad: your phone is the trackpad</title>
-<meta name="description" content="SyncPad turns an Android phone into a trackpad, keyboard, air mouse, shortcut deck, gamepad and file browser for a Windows laptop. Over USB, Wi-Fi or Bluetooth. Free and open source.">
+<meta name="description" content="SyncPad turns an Android phone into a trackpad, keyboard, air mouse, shortcut deck, gamepad and file browser for a Windows laptop, and lets one laptop control another. Over USB, Wi-Fi or Bluetooth. Free and open source.">
 <meta name="theme-color" content="#0D0E10">
 <meta property="og:title" content="SyncPad: your phone is the trackpad">
 <meta property="og:description" content="Trackpad, keyboard, air mouse, deck and files for your Windows laptop. Free and open source.">
@@ -25,6 +25,7 @@
   <a class="opt" href="#connect">Connections</a>
   <a class="opt" href="#does">Features</a>
   <a class="opt" href="#deck">Deck</a>
+  <a class="opt" href="#link">Laptops</a>
   <a class="opt" href="#safe">Security</a>
   <a class="hub" href="https://github.com/DarkNull07/SyncPad">GitHub<span class="stars-n" hidden></span></a>
   <a class="go" href="#download">Download</a>
@@ -130,6 +131,18 @@
   </div>
 </section>
 
+<section class="link" id="link">
+  <h2>Two laptops, one touchpad.</h2>
+  <p class="lead">New in 0.8: Laptop Link. Put two Windows laptops side by side and push the pointer over the edge. Your touchpad, mouse and keyboard now drive the other one, as if it were a second monitor.</p>
+  <dl>
+    <div><dt>Arrange them like monitors</dt><dd>Drag the other laptop's screens to where they really are in the Laptops tab. The shared edge glows, and crossing it takes the pointer, the keys and the wheel with it.</dd></div>
+    <div><dt>Keys to switch and to come back</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>&larr;</kbd> <kbd>&rarr;</kbd> moves between laptops, <kbd>Scroll Lock</kbd> comes back. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Esc</kbd> always hands control back at once, and no key is ever left held down.</dd></div>
+    <div><dt>Its screen in a window</dt><dd>Open a paired laptop as a remote window and control it by clicking into the picture. It is the same hardware video the phone uses, and it works from another network too.</dd></div>
+    <div><dt>Copy here, paste there</dt><dd>Text, pictures and formatted text follow you between laptops. Drag files from Explorer across the edge and they land in the folder under the pointer, or on the Desktop.</dd></div>
+    <div><dt>Paired with a code</dt><dd>Both laptops show the same 6-digit code, and you agree on the one being controlled. Or type the 8-character code it shows. Each laptop decides what the other may do: control, clipboard, and files always, after asking, or never.</dd></div>
+  </dl>
+</section>
+
 <section class="setup" id="setup">
   <canvas class="qr" aria-hidden="true"></canvas>
   <div>
@@ -153,7 +166,8 @@
   </dl>
   <h3>What it does not do</h3>
   <ul>
-    <li>It is for Android 9 or newer and Windows 10 or 11. There is no iPhone or Mac version.</li>
+    <li>It is for Android 9 or newer and Windows 10 or 11. There is no iPhone or Mac version, and Laptop Link is Windows to Windows.</li>
+    <li>Laptop Link cannot reach the Ctrl+Alt+Del screen or UAC prompts on the other laptop.</li>
     <li>From another network it goes direct when both routers allow. Otherwise it uses a relay, which is slower, and the free relays are shared and rate limited.</li>
     <li>Windows keeps some things to itself: Win+L, Ctrl+Alt+Del, and programs running as administrator unless SyncPad is too.</li>
     <li>Some phone hotspots pause their radio, which no app can fix. SyncPad tells you when it happens.</li>
@@ -166,21 +180,21 @@
   <div class="pair">
     <article data-os="windows">
       <h3>Windows</h3>
-      <p>Windows 10 or 11, 64-bit. One file, nothing to install.</p>
-      <a class="btn main" data-count="windows" href="/download/windows">Download .exe <span data-rel="exe-size">25.2 MB</span></a>
+      <p>Windows 10 or 11, 64-bit. One file, nothing to install. Put it on both laptops for Laptop Link.</p>
+      <a class="btn main" data-count="windows" href="/download/windows">Download .exe <span data-rel="exe-size">28.1 MB</span></a>
       <details><summary>Windows says it protected my PC</summary><p>SyncPad is not signed with a paid certificate, so SmartScreen does not recognise it yet. If you downloaded it here and the checksum matches, choose More info, then Run anyway. You can also build it yourself.</p></details>
-      <button class="sum" type="button" data-full="exe" data-sum="c6c503fd48e2ce5ee9a57ca90540f4ff66a0c67ca0f398707cb857296726f6a3"><span>SHA-256</span> <code data-rel="exe-sha">c6c503fd48e2…726f6a3</code> <em>Copy</em></button>
+      <button class="sum" type="button" data-full="exe" data-sum="ff372154b63e701de5f1de802752b5732b84438bab8a8e68510243221ebb327b"><span>SHA-256</span> <code data-rel="exe-sha">ff372154b63e…ebb327b</code> <em>Copy</em></button>
     </article>
     <article data-os="android">
       <h3>Android</h3>
       <p>Android 9 or newer. An APK, outside the Play Store.</p>
       <a class="btn main" data-count="android" href="/download/android">Download .apk <span data-rel="apk-size">10.0 MB</span></a>
       <details><summary>My phone warns about unknown apps</summary><p>Android asks before installing anything from outside the Play Store. Allow your browser or file manager to install it, then you can turn that off again.</p></details>
-      <button class="sum" type="button" data-full="apk" data-sum="9329b8ac0c0063543bd1936e3cdcc162738b1a7a50e88bd8004a19eaf8a7a5a6"><span>SHA-256</span> <code data-rel="apk-sha">9329b8ac0c00…8a7a5a6</code> <em>Copy</em></button>
+      <button class="sum" type="button" data-full="apk" data-sum="23b88f9dc28aed502be5d8946b9dcf2800c8fa31b549ad545a0680c5eef5d575"><span>SHA-256</span> <code data-rel="apk-sha">23b88f9dc28a…ef5d575</code> <em>Copy</em></button>
     </article>
   </div>
-  <p class="fine"><span class="total" hidden></span>Version <span data-rel="version">0.7.1</span>, <span data-rel="date">22 December 2026</span>. A zip that starts a little faster, <a href="https://github.com/DarkNull07/SyncPad/releases">all releases</a> and the <a href="https://github.com/DarkNull07/SyncPad">source code</a> are on GitHub.</p>
-  <details class="log"><summary>What's new</summary><ul><!--log--><li><h3>0.7.1 <span>22 December 2026</span></h3><ul><li>Zooming: the pointer stays on the picture, and a pinch no longer scrolls the laptop</li><li>The Screen tab comes back at once, with the zoom as you left it</li><li>A much sharper picture, above all on slow connections; Sharper picture is remembered</li><li>Opening SyncPad on the laptop while it runs shows its window instead of a message</li></ul></li><li><h3>0.7.0 <span>19 December 2026</span></h3><ul><li>The laptop's screen is now video from its graphics chip: about twice as smooth, and half the data.</li><li>On a slow connection it stays quick and gets sharper when you stop, instead of falling behind.</li><li>SyncPad starts faster, uses less power when idle, and Windows no longer slows it down in the background.</li></ul></li><li><h3>0.6.0 <span>19 December 2026</span></h3><ul><li>The laptop's screen fills the phone when you hold it sideways, with the tools beside it, and has a full screen button upright too.</li><li>Keyboard and extra keys on the Screen tab, without going back to the pad.</li></ul></li><!--/log--></ul></details>
+  <p class="fine"><span class="total" hidden></span>Version <span data-rel="version">0.8.0</span>, <span data-rel="date">22 December 2026</span>. A zip that starts a little faster, <a href="https://github.com/DarkNull07/SyncPad/releases">all releases</a> and the <a href="https://github.com/DarkNull07/SyncPad">source code</a> are on GitHub.</p>
+  <details class="log"><summary>What's new</summary><ul><!--log--><li><h3>0.8.0 <span>22 December 2026</span></h3><ul><li>Laptop Link: one laptop's touchpad, mouse and keyboard reach another, as if it were a second monitor. Push the pointer over the edge you set in the Laptops tab.</li><li>Ctrl+Alt+Left and Right switch laptops, Scroll Lock comes back, and Ctrl+Alt+Esc always returns control at once.</li><li>Pair two laptops by comparing a 6-digit code, or type the 8-character code the other laptop shows. Choose what each may do: control, clipboard, files (always, ask or never).</li><li>Remote window: a paired laptop's screen in a window, controlled by clicking into it. Works from other networks too.</li><li>Copy on one laptop and paste on the other, text, pictures and formatted text. Drag files across the edge into a folder or the Desktop.</li><li>A new laptop window: the website's look, light and dark, with Overview, Phones, Laptops, Files, Phone screen and Settings, and Ctrl+K to reach anything. The classic window is still in Settings.</li><li>The phone shows which laptops are linked and which one is in control.</li></ul></li><li><h3>0.7.1 <span>22 December 2026</span></h3><ul><li>Zooming: the pointer stays on the picture, and a pinch no longer scrolls the laptop</li><li>The Screen tab comes back at once, with the zoom as you left it</li><li>A much sharper picture, above all on slow connections; Sharper picture is remembered</li><li>Opening SyncPad on the laptop while it runs shows its window instead of a message</li></ul></li><li><h3>0.7.0 <span>19 December 2026</span></h3><ul><li>The laptop's screen is now video from its graphics chip: about twice as smooth, and half the data.</li><li>On a slow connection it stays quick and gets sharper when you stop, instead of falling behind.</li><li>SyncPad starts faster, uses less power when idle, and Windows no longer slows it down in the background.</li></ul></li><!--/log--></ul></details>
 </section>
 
 <section class="faq">
@@ -190,6 +204,8 @@
   <details><summary>It stays on Searching over Wi-Fi.</summary><p>Campus, hotel and guest networks often stop devices from seeing each other. Connect the laptop to your phone's hotspot, or use USB or Bluetooth. Also check that Windows Firewall allows SyncPad on that kind of network.</p></details>
   <details><summary>USB needs debugging turned on. Why?</summary><p>SyncPad reaches the laptop through Android's debugging link, which needs adb on the laptop. USB tethering also works and needs no debugging.</p></details>
   <details><summary>Does it work on the lock screen?</summary><p>Over Bluetooth, yes: to Windows it is an ordinary mouse. Over USB, Wi-Fi and the internet, after you turn on "Lock screen and admin windows" in SyncPad's settings on the laptop. Windows asks for your permission once.</p></details>
+  <details><summary>How do I link two laptops?</summary><p>Run SyncPad on both, on the same network. Open Laptops on one, pick the other and compare the 6-digit code, then accept on the laptop that will be controlled. Drag its screens into place and push the pointer over the shared edge. The phone shows which laptops are linked and which one is in control.</p></details>
+  <details><summary>Why does the laptop window look different?</summary><p>From 0.8 it is drawn by Windows' own web engine (WebView2, already part of Windows 11), so it can look and move like this site, in light or dark. If WebView2 is missing it opens the classic window, and you can switch back to the classic window in Settings.</p></details>
   <details><summary>Can the laptop see my phone's files?</summary><p>Only if you turn on Phone files and grant Android's permission. Then it can browse and add files while SyncPad is open. It cannot delete any.</p></details>
 </section>
 
@@ -202,6 +218,6 @@
   <p><a href="https://github.com/DarkNull07/SyncPad">GitHub</a><a href="https://github.com/DarkNull07/SyncPad/issues">Report a problem</a><a href="https://github.com/DarkNull07/SyncPad/blob/main/THIRD_PARTY.md">Third-party licences</a></p>
 </footer>
 
-<div class="bar glass" aria-hidden="true"><span>SyncPad <b data-rel="short">0.7</b></span><a tabindex="-1" href="/download/windows">Windows</a><a tabindex="-1" href="/download/android">Android</a></div>
+<div class="bar glass" aria-hidden="true"><span>SyncPad <b data-rel="short">0.8</b></span><a tabindex="-1" href="/download/windows">Windows</a><a tabindex="-1" href="/download/android">Android</a></div>
 </body>
 </html>

@@ -19,7 +19,7 @@ from .fsapi import FsSession
 from .recorder import Recorder
 from .system import tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
-from .wire import (KIND_CONTROL, KIND_FILE, KIND_SCREEN, M_BUTTON, M_DATA, M_FRAME, M_STATE,
+from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME, M_STATE,
                    M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
 
 IDLE_LIMIT = 4.0
@@ -296,6 +296,8 @@ class Server:
         self.remote = None                   # set by the app: reaching this laptop from other networks
         self.agent = None                    # set by the app: the lock-screen helper (agent.Client)
         self.agent_eye = None                # a second connection to it, for pictures, so they never delay typing
+        self.link_backend = None             # linkbackend.LinkBackend: what the Laptops tab and tray use
+        self.link = None                     # link.Link, once enable_link() ran: laptops controlling laptops
         from .agent import session_locked
         self.session_locked = session_locked
 
@@ -368,6 +370,32 @@ class Server:
             for s in self.all_sessions():
                 s.send(t="here", r=endpoint)
 
+    # ---- Link (laptop to laptop); the logic lives in link.py
+    def enable_link(self, link=None, start=True):
+        if link is None:
+            from .link import Link
+            link = Link(self.config, port=self.port)
+        self.link = link
+        link.on_change = self._link_changed
+        link.attach(self)
+        if start:
+            link.start(clipboard=self.clip is not None)
+        return link
+
+    def link_role(self):
+        try:
+            return self.link.role() if self.link else {"peer": "", "role": "idle"}
+        except Exception:
+            return {"peer": "", "role": "idle"}
+
+    def _link_changed(self):
+        r = self.link_role()
+        if r == getattr(self, "_last_role", None):
+            return
+        self._last_role = r
+        for s in self.all_sessions():
+            s.send(t="linkstate", **r)
+
     # ---- lifecycle
     def start(self):
         # "Any port" (0) gives a free TCP number, whose UDP twin Windows may have set aside. Then try the next.
@@ -408,6 +436,10 @@ class Server:
 
     def stop(self):
         self._stop = True
+        if getattr(self, "link_backend", None):
+            self.link_backend.stop()
+        if self.link:
+            self.link.stop()
         for s in self._socks:
             s.close()
         for s in self.all_sessions():
@@ -453,6 +485,8 @@ class Server:
                 continue
             s = self.sessions.get(int.from_bytes(data[:4], "big"))
             if s is None:
+                if self.link:
+                    self.link.target.udp(data, addr, self._udp)
                 continue
             msg = s.udp.open(data)
             if not msg:
@@ -475,9 +509,13 @@ class Server:
                     return
                 continue
             if data == b"SPD?" and local_peer(addr[0]):
-                body = json.dumps({"h": self.config.host_id.hex(), "p": self.port}).encode()
+                if self.link:
+                    from .linkpair import discovery_reply
+                    reply = discovery_reply(self.config, self.port)
+                else:
+                    reply = b"SPD!" + json.dumps({"h": self.config.host_id.hex(), "p": self.port}).encode()
                 try:
-                    sock.sendto(b"SPD!" + body, addr)
+                    sock.sendto(reply, addr)
                 except OSError:
                     pass
 
@@ -488,18 +526,44 @@ class Server:
             sock.settimeout(5)
             head = wire.recv_exact(sock, 29)
             kind, device_id, cn = head[4], head[5:13], head[13:]
-            key = self.config.key_for(device_id) if head[:4] == MAGIC else None
-            if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE):
+            if self.link and head[:4] == b"SPDP":
+                self.link.pairing.serve(sock, head, addr)
                 return
+            key = self.config.key_for(device_id) if head[:4] == MAGIC else None
+            if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK, KIND_LINK_BULK):
+                return
+            host = self.config.is_host(device_id)
+            linkish = kind in (KIND_LINK, KIND_LINK_BULK)
+            if host and kind == KIND_SCREEN:    # a paired laptop's remote window: see remotewin.py
+                from .remotewin import may_watch
+                if not may_watch(self.config, device_id, addr, bool(self.link)):
+                    return
+            elif linkish != host or (linkish and not self.link):
+                return                          # laptops only use link sessions, phones never do
             hn = secrets.token_bytes(16)
-            keys = Keys(key, cn, hn)
+            if kind == KIND_LINK_BULK:
+                keys = LinkKeys(key, cn, hn, bulk=True)
+            elif host:
+                keys = LinkKeys(key, cn, hn)
+            else:
+                keys = Keys(key, cn, hn)
             ch = Channel(sock, keys.s2c, keys.c2s, 64 * 1024)
             sock.sendall(MAGIC + hn)
             hello = json.loads(ch.recv())       # fails unless the phone has the key
             if hello.get("t") != "hello":
                 return
             model = str(hello.get("model", "Phone"))[:60]
-            if self.config.confirm(device_id, key, model):
+            if kind == KIND_LINK_BULK:
+                if hello.get("role") == "host-link-bulk":
+                    ch.max_recv = wire.MAX_FRAME
+                    self.link.target.serve_bulk(ch, device_id, hello)
+                return
+            if kind == KIND_LINK:
+                if hello.get("role") == "host-link":
+                    ch.max_recv = wire.MAX_FRAME
+                    self.link.target.serve(ch, keys, device_id, self.config.devices[device_id]["name"], addr)
+                return
+            if not host and self.config.confirm(device_id, key, model):
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
@@ -537,7 +601,8 @@ class Server:
             x.close()
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,
                h=self.config.host_id.hex(), ips=local_ips(),
-               r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "")
+               r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "",
+               link=self.link_role())
         for oid, (path, name, size, _) in list(self.offers.items()):
             s.send(t="offer", id=oid, name=name, size=size)
         self.on_change()

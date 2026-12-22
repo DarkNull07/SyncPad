@@ -77,6 +77,10 @@ class Link(
     @Volatile var onStatus: (Status) -> Unit = {}
     @Volatile var onMessage: (JSONObject) -> Unit = {}
     @Volatile var onIps: (Laptop) -> Unit = {}
+    /** Every laptop that answered discovery, paired or not; tells which can Link. */
+    @Volatile var onBeacon: (Beacon) -> Unit = {}
+    /** Whom the laptop is Linked with: (host id, state). */
+    @Volatile var onLinkState: (String, LinkState) -> Unit = { _, _ -> }
 
     /** Sent on every connect, so the laptop always has this phone's options. */
     @Volatile var options: JSONObject = JSONObject().put("t", "opt")
@@ -248,6 +252,7 @@ class Link(
         w.optJSONArray("ips")?.let { a -> for (i in 0 until a.length()) ips += a.getString(i) }
         val fresh = to.copy(name = w.optString("name", to.name), ips = (ips + to.ips).take(8), remote = w.optString("r").ifEmpty { to.remote })
         if (fresh != to) { laptop = fresh; onIps(fresh) }
+        runCatching { onLinkState(to.hostId, LinkState.parse(w.optJSONObject("link")) ?: LinkState()) }
         // Through the tunnel, UDP goes to the tunnel's own port.
         return Live(ch, keys, w.getLong("sid").toInt(), r.ip, r.port, if (r.ip == REMOTE) r.port else w.getInt("udp"))
     }
@@ -269,8 +274,9 @@ class Link(
                     val p = DatagramPacket(buf, buf.size)
                     try { s.receive(p) } catch (_: IOException) { break }
                     val text = String(p.data, 0, p.length)
-                    if (text.startsWith("SPD!") && runCatching { JSONObject(text.drop(4)).getString("h") }.getOrNull() == to.hostId)
-                        return@use p.address.hostAddress
+                    val b = Beacon.parse(text) ?: continue
+                    runCatching { onBeacon(b) }
+                    if (b.hostId == to.hostId) return@use p.address.hostAddress
                 }
             }
             null
@@ -424,6 +430,9 @@ class Link(
                     else if (m.optString("t") == "here") laptop?.let { to ->
                         val r = m.optString("r")
                         if (r.isNotEmpty() && r != to.remote) to.copy(remote = r).also { laptop = it; onIps(it) }
+                    }
+                    else if (m.optString("t") == "linkstate") laptop?.let { to ->
+                        runCatching { onLinkState(to.hostId, LinkState.parse(m) ?: LinkState()) }
                     }
                     else runCatching { onMessage(m) }
                 }

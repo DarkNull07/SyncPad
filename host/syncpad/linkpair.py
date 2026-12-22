@@ -1,0 +1,399 @@
+"""Pairing two laptops for Link, and finding them on the network. See docs/PROTOCOL.md, Link pairing.
+
+Both laptops show the same 6-digit code, made from an X25519 exchange; the person confirms on the
+laptop that will be controlled (B). Without a list to pick from, B shows an 8-character code that is
+typed on A instead (2 minutes, 5 tries). The code is used through CPace (a balanced PAKE on X25519),
+so someone watching or sitting in the middle gets one guess per connection and nothing to test offline.
+"""
+import hashlib
+import hmac
+import json
+import secrets
+import socket
+import struct
+import threading
+import time
+
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from . import wire
+
+MAGIC = b"SPDP"
+HEAD = struct.Struct(">4sBB8s15s")       # magic, version, mode, A's host id, zero: 29 bytes, like a session head
+MODE_SAS, MODE_CODE = 0, 1
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 32 symbols, no I O 0 1
+CODE_TTL, CODE_TRIES = 120, 5
+CONFIRM_WAIT = 90
+
+
+class PairError(Exception):
+    pass
+
+
+def public_of(secret: bytes) -> bytes:
+    return X25519PrivateKey.from_private_bytes(secret).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+def fingerprint(pub: bytes) -> str:
+    return hashlib.sha256(b"syncpad-link1 fp" + pub).hexdigest()[:16]
+
+
+def format_fp(fp: str) -> str:
+    return " ".join(fp[i:i + 4] for i in range(0, len(fp), 4)).upper()
+
+
+def norm_code(code: str) -> str:
+    return "".join(c for c in str(code).upper() if c in CODE_ALPHABET)
+
+
+def _mac(key, label, t):
+    return hmac.new(key, wire.LINK_LABEL + label + t, hashlib.sha256).digest()
+
+
+def _send_part(sock, eph, static, info):
+    body = json.dumps(info).encode()[:2048]
+    sock.sendall(eph + static + struct.pack(">H", len(body)) + body)
+    return eph + static + struct.pack(">H", len(body)) + body
+
+
+def _recv_part(sock):
+    raw = wire.recv_exact(sock, 66)
+    n = struct.unpack(">H", raw[64:])[0]
+    if n > 2048:
+        raise PairError("bad message")
+    body = wire.recv_exact(sock, n)
+    info = json.loads(body)
+    if not isinstance(info, dict):
+        raise PairError("bad message")
+    return raw[:32], raw[32:64], info, raw + body
+
+
+# ---- CPace on X25519 (draft-irtf-cfrg-cpace, X25519 instance), for the 8-character code.
+# Why CPace and not a package: no SPAKE2 on PyPI that is both maintained against RFC 9382 and
+# small enough to bundle, while CPace needs only a hash-to-curve map plus X25519, which the
+# cryptography package already gives us constant-time (scalar clamping clears the cofactor). The map
+# below (Elligator2, RFC 9380 section 6.7.1) runs on public-looking data derived from the code;
+# Python big-int timing is not constant, which leaks at most to a process timing this one locally.
+_P = 2 ** 255 - 19
+_A = 486662
+
+
+def _is_square(v: int) -> bool:
+    return v == 0 or pow(v, (_P - 1) // 2, _P) == 1
+
+
+def elligator2(r: int) -> int:
+    """Curve25519 u-coordinate for field element r (RFC 9380 map_to_curve_elligator2, Z = 2)."""
+    r %= _P
+    d = (1 + 2 * r * r) % _P
+    x1 = (-_A * pow(d, _P - 2, _P)) % _P if d else (-_A) % _P
+    gx1 = (x1 * x1 * x1 + _A * x1 * x1 + x1) % _P
+    return x1 if _is_square(gx1) else (-x1 - _A) % _P
+
+
+def _lv(b: bytes) -> bytes:
+    """prepend_len from the CPace draft (LEB128 length, then the bytes)."""
+    n, out = len(b), b""
+    while True:
+        byte, n = n & 0x7F, n >> 7
+        out += bytes([byte | (0x80 if n else 0)])
+        if not n:
+            return out + b
+
+
+def cpace_generator(code: str, sid: bytes, ci: bytes = b"syncpad-link1") -> bytes:
+    """The password-derived generator, as an X25519 public value (32 bytes little-endian)."""
+    dsi = b"CPace255"
+    prs = norm_code(code).encode()
+    pad = bytes(max(0, 128 - len(_lv(dsi)) - len(_lv(prs)) - 1))
+    h = hashlib.sha512(_lv(dsi) + _lv(prs) + _lv(pad) + _lv(ci) + _lv(sid)).digest()
+    r = int.from_bytes(h[:32], "little") & ((1 << 255) - 1)
+    return elligator2(r).to_bytes(32, "little")
+
+
+class CPace:
+    """One side of CPace: share() goes to the peer, finish(peer share) gives the shared secret."""
+
+    def __init__(self, code: str, sid: bytes):
+        self._y = X25519PrivateKey.generate()
+        g = X25519PublicKey.from_public_bytes(cpace_generator(code, sid))
+        self.share = self._y.exchange(g)              # y * G, clamped scalar
+
+    def finish(self, peer_share: bytes) -> bytes:
+        if len(peer_share) != 32 or peer_share == self.share:
+            raise PairError("bad key")
+        try:
+            k = self._y.exchange(X25519PublicKey.from_public_bytes(peer_share))
+        except ValueError as e:                      # small-order point: all-zero result
+            raise PairError("bad key") from e
+        if k == bytes(32):
+            raise PairError("bad key")
+        return k
+
+
+class _CodeSecrets:
+    """Mode 1 keys: from CPace's secret, the X25519 exchange and the whole transcript."""
+
+    def __init__(self, shared, transcript, k, share_a, share_b):
+        self.t = hashlib.sha256(transcript + share_a + share_b).digest()
+        isk = wire.hkdf(k + shared, self.t, wire.LINK_LABEL + b"cpace isk")
+        self.psk = wire.hkdf(isk, self.t, wire.LINK_LABEL + b"psk")
+        self.proof = wire.hkdf(isk, self.t, wire.LINK_LABEL + b"proof")
+
+
+class _Secrets:
+    def __init__(self, shared, transcript, code=""):
+        ikm = shared + norm_code(code).encode()
+        self.t = transcript
+        self.sas = "%06d" % (int.from_bytes(wire.hkdf(shared, transcript, wire.LINK_LABEL + b"sas", 4), "big") % 1_000_000)
+        self.psk = wire.hkdf(ikm, transcript, wire.LINK_LABEL + b"psk")
+        self.proof = wire.hkdf(ikm, transcript, wire.LINK_LABEL + b"proof")
+
+
+def _exchange(sock, head, mine_eph, my_static_pub, my_info, initiator):
+    eph_pub = mine_eph.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    if initiator:
+        a = _send_part(sock, eph_pub, my_static_pub, my_info)
+        peer_eph, peer_static, peer_info, b = _recv_part(sock)
+    else:
+        peer_eph, peer_static, peer_info, a = _recv_part(sock)
+        b = _send_part(sock, eph_pub, my_static_pub, my_info)
+    shared = mine_eph.exchange(X25519PublicKey.from_public_bytes(peer_eph))
+    if shared == bytes(32):
+        raise PairError("bad key")
+    t = hashlib.sha256(head + a + b).digest()
+    return shared, t, peer_static, peer_info
+
+
+class PairRequest:
+    """One laptop asking to pair, waiting on this laptop's person. The UI shows name, sas, fp."""
+
+    def __init__(self, rid, name, sas, fp, addr):
+        self.id, self.name, self.sas, self.fp, self.addr = rid, name, sas, fp, addr
+        self.answer = None
+        self.done = threading.Event()
+
+
+class Pairing:
+    """B's side. Server hands it connections that start with MAGIC."""
+
+    def __init__(self, config, on_request=lambda req: None, on_paired=lambda device_id, name, request_id: None,
+                 port=wire.TCP_PORT):
+        self.config, self.on_request, self.on_paired, self.port = config, on_request, on_paired, port
+        self.on_cancel = lambda req: None
+        self._lock = threading.Lock()
+        self.requests = {}
+        self._code = None            # (code, until, tries left)
+
+    # ---- the fallback code, shown on B
+    def new_code(self) -> str:
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+        with self._lock:
+            self._code = [code, time.time() + CODE_TTL, CODE_TRIES]
+        return code[:4] + "-" + code[4:]
+
+    def cancel_code(self):
+        with self._lock:
+            self._code = None
+
+    def code_left(self) -> float:
+        with self._lock:
+            return max(0.0, self._code[1] - time.time()) if self._code else 0.0
+
+    def confirm(self, request_id: str, accept: bool) -> bool:
+        """The person on B accepted or refused. False if that request is gone."""
+        req = self.requests.get(request_id)
+        if req is None:
+            return False
+        req.answer = bool(accept)
+        req.done.set()
+        return True
+
+    def serve(self, sock, head, addr):
+        """Runs on the server's connection thread."""
+        try:
+            sock.settimeout(10)
+            _, ver, mode, peer_id, _ = HEAD.unpack(head)
+            if ver != 1 or mode not in (MODE_SAS, MODE_CODE):
+                return
+            if mode == MODE_CODE and not self.code_left():
+                sock.sendall(b"\x00")
+                return
+            sock.sendall(b"\x01")
+            secret = self.config.link_secret()
+            info = {"name": socket.gethostname(), "h": self.config.host_id.hex(), "p": self.port}
+            shared, t, peer_static, peer_info = _exchange(
+                sock, head, X25519PrivateKey.generate(), public_of(secret), info, initiator=False)
+            name = str(peer_info.get("name", "Laptop"))[:60]
+            if bytes.fromhex(str(peer_info.get("h", ""))) != peer_id:
+                return
+            if mode == MODE_SAS:
+                k = _Secrets(shared, t)
+                req = PairRequest(secrets.token_hex(4), name, k.sas, fingerprint(peer_static), addr[0])
+                with self._lock:
+                    if any(not r.done.is_set() for r in self.requests.values()):
+                        sock.sendall(b"\x00")       # one at a time
+                        return
+                    self.requests[req.id] = req
+                try:
+                    self.on_request(req)
+                    sock.settimeout(1)
+                    end = time.time() + CONFIRM_WAIT
+                    while not req.done.wait(0.25):
+                        if time.time() > end:
+                            break
+                        try:                         # A gave up?
+                            if sock.recv(1, socket.MSG_PEEK) == b"":
+                                break
+                        except socket.timeout:
+                            pass
+                    if not req.answer:
+                        self.on_cancel(req)
+                        sock.sendall(b"\x00")
+                        return
+                finally:
+                    self.requests.pop(req.id, None)
+                    req.done.set()
+                sock.settimeout(10)
+            else:
+                with self._lock:
+                    if not self._code or time.time() > self._code[1]:
+                        return
+                    code = self._code[0]
+                share_a = wire.recv_exact(sock, 32)
+                cp = CPace(code, t)
+                sock.sendall(cp.share)
+                k = _CodeSecrets(shared, t, cp.finish(share_a), share_a, cp.share)
+                t = k.t
+                proof = wire.recv_exact(sock, 32)
+                if not hmac.compare_digest(proof, _mac(k.proof, b"A code", t)):
+                    with self._lock:
+                        if self._code:
+                            self._code[2] -= 1
+                            if self._code[2] <= 0:
+                                self._code = None
+                    sock.sendall(b"\x00")
+                    return
+            sock.sendall(b"\x01" + _mac(k.psk, b"B ok", t))
+            if not hmac.compare_digest(wire.recv_exact(sock, 32), _mac(k.psk, b"A ok", t)):
+                return
+            if mode == MODE_CODE:
+                self.cancel_code()
+            self.config.add_host(peer_id, k.psk, name, fingerprint(peer_static), [addr[0]],
+                                 int(peer_info.get("p", wire.TCP_PORT)))
+            self.on_paired(peer_id, name, req.id if mode == MODE_SAS else None)
+        except (OSError, ValueError, KeyError, TypeError, PairError, wire.WireError, struct.error):
+            pass
+
+
+def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp: None, my_port=wire.TCP_PORT,
+              timeout=CONFIRM_WAIT + 5, cancel=None):
+    """A's side: pairs with the laptop at host:port. Blocks until B's person answers.
+
+    Without code, on_sas(sas, fingerprint) is called as soon as the 6-digit code is known, to show
+    it while B's person compares. Returns (device_id, name). Raises PairError.
+    cancel: an Event; setting it ends the attempt.
+    """
+    code = norm_code(code) if code else ""
+    if code and len(code) != 8:
+        raise PairError("The code has 8 letters and digits")
+    mode = MODE_CODE if code else MODE_SAS
+    head = HEAD.pack(MAGIC, 1, mode, config.host_id, bytes(15))
+    try:
+        sock = socket.create_connection((host, port), 5)
+    except OSError as e:
+        raise PairError("Can't reach that laptop") from e
+    try:
+        sock.settimeout(10)
+        sock.sendall(head)
+        if wire.recv_exact(sock, 1) != b"\x01":
+            raise PairError("That laptop is not taking pairing codes now" if code else "That laptop refused")
+        secret = config.link_secret()
+        info = {"name": socket.gethostname(), "h": config.host_id.hex(), "p": my_port}
+        shared, t, peer_static, peer_info = _exchange(
+            sock, head, X25519PrivateKey.generate(), public_of(secret), info, initiator=True)
+        fp = fingerprint(peer_static)
+        if code:
+            cp = CPace(code, t)
+            sock.sendall(cp.share)
+            share_b = wire.recv_exact(sock, 32)
+            k = _CodeSecrets(shared, t, cp.finish(share_b), cp.share, share_b)
+            t = k.t
+            sock.sendall(_mac(k.proof, b"A code", t))
+        else:
+            k = _Secrets(shared, t)
+            on_sas(k.sas, fp)
+        end = time.time() + timeout
+        sock.settimeout(0.25)
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise PairError("Cancelled")
+            if time.time() > end:
+                raise PairError("No answer on the other laptop")
+            try:
+                ok = sock.recv(1)
+                break
+            except socket.timeout:
+                continue
+        if ok != b"\x01":
+            raise PairError("Wrong code" if code else "Refused on the other laptop")
+        sock.settimeout(10)
+        if not hmac.compare_digest(wire.recv_exact(sock, 32), _mac(k.psk, b"B ok", t)):
+            raise PairError("Pairing failed")
+        sock.sendall(_mac(k.psk, b"A ok", t))
+        peer_id = bytes.fromhex(str(peer_info.get("h", "")))
+        if len(peer_id) != 8:
+            raise PairError("Pairing failed")
+        name = str(peer_info.get("name", "Laptop"))[:60]
+        config.add_host(peer_id, k.psk, name, fp, [host], int(peer_info.get("p", port)))
+        return peer_id, name
+    except (OSError, ValueError, wire.WireError, struct.error) as e:
+        raise PairError("Pairing failed") from e
+    finally:
+        sock.close()
+
+
+# ---- discovery
+def discovery_reply(config, port, link=True) -> bytes:
+    """The SPD! body. Phones read h and p; laptops also caps, fp and name."""
+    body = {"h": config.host_id.hex(), "p": port}
+    if link:
+        body.update(caps=["link"], fp=config.link_fingerprint(), name=socket.gethostname()[:60])
+    return b"SPD!" + json.dumps(body).encode()
+
+
+def discover(timeout=1.0, port=wire.DISCOVERY_PORT, targets=("255.255.255.255",), skip=None):
+    """Laptops answering on this network: [{h, name, fp, addr, port, paired}]."""
+    found = {}
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for t in targets:
+            try:
+                s.sendto(b"SPD?", (t, port))
+            except OSError:
+                pass
+        end = time.time() + timeout
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                break
+            s.settimeout(left)
+            try:
+                data, addr = s.recvfrom(2048)
+            except (socket.timeout, OSError):
+                break
+            if not data.startswith(b"SPD!"):
+                continue
+            try:
+                m = json.loads(data[4:])
+            except ValueError:
+                continue
+            if "link" not in m.get("caps", []) or m.get("h") == skip:
+                continue
+            found[m["h"]] = {"h": m["h"], "name": str(m.get("name", ""))[:60], "fp": str(m.get("fp", "")),
+                             "addr": addr[0], "port": int(m.get("p", wire.TCP_PORT))}
+    finally:
+        s.close()
+    return list(found.values())

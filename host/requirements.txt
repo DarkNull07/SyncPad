@@ -4,3 +4,4 @@ mss>=10
 segno>=1.6
 pystray>=0.19
 iroh>=1.2,<2
+pywebview>=5.3

@@ -137,6 +137,38 @@ class UdpCrypto(private val sid: Int, sendKey: ByteArray, recvKey: ByteArray) {
     }
 }
 
+/**
+ * A laptop's answer to "SPD?". Newer hosts add `caps` (e.g. "link"), `fp` and `name`;
+ * older ones send only `h`, so everything past it is optional.
+ */
+data class Beacon(val hostId: String, val caps: Set<String> = emptySet(), val fp: String = "", val name: String = "") {
+    val link get() = "link" in caps
+    companion object {
+        fun parse(text: String): Beacon? = runCatching {
+            require(text.startsWith("SPD!"))
+            val o = org.json.JSONObject(text.drop(4))
+            val caps = o.optJSONArray("caps")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotEmpty) }.toSet() }.orEmpty()
+            Beacon(o.getString("h"), caps, o.optString("fp").lowercase().takeIf { it.matches(Regex("[0-9a-f]{16}")) }.orEmpty(), o.optString("name").take(40))
+        }.getOrNull()
+    }
+}
+
+/** Whom this laptop is Linked with, from the welcome's "link" and later "linkstate" messages. */
+data class LinkState(val peer: String = "", val role: String = "idle") {
+    /** "A ⇄ B · A controlling", or "" when there is no other laptop. */
+    fun label(self: String): String = when {
+        peer.isEmpty() -> ""
+        role == "controller" -> "$self ⇄ $peer · $self controlling"
+        role == "target" -> "$self ⇄ $peer · $peer controlling"
+        else -> "$self ⇄ $peer"
+    }
+    companion object {
+        fun parse(o: org.json.JSONObject?): LinkState? = o?.let {
+            LinkState(it.optString("peer").take(40), it.optString("role", "idle").takeIf { r -> r in setOf("controller", "target", "idle") } ?: "idle")
+        }
+    }
+}
+
 /** What a pairing link carries, and what the phone remembers about a laptop. */
 data class Laptop(
     val hostId: String, val deviceId: String, val key: String, val name: String, val port: Int,

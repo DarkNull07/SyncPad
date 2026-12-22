@@ -98,6 +98,11 @@ def main():
         server.remote = Remote(config, server.port, on_change=lambda: server.on_change())
         server.remote.on_ready = server.remote_ready
         server.remote.start()
+    # Laptop to laptop (Link): the protocol is always listening; capturing input only starts
+    # once Link is on and another laptop is paired.
+    if not a.dry_run:
+        from syncpad.linkbackend import install
+        install(server, input_factory=None if a.console else "auto")
 
     if a.console:
         print(config.pair_link(server.port), flush=True)
@@ -108,10 +113,10 @@ def main():
             server.stop()
         return 0
 
-    from syncpad.ui import App
+    from syncpad.webapp import choose_app
     usb = Usb(server.port)
     usb.enabled = config.settings["usb"]
-    app = App(config, server, usb, hidden=a.hidden)
+    app = choose_app(config, server, usb, hidden=a.hidden)
     if windowed:
         single.listen(port, lambda: app.q.put("show"))
     usb.start()
