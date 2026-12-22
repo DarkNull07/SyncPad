@@ -80,9 +80,9 @@ class MirrorUiTest {
         save("mirror")
         rule.onNodeWithText("Let my laptop control this phone").assertExists()
         rule.onNodeWithText("Get it").performScrollTo().performClick()
-        rule.onNodeWithText("Switch on").performScrollTo().performClick()
+        rule.onNodeWithText("Switch on").assertDoesNotExist()          // only once it is installed
         rule.onNodeWithText("Keep SyncPad running").performScrollTo().performClick(); rule.waitForIdle()
-        assertEquals(listOf("install", "settings", "battery"), called)
+        assertEquals(listOf("install", "battery"), called)
         save("mirror_end")
         assertEquals(2, rule.onAllNodes(hasText("Not set up")).fetchSemanticsNodes().size)
         Controls.all = listOf(FakeControl("addon"))
