@@ -265,9 +265,12 @@ class Screen:
             raise Unavailable(str(e)) from None
         desc = (UINT * 9)()
         self.dup.raw(7, (PTR,), desc)
-        self.size = desc[0], desc[1]
+        size = desc[0], desc[1]
         if self.kept:
+            if size == self.size:
+                return                      # taken up again: an encoder may be reading from the old one
             self.kept.release()
+        self.size = size
         self.kept = self.texture(*self.size, FORMAT_BGRA, 0x20 | 0x8)
 
     def texture(self, w, h, fmt, bind):
@@ -275,10 +278,19 @@ class Screen:
         self.device.call(5, (PTR, PTR, PTR), (UINT * 11)(w, h, 1, 1, fmt, 1, 0, 0, bind, 0, 0), None, byref(t.p))
         return t
 
+    def rest(self):
+        """Stops watching without giving anything up. The next wait() starts with a whole picture."""
+        if self.dup:
+            self.dup.release()
+        self.dup = None
+
     def wait(self, ms):
         """(picture changed, pointer moved). The newest picture is then in self.kept."""
         if self.dup is None:
+            size = self.size
             self.duplicate()
+            if self.size != size:
+                raise Lost("the screen changed size")
         info, res = FRAME_INFO(), Com()
         hr = self.dup.raw(8, (UINT, PTR, PTR), ms, byref(info), byref(res.p)) & 0xFFFFFFFF
         if hr == WAIT_TIMEOUT:
@@ -309,12 +321,16 @@ class Encoder:
     """Scales and compresses what is in screen.kept. One picture in, one out, with nothing held back."""
 
     RING = 4
+    CEILING = 40_000_000        # what the encoder is built for; it can go below this at will, but not above
+    FLOOR = 600_000             # below this Intel's encoder fails at some sizes; fewer pictures do the rest
+    fixed = False               # this laptop's encoder keeps the rate it started with
 
     def __init__(self, screen, width, fps, bitrate):
         self.screen, self.fps = screen, fps
         sw, sh = screen.size
-        self.asked = width
-        w = min(width, sw)
+        w = self.asked = min(width, sw)
+        self.built = bitrate         # the rate it was made for
+        self.live = True             # whether it takes a new rate while running
         self.size = w & ~1, max(2, round(sh * w / sw)) & ~1
         self._own = []
         self._started = time.perf_counter()
@@ -324,7 +340,16 @@ class Encoder:
         self.name = ""
         try:
             self._scaler()
-            self._transform(bitrate)
+            if not Encoder.fixed:
+                # Raising a rate past what it was built with makes Intel's encoder start over with a poor
+                # whole picture, seen as pulsing. So it is built for the most and lowered before it begins.
+                self._transform(self.CEILING, bitrate)
+                if not self.bitrate(bitrate):
+                    Encoder.fixed = True
+                    self._stop()
+            if Encoder.fixed:
+                self.live = False
+                self._transform(bitrate, bitrate)
         except ComError as e:
             self.close()
             raise Unavailable(str(e)) from None
@@ -377,7 +402,7 @@ class Encoder:
             put32(MT_PROFILE, 100)
         return t
 
-    def _transform(self, bitrate):
+    def _transform(self, most, bitrate):
         a = api()
         manager, token = Com(), UINT()
         a.manager(byref(token), byref(manager.p))
@@ -394,7 +419,7 @@ class Encoder:
                 mft = Com()
                 try:
                     maker.call(33, (PTR, PTR), byref(IID_TRANSFORM), byref(mft.p))
-                    self._configure(mft, manager, bitrate)
+                    self._configure(mft, manager, most, bitrate)
                     self.mft = mft
                 except ComError as e:       # usually the other graphics chip, which cannot reach this screen
                     why = str(e)
@@ -403,7 +428,7 @@ class Encoder:
         if self.mft is None:
             raise Unavailable(why)
 
-    def _configure(self, mft, manager, bitrate):
+    def _configure(self, mft, manager, most, bitrate):
         attrs = Com()
         mft.call(8, (PTR,), byref(attrs.p))
         attrs.call(21, (PTR, UINT), byref(ASYNC_UNLOCK), 1)
@@ -413,11 +438,18 @@ class Encoder:
         codec = mft.query(IID_CODEC_API)
         self.codec = codec
         try:
-            for key, value, vt in ((LOW_LATENCY, 0xFFFF, 11), (RATE_CONTROL, 0, 19), (B_FRAMES, 0, 19), (GOP_SIZE, 0x7FFFFFFF, 19)):
-                if self._set(key, value, vt) < 0 and key is GOP_SIZE:
-                    self._set(key, self.fps * 60, vt)
-            self._rates(bitrate)
-            out, inp = self._type(H264, bitrate), self._type(NV12)
+            for key, value, vt in ((LOW_LATENCY, 0xFFFF, 11), (RATE_CONTROL, 1, 19), (B_FRAMES, 0, 19), (GOP_SIZE, 0x7FFFFFFF, 19)):
+                if self._set(key, value, vt) < 0:
+                    # Peak-constrained: with a constant rate, Intel's encoder ignores every later change of it.
+                    if key is RATE_CONTROL:
+                        self._set(key, 0, vt)
+                    elif key is GOP_SIZE:
+                        self._set(key, self.fps * 60, vt)
+            self._set(MEAN_BITRATE, most)
+            self._set(MAX_BITRATE, most)
+            # What one burst may take, so that no single picture blocks the link for long.
+            self._set(BUFFER_SIZE, max(400_000, min(bitrate // 5, 2_000_000)))
+            out, inp = self._type(H264, most), self._type(NV12)
             try:
                 mft.call(16, (UINT, PTR, UINT), 0, out.p, 0)
                 mft.call(15, (UINT, PTR, UINT), 0, inp.p, 0)
@@ -441,15 +473,14 @@ class Encoder:
         v.vt, v.v = vt, value
         return self.codec.raw(9, (PTR, PTR), byref(key), byref(v))
 
-    def _rates(self, bps):
-        self._set(MEAN_BITRATE, bps)
-        self._set(MAX_BITRATE, bps)
-        # What one burst may take: a tenth of a second, so that no single picture blocks the link.
-        self._set(BUFFER_SIZE, max(bps // 10, 60_000))
+    def bitrate(self, bps, boost=1):
+        """Takes effect from the next picture; nothing restarts. False if this encoder cannot.
 
-    def bitrate(self, bps):
-        """Takes effect from the next picture; nothing restarts."""
-        self._rates(int(bps))
+        The encoder shares the rate out over its full frame rate. Where fewer pictures are made,
+        [boost] is by how much, so that they get all of it.
+        """
+        self.live = self.live and self._set(MEAN_BITRATE, max(self.FLOOR, min(int(bps * boost), self.CEILING))) == 0    # 1 is also a no
+        return self.live
 
     def _pump(self, seconds, until):
         """Handles the encoder's events until until() is true."""
@@ -548,7 +579,7 @@ class Encoder:
             buf.release()
             sample.release()
 
-    def close(self):
+    def _stop(self):
         if getattr(self, "mft", None):
             self.mft.raw(23, (UINT, c_void_p), 0x10000001, None)
             self.mft.raw(23, (UINT, c_void_p), 2, None)
@@ -556,6 +587,10 @@ class Encoder:
             if c:
                 c.release()
         self.codec = self.events = self.mft = None
+        self._want = 0
+
+    def close(self):
+        self._stop()
         for c in reversed(self._own):
             c.release()
         self._own = []
@@ -767,8 +802,11 @@ class Flow:
 
 
 def fitting(rate, want, now=None):
-    """The width that still looks good at this rate. Changes late rather than flicker between two."""
-    steps = [(4_000_000, 1 << 16), (1_500_000, 1280), (600_000, 960), (0, 720)]
+    """The width that still looks good at this rate. Changes late rather than flicker between two.
+
+    Text suffers far more from being shrunk than from a low rate, so only a really poor link gets less.
+    """
+    steps = [(900_000, 1 << 16), (450_000, 1280), (0, 960)]
     best = next(w for r, w in steps if rate >= r)
     if now is not None and min(best, want) > now:
         best = next(w for r, w in steps if rate >= r * 1.5)
@@ -782,17 +820,23 @@ KIND = 0x11
 KEY, JPEG, POINTER_ONLY, ALIVE = 1, 2, 4, 8
 
 
-def worker(conn, options):
+def worker(conn):
     """Runs on its own, so that neither a driver fault nor the work here can touch the pointer.
 
-    Takes ("ack", n), ("view", options) and ("key",). Gives ready-made messages as bytes starting
-    with KIND, or pickled tuples: ("ready",), ("lost",), ("none", why).
+    Takes ("start", options), ("ack", n), ("view", options), ("key",), ("pause", mark) and ("resume",).
+    Gives ready-made messages as bytes starting with KIND, or pickled tuples: ("ready",), ("lost",),
+    ("paused", mark), ("none", why).
     """
     from .winput import full_speed, set_dpi_aware
     set_dpi_aware()
     full_speed()
     try:
-        _Worker(conn, options).run()
+        try:
+            api()                           # so the libraries are loaded by the time somebody looks
+            from . import screen            # noqa: F401
+        except OSError:
+            pass
+        _Worker(conn).run()
     except (Unavailable, OSError, EOFError) as e:
         try:
             conn.send(("none", str(e)))
@@ -801,16 +845,23 @@ def worker(conn, options):
 
 
 class _Worker:
-    SETTLE = 1.5            # after the last change, this long to sharpen the picture
+    SETTLE_AFTER = 0.12     # this long without a change, and the picture gets sharpened
     SETTLE_EVERY = 1 / 15
+    SETTLE_MOST = 45        # pictures; by then there is nothing left to gain
 
-    def __init__(self, conn, options):
-        self.conn, self.o = conn, options
-        self.flow = Flow(options["rate"], options["fps"], options["top"])
+    def __init__(self, conn):
+        self.conn = conn
+        self.o = {"monitor": 0}
+        self.flow = None
         self.screen = self.enc = None
         self.number = 0
         self.dirty = False              # something to send that has not been sent
         self.changed_at = self.sent_at = 0.0
+        self.settled = 0                # pictures sent since the last change
+        self.boost = 1
+        self.broke = []                 # when the encoder failed lately
+        self.fresh = False              # the phone has nothing to build on: the next picture must stand alone
+        self.paused = True
         self.lost = False
         self.ready = False
         self.where = None
@@ -818,8 +869,10 @@ class _Worker:
     def run(self):
         try:
             while True:
-                while self.conn.poll(0):
+                while self.conn.poll(None if self.paused else 0):
                     self.told(self.conn.recv())
+                if self.paused:
+                    continue
                 try:
                     self.look()
                 except Lost:
@@ -833,29 +886,54 @@ class _Worker:
                     continue
                 self.encoder()
                 now = time.perf_counter()
-                again = now - self.changed_at < self.SETTLE and now - self.sent_at >= self.SETTLE_EVERY
-                if (self.dirty or again) and now - self.sent_at >= 0.9 / self.o["fps"] and self.flow.clear():
+                due = self.dirty and now - self.sent_at >= 0.9 / self.o["fps"]
+                if (due or self.settling(now) and now - self.sent_at >= self.SETTLE_EVERY) and self.flow.clear():
                     self.picture(now)
                 else:
                     self.pointer()
         finally:
             self.drop()
 
+    def settling(self, now):
+        return not self.dirty and self.settled < self.SETTLE_MOST and now - self.changed_at >= self.SETTLE_AFTER
+
     def told(self, m):
-        if m[0] == "ack":
+        if m[0] == "start":
+            self.view(m[1])
+            self.flow = Flow(self.o["rate"], self.o["fps"], self.o["top"])
+            self.number = 0
+            self.ready = self.lost = False
+            self.begin()
+        elif m[0] == "ack":
             self.flow.acked(m[1])
         elif m[0] == "view":
-            other = m[1].get("monitor", self.o["monitor"]) != self.o["monitor"]
-            self.o.update(m[1])
+            self.view(m[1])
             self.flow.top = self.o["top"]
             self.flow.rate = min(self.flow.rate, self.flow.top)
-            if other:
-                self.drop()
+            self.settled = 0
         elif m[0] == "key":                 # the phone starts over
             self.flow.out.clear()
-            if self.enc:
-                self.enc.close()
-                self.enc = None
+            self.fresh = True
+        elif m[0] == "resume" and self.flow:
+            self.flow.out.clear()
+            self.lost = False               # said again if it still is
+            self.begin()
+        elif m[0] == "pause":
+            # Everything stays ready, but Windows is no longer asked for pictures.
+            self.paused = True
+            if self.screen:
+                self.screen.rest()
+            self.conn.send(("paused", m[1]))
+
+    def begin(self):
+        self.paused, self.fresh, self.where = False, True, None
+
+    def view(self, o):
+        other = o.get("monitor", self.o["monitor"]) != self.o["monitor"]
+        fps = self.o.get("fps")
+        self.o.update(o)
+        if other or fps != self.o.get("fps"):
+            self.drop()
 
     def drop(self):
         if self.enc:
@@ -874,30 +952,41 @@ class _Worker:
         now = time.perf_counter()
         if self.dirty:                       # held back by the frame rate or by a full link
             ms = 2
-        elif now - self.changed_at < self.SETTLE:
+        elif self.settled < self.SETTLE_MOST:
             ms = 12
         else:
             ms = 50
         changed, _ = self.screen.wait(ms if self.enc else 250)
         self.lost = False
         if changed:
-            self.dirty, self.changed_at = True, time.perf_counter()
+            self.dirty, self.changed_at, self.settled = True, time.perf_counter(), 0
 
     def encoder(self):
         rate = self.flow.judge()
         e = self.enc
-        width = fitting(self.flow.rate, self.o["width"], e.asked if e else None)
-        if e is None or width != e.asked:
+        want = min(self.o["width"], self.screen.size[0])
+        # "Sharper picture" keeps every pixel; a slow link then gets fewer pictures instead of smaller ones.
+        width = want if self.o.get("sharp") else fitting(self.flow.rate, want, e.asked if e else None)
+        now = time.perf_counter()
+        boost = 1
+        if e and self.settling(now):
+            boost = max(1, round(self.o["fps"] * self.SETTLE_EVERY))
+        off = e and not e.live and not 0.6 < self.flow.rate / e.built < 1.7       # it has to be made anew to change
+        if e is None or width != e.asked or off:
             if e:
                 e.close()
                 self.enc = None
             self.enc = Encoder(self.screen, width, self.o["fps"], int(self.flow.rate))
-            self.dirty, self.changed_at = True, time.perf_counter()
-            if not self.ready:
-                self.ready = True
-                self.conn.send(("ready",))
-        elif rate:
-            e.bitrate(rate)
+            self.boost = 1
+            self.dirty, self.changed_at, self.settled = True, now, 0
+        elif rate or boost != self.boost:
+            self.boost = boost
+            e.bitrate(self.flow.rate, boost)
+        if not self.ready:
+            self.ready = True
+            self.conn.send(("ready",))
+        if self.fresh:
+            self.dirty = True
 
     def at(self):
         from .winput import cursor_pos
@@ -910,10 +999,26 @@ class _Worker:
         return 65535, 65535
 
     def picture(self, now):
-        data, key = self.enc.encode()
+        if not self.dirty:
+            self.settled += 1
+        try:
+            data, key = self.enc.encode(self.fresh)
+        except ComError as e:
+            # A driver hiccup or a graphics reset: start over, unless that keeps happening.
+            self.broke = [t for t in self.broke if now - t < 10] + [now]
+            if len(self.broke) > 3:
+                raise Unavailable(str(e)) from None
+            self.drop()
+            self.fresh = True
+            return
         self.dirty, self.sent_at = False, now
         if not data:
             return
+        if self.fresh and not key and self.enc._n > 1:          # an encoder that does not take the hint
+            self.enc.close()
+            self.enc = None
+            return
+        self.fresh = False
         self.number += 1
         self.where = self.at()
         self.flow.sent(self.number, len(data))
@@ -929,12 +1034,29 @@ class _Worker:
 class Stream:
     """The worker, from the server's side."""
 
-    def __init__(self, options):
+    def __init__(self, options=None):
         import multiprocessing as mp
         self.conn, child = mp.Pipe()
-        self.proc = mp.get_context("spawn").Process(target=worker, args=(child, options), daemon=True)
+        self.proc = mp.get_context("spawn").Process(target=worker, args=(child,), daemon=True)
         self.proc.start()
         child.close()
+        if options:
+            self.start(options)
+
+    def start(self, options):
+        self.send("start", options)
+
+    def rest(self):
+        """Stops it for later use, with nothing left in between. False if it does not answer."""
+        self.send("pause", "end")
+        end = time.perf_counter() + 1.5
+        while (left := end - time.perf_counter()) > 0:
+            got = self.get(left)
+            if got == ("paused", "end"):
+                return True
+            if got is None or got[0] == "none":
+                break
+        return False
 
     def send(self, *m):
         try:

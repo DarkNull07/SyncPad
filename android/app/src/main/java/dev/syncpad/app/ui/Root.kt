@@ -98,6 +98,8 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
     var tab by rememberSaveable { mutableStateOf(start) }
     var sub by rememberSaveable { mutableStateOf(startSub) }
     val hub = shell.hub
+    val keep = remember { ScreenKeeper() }
+    DisposableEffect(Unit) { onDispose { keep.release() } }
     val paired = hub.laptops.isNotEmpty() || hub.hid.phase == HidPhase.CONNECTED || hub.mode == Mode.BT
     val full = sub == "gamepad"
     var choosing by remember { mutableStateOf(false) }
@@ -140,7 +142,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     "speed" -> SpeedPage(hub)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)
-                    Tab.SCREEN.name -> ScreenPage(shell, fullScreen) { if (sideways) fullWide = it else fullTall = it }
+                    Tab.SCREEN.name -> ScreenPage(shell, fullScreen, keep, transition.targetState == androidx.compose.animation.EnterExitState.PostExit) { if (sideways) fullWide = it else fullTall = it }
                     Tab.DECK.name -> DeckPage(shell)
                     else -> MorePage(shell) { sub = it }
                 }

@@ -174,9 +174,9 @@ def build(version, notes):
     date = bump(version, notes)
     make(version, date)
     shutil.rmtree(HOST / "build", ignore_errors=True)
-    run("git", "add", "-A")
+    run("git", "add", "-u")               # never somebody's unfinished new files
     check_tree()
-    run("git", "commit", "-m", f"SyncPad {version}", "-m", "\n".join(f"- {n}" for n in notes), "-m", "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+    run("git", "commit", "-m", f"SyncPad {version}", "-m", "\n".join(f"- {n}" for n in notes), "-m", "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>")
     keep_local(version)
     print(f"ready: {version}. Nothing is published. Next: tools/release.py {version} --publish")
 
@@ -249,12 +249,12 @@ def ci(version, notes):
     touched = [HOST / "syncpad/__init__.py", ANDROID / "app/build.gradle.kts", ROOT / "CHANGELOG.md"]
     before = {p: p.read_bytes() for p in touched}
     try:
-        if run("git", "status", "--porcelain").strip():
+        if run("git", "status", "--porcelain", "--untracked-files=no").strip():
             die("commit or stash the changes first, so the release holds only what is committed")
         bump(version, notes)
         run("git", "add", *[str(p.relative_to(ROOT)) for p in touched])
         check_tree()
-        run("git", "commit", "-m", f"SyncPad {version}", "-m", "\n".join(f"- {n}" for n in notes), "-m", "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+        run("git", "commit", "-m", f"SyncPad {version}", "-m", "\n".join(f"- {n}" for n in notes), "-m", "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>")
     except BaseException:
         for p, b in before.items():
             p.write_bytes(b)
@@ -288,7 +288,7 @@ def gh():
 def publish(version):
     if current() != version or f"SyncPad {version}" not in run("git", "log", "-1", "--format=%s"):
         die(f"prepare {version} first")
-    if run("git", "status", "--porcelain").strip():
+    if run("git", "status", "--porcelain", "--untracked-files=no").strip():
         die("there are changes that are not committed")
     check_tree()
     sums = dict(reversed(l.split("  ")) for l in (OUT / "SHA256SUMS.txt").read_text("utf-8").splitlines())

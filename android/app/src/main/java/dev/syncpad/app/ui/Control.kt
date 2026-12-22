@@ -354,13 +354,13 @@ private fun ColumnScope.Slides(shell: Shell, works: Boolean, aiming: Boolean, ai
  * float over it, and can be folded away into a small handle.
  */
 @Composable
-fun ScreenPage(shell: Shell, full: Boolean = false, setFull: (Boolean) -> Unit = {}) {
-    val view = remember { arrayOfNulls<ScreenView>(1) }
+fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remember { ScreenKeeper() }, leaving: Boolean = false, setFull: (Boolean) -> Unit = {}) {
+    val hub = shell.hub
+    LaunchedEffect(leaving) { if (leaving) keep.view?.keepPicture() }
     val t = rememberTyping(shell)
     val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var monitors by remember { mutableIntStateOf(1) }
-    var monitor by remember { mutableIntStateOf(0) }
-    var sharp by remember { mutableStateOf(false) }
+    var monitors by remember { mutableIntStateOf(keep.view?.monitors ?: 1) }
+    var monitor by remember { mutableIntStateOf(keep.view?.monitor ?: 0) }
     var hint by rememberSaveable { mutableStateOf(true) }
     var wide by rememberSaveable { mutableStateOf(false) }
     var folded by rememberSaveable { mutableStateOf(false) }
@@ -374,8 +374,8 @@ fun ScreenPage(shell: Shell, full: Boolean = false, setFull: (Boolean) -> Unit =
         add { Key("Rotate", it, Icons.Rounded.ScreenRotation, lit = wide, shape = R12) { shell.haptic(8); wide = !wide } }
         add { Key("Keyboard", it, Icons.Rounded.Keyboard, lit = t.keyboard, shape = R12) { t.toggleKeyboard() } }
         add { Key("Extra keys", it, text = "Keys", lit = t.extras, shape = R12, size = 14) { t.toggleExtras() } }
-        add { Key("Sharper picture", it, Icons.Rounded.HighQuality, lit = sharp, shape = R12) { shell.haptic(8); sharp = !sharp; view[0]?.quality = if (sharp) 85 else 60 } }
-        if (monitors > 1) add { Key("Monitor ${monitor + 1}", it, text = "${monitor + 1}/$monitors", shape = R12, size = 14) { shell.haptic(8); monitor = (monitor + 1) % monitors; view[0]?.monitor = monitor } }
+        add { Key("Sharper picture", it, Icons.Rounded.HighQuality, lit = hub.sharp, shape = R12) { shell.haptic(8); hub.sharp = !hub.sharp; hub.notice = if (hub.sharp) "Sharper picture: uses more data" else "Normal picture" } }
+        if (monitors > 1) add { Key("Monitor ${monitor + 1}", it, text = "${monitor + 1}/$monitors", shape = R12, size = 14) { shell.haptic(8); monitor = (monitor + 1) % monitors; keep.view?.monitor = monitor } }
     }
     val bar: @Composable (Modifier) -> Unit = { m ->
         Row(m.widthIn(max = 440.dp).fillMaxWidth().clip(R18).background(S1.copy(alpha = if (full) .86f else 1f)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -386,8 +386,11 @@ fun ScreenPage(shell: Shell, full: Boolean = false, setFull: (Boolean) -> Unit =
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView({ c ->
-                ScreenView(c, shell.hub, shell::haptic).also { v -> view[0] = v; v.onMonitors = { monitors = it }; v.onTouch = { hint = false } }
-            }, Modifier.fillMaxSize().clip(if (full) RectangleShape else R24), update = { it.fillWidth = sideways && t.keyboard })
+                keep.take { ScreenView(c, hub, shell::haptic) }.also { v -> v.onMonitors = { monitors = it }; v.onTouch = { hint = false } }
+            }, Modifier.fillMaxSize().clip(if (full) RectangleShape else R24), update = {
+                it.fillWidth = sideways && t.keyboard
+                it.quality = if (hub.sharp) 85 else 60
+            })
             Catcher(t)
             androidx.compose.animation.AnimatedVisibility(hint && !sideways, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
                 Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = Dim, fontSize = 14.sp, lineHeight = 21.sp,
@@ -406,6 +409,19 @@ fun ScreenPage(shell: Shell, full: Boolean = false, setFull: (Boolean) -> Unit =
         }
         if (!sideways && !floating) bar(Modifier.align(Alignment.CenterHorizontally).padding(start = 12.dp, end = 12.dp, top = 6.dp))
     }
+}
+
+/** Holds on to the screen view while other pages are open, so that coming back does not start over. */
+class ScreenKeeper {
+    var view: ScreenView? = null; private set
+
+    fun take(make: () -> ScreenView): ScreenView {
+        val v = view ?: make().also { view = it }
+        (v.parent as? android.view.ViewGroup)?.removeView(v)
+        return v
+    }
+
+    fun release() { view?.release(); view = null }
 }
 
 /** The long side of a sideways phone without the camera, so the tools never sit under it. */

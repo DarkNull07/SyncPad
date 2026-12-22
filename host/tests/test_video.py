@@ -84,10 +84,10 @@ def test_flow_is_not_raised_by_a_still_screen():
 
 
 def test_width_follows_the_rate_without_flicker():
-    f = video.fitting
-    assert f(12e6, 1920) == 1920 and f(2e6, 1920) == 1280 and f(1e5, 1920) == 720 and f(12e6, 1280) == 1280
-    assert f(1.6e6, 1920, 960) == 960 and f(2.4e6, 1920, 960) == 1280      # up only with room to spare
-    assert f(1.4e6, 1920, 1280) == 960                                     # down at once
+    assert video.fitting(12e6, 1920) == 1920 and video.fitting(1.5e6, 1920) == 1920 and video.fitting(3e5, 1920) == 960
+    assert video.fitting(6e5, 1920, 1920) == 1280               # down at once
+    assert video.fitting(1e6, 1920, 1280) == 1280               # up only with room to spare
+    assert video.fitting(1.5e6, 1920, 1280) == 1920
 
 
 def test_low_delay_header():
@@ -117,7 +117,7 @@ def watch(srv, **want):
     link = srv.config.pair_link(srv.port)
     p = Phone(link, srv.port, kind=wire.KIND_SCREEN)
     p.sock.settimeout(20)
-    assert p.welcome["video"] == 1
+    assert p.welcome["video"] == 2
     p.send(t="stream", w=1920, m=0, **want)
     return p
 
@@ -169,6 +169,125 @@ def test_stream_for_real(srv):
             break
     assert flags & video.KEY
     p.close()
+
+
+def picture(p, seconds=10):
+    """The next message with a picture in it, acknowledged."""
+    end = time.time() + seconds
+    while time.time() < end:
+        flags, n, w, h, data = message(p)
+        if n:
+            p.ch.send(struct.pack(">BI", wire.M_ACK, n))
+            return flags, n, w, data
+    raise AssertionError("no picture")
+
+
+def test_a_look_away_and_back(srv):
+    """The phone changes tabs: nothing is sent meanwhile, and coming back takes no new process or encoder."""
+    if not hardware():
+        pytest.skip("no video encoder here, or the laptop is locked")
+    p = watch(srv)
+    picture(p)
+    assert srv.viewers == 1
+    p.send(t="pause")
+    end = time.time() + 5
+    while srv.viewers and time.time() < end:
+        time.sleep(0.02)
+    assert srv.viewers == 0
+    p.sock.settimeout(1.5)
+    try:
+        while True:                                          # what was still under way
+            message(p)
+    except (OSError, wire.WireError):
+        pass
+    p.close()                                                # (the read above gave up half way, so start anew)
+    end = time.time() + 5
+    while not srv._ready and time.time() < end:
+        time.sleep(0.02)
+    pid = srv._ready[0].proc.pid
+    t = time.perf_counter()
+    p = watch(srv)
+    flags, n, _, data = picture(p)
+    took = time.perf_counter() - t
+    assert flags & video.KEY and n == 1 and took < 0.8, took
+    assert srv._ready is None
+    p.send(t="pause")
+    p.send(t="resume")
+    while True:
+        flags, n, _, data = picture(p)
+        if flags & video.KEY:
+            break
+    assert {7, 8, 5} <= {t for t, _, _ in video.nals(data)}   # enough for a new decoder
+    assert srv.viewers == 1
+    p.close()
+    end = time.time() + 5
+    while not srv._ready and time.time() < end:
+        time.sleep(0.02)
+    assert srv._ready[0].proc.pid == pid
+
+
+def test_sharper_picture_keeps_every_pixel():
+    class Quiet:
+        def __init__(self):
+            self.said = []
+
+        def send(self, m):
+            self.said.append(m)
+
+    class Enc:
+        asked, built, live, rates = 1280, 2_500_000, True, ()
+
+        def __init__(self, screen, width, fps, rate):
+            self.asked = width
+
+        def bitrate(self, *a):
+            self.rates += (a,)
+
+        def close(self):
+            pass
+
+    class Scr:
+        size = 1920, 1080
+
+    w = video._Worker(Quiet())
+    o = {"monitor": 0, "width": 2560, "top": 20_000_000, "fps": 30, "rate": 2_500_000}
+    real, video.Encoder = video.Encoder, Enc
+    try:
+        w.told(("start", {**o, "sharp": False}))
+        w.screen = Scr()
+        w.encoder()
+        assert w.enc.asked == 1920
+        w.flow.rate = 5e5
+        w.encoder()
+        assert w.enc.asked == 1280
+        w.told(("view", {"sharp": True}))
+        w.encoder()
+        assert w.enc.asked == 1920                            # never more than there is
+        e = w.enc
+        w.dirty = False
+        w.changed_at -= 1
+        w.encoder()
+        assert e.rates[-1][1] == 2                            # still: fewer pictures, each with a larger share
+        w.dirty = True
+        w.encoder()
+        assert w.enc is e and e.rates[-1][1] == 1
+    finally:
+        video.Encoder = real
+
+
+def test_encoder_follows_a_new_rate():
+    """Intel's encoder says yes to a new rate and ignores it, unless it was set up for that."""
+    if not hardware():
+        pytest.skip("no video encoder here, or the laptop is locked")
+    s = video.Screen()
+    try:
+        e = video.Encoder(s, 1920, 60, 2_500_000)
+        for _ in range(3):
+            e.encode()
+        assert e.bitrate(8_000_000) or not e.live
+        e.close()
+    finally:
+        s.close()
 
 
 def test_falls_back_to_pictures(srv, monkeypatch):

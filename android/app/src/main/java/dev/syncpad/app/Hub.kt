@@ -145,6 +145,7 @@ class Hub(private val ctx: Context) : Sink {
     var btSpeed: Float by pref("btspeed", 1f) { hidLink.speed = btSpeed }
     var checkUpdates: Boolean by pref("updates", true) { if (checkUpdates) checkForUpdate(force = true) else update = null }
     var remote: Boolean by pref("remote", true) { link.remote = remote; if (remote) link.tellRemote() }
+    var sharp: Boolean by pref("sharp", false)
     var toldUnsteady = false
 
     val version: String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()

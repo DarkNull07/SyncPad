@@ -158,6 +158,57 @@ class UiTest {
         rule.onNodeWithContentDescriptionClick("Keyboard"); rule.waitForIdle()
         org.junit.Assert.assertTrue("the same keys as the pad", there("Esc") && there("Ctrl") && there("Up arrow"))
     }
+    /** Two fingers on the view, from [a] apart to [b] apart, around the middle, moving by [dy]. */
+    private fun fingers(a: Float, b: Float, dy: Float = 0f) = rule.runOnUiThread {
+        val v = screenView(); val t = android.os.SystemClock.uptimeMillis()
+        val ids = Array(2) { i -> android.view.MotionEvent.PointerProperties().apply { id = i; toolType = 1 } }
+        fun send(action: Int, n: Int, i: Int) {
+            val f = i / 20f; val half = (a + (b - a) * f) / 2
+            val at = Array(2) { k -> android.view.MotionEvent.PointerCoords().apply { x = v.width / 2f + if (k == 0) -half else half; y = v.height / 2f + dy * f; pressure = 1f; size = 1f } }
+            v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + i * 16L, action, n, ids, at, 0, 0, 1f, 1f, 0, 0, 0, 0))
+        }
+        send(0, 1, 0); send(5 or (1 shl 8), 2, 0)
+        for (i in 1..20) {
+            send(2, 2, i)
+            // The picture and everything drawn over it must agree at every step, not only once the next video picture comes.
+            val fit = field("fit").get(v) as android.graphics.RectF
+            val tex = (v as android.view.ViewGroup).getChildAt(0)
+            org.junit.Assert.assertEquals(fit.left, tex.translationX, .5f); org.junit.Assert.assertEquals(fit.top, tex.translationY, .5f)
+            org.junit.Assert.assertEquals(fit.width(), tex.width * tex.scaleX, .5f); org.junit.Assert.assertEquals(fit.height(), tex.height * tex.scaleY, .5f)
+        }
+        send(6 or (1 shl 8), 2, 20); send(1, 1, 20)
+    }
+    private fun zoom() = field("zoom").getFloat(screenView())
+
+    @Test @Config(qualifiers = "w360dp-h800dp-480dpi") fun screenZooms() = shot("screen_zoomed", Tab.SCREEN) {
+        laptop(); picture()
+        fingers(300f, 900f)
+        org.junit.Assert.assertTrue("zoom is ${zoom()}", zoom() in 2.2f..3.1f)
+        org.junit.Assert.assertFalse("a pinch does not scroll the laptop", field("slide").getBoolean(screenView()))
+        fingers(900f, 200f)
+        org.junit.Assert.assertEquals("closed again", 1f, zoom(), 0f)
+        fingers(400f, 410f, dy = 300f)                      // side by side: a scroll, which must not zoom
+        org.junit.Assert.assertEquals(1f, zoom(), 0f)
+        org.junit.Assert.assertTrue(field("slide").getBoolean(screenView()))
+        fingers(300f, 700f)
+    }
+
+    /** Another tab and back: the same view with the same zoom, not a new start. */
+    @Test @Config(qualifiers = "w360dp-h800dp-480dpi") fun screenIsKept() = shot("screen_kept", Tab.SCREEN) {
+        laptop(); picture()
+        rule.onNodeWithContentDescriptionClick("Sharper picture"); rule.waitForIdle()
+        val before = screenView()
+        fingers(300f, 700f)
+        val z = zoom()
+        rule.onNodeWithText("Pad").performClick(); rule.waitForIdle()
+        org.junit.Assert.assertFalse(before.isAttachedToWindow)
+        rule.onNodeWithText("Screen").performClick(); rule.waitForIdle()
+        org.junit.Assert.assertSame(before, screenView())
+        org.junit.Assert.assertEquals(z, zoom(), 0f)
+        org.junit.Assert.assertTrue("still set", hub.sharp)
+        org.junit.Assert.assertEquals(85, field("quality").getInt(before))
+    }
+
     /** Leaving the tab gives the bars back. */
     @Test @Config(qualifiers = "w800dp-h360dp-land-480dpi") fun screenGivesTheBarsBack() = shot("screen_wide_left", Tab.SCREEN) {
         laptop()

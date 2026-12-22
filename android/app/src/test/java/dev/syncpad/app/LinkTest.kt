@@ -73,7 +73,7 @@ class LinkTest {
         link.start(Laptop.parse(startHost())!!)
         await("connect") { link.status.phase == Phase.CONNECTED }
         val ch = link.openChannel(Wire.SCREEN)!!
-        assertEquals(1, ch.welcome.getInt("video"))
+        assertEquals(2, ch.welcome.getInt("video"))
         ch.send(JSONObject().put("t", "stream").put("w", 1280).put("m", 0).toString().toByteArray())
         var last = 0
         while (last < 4) {
@@ -90,6 +90,15 @@ class LinkTest {
             }
             last = number
             ch.send(java.nio.ByteBuffer.allocate(5).put(Wire.ACK).putInt(number).array())
+        }
+        // Another tab and back: silence, then a picture that stands alone.
+        ch.send("""{"t":"pause"}""".toByteArray())
+        ch.send(JSONObject().put("t", "resume").toString().toByteArray())
+        while (true) {
+            val d = ch.recv()
+            if (d[0] != Wire.VIDEO || java.nio.ByteBuffer.wrap(d, 2, 4).int == 0) continue
+            ch.send(java.nio.ByteBuffer.allocate(5).put(Wire.ACK).put(d, 2, 4).array())
+            if (d[1].toInt() and 1 != 0) { listOf(7, 8, 5).forEach { assertNotNull("unit $it", dev.syncpad.app.ui.H264.unit(d, 15, it)) }; break }
         }
         ch.close()
     }

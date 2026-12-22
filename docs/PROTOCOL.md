@@ -115,7 +115,7 @@ take long. Through iroh, the control stream is sent before screen and file strea
 
 ### Video
 
-A laptop that may send video says so in this channel's welcome: `"video":1`. The
+A laptop that may send video says so in this channel's welcome: `"video":2`. The
 phone then sends `{"t":"stream","w":maxWidth,"m":monitor,"sharp":bool,"far":bool}`
 (`far`: through the internet) instead of `next`, and the laptop sends on its own:
 
@@ -129,11 +129,16 @@ phone then sends `{"t":"stream","w":maxWidth,"m":monitor,"sharp":bool,"far":bool
 | 8 | none, a sign of life every 5 s while nothing changes |
 
 The phone answers `12 | number u32` once it took a picture in (number 0 for flags
-2 and 8). From how long that takes the laptop sets the bitrate, and below certain
-rates the size; with too much unanswered it does not encode at all, so a slow link
+2 and 8). From how long that takes the laptop sets the bitrate, and on really
+poor links the size; with too much unanswered it does not encode at all, so a slow link
 means fewer and lighter pictures and not older ones. `{"t":"view",...}` changes the
 wishes, `{"t":"key"}` asks for a fresh start. `{"t":"novideo"}` from the laptop:
 it cannot, use `next`.
+
+From `"video":2` on, `{"t":"pause"}` stops the pictures while the phone shows something
+else, with everything kept ready; the signs of life go on. `{"t":"resume"}` continues with
+a key picture. The laptop keeps a finished stream ready for two minutes as well, since
+starting one takes about a second and continuing one about 20 ms.
 
 ## File channel
 

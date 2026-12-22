@@ -5,10 +5,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Choreographer
@@ -28,6 +29,7 @@ import dev.syncpad.app.net.Channel
 import dev.syncpad.app.net.Wire
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -229,21 +231,29 @@ private const val HEAD = 15
 private const val KEY = 1
 private const val JPEG = 2
 private const val ALIVE = 8
+/** How long a stream nobody looks at stays open, paused, for a quick return. */
+private const val REST = 120_000L
 
-/** Live view of the laptop screen. Tap clicks there, hold then drag drags, pinch zooms the view. */
-
+/**
+ * Live view of the laptop screen. Tap clicks there, hold then drag drags, pinch zooms the view.
+ *
+ * One of these lives as long as the app is open. Away from its tab it only pauses the stream, so coming back
+ * shows the last picture at once and the live one a moment later, with the zoom as it was left.
+ */
 class ScreenView(context: Context, private val hub: Hub, private val haptic: (Int) -> Unit) : FrameLayout(context) {
     var monitor = 0
-        set(v) { field = v; tellView() }
+        set(v) { if (v != field) { field = v; tellView() } }
     var quality = 60
-        set(v) { field = v; tellView() }
+        set(v) { if (v != field) { field = v; tellView() } }
     @Volatile var monitors = 1; private set
     var onMonitors: (Int) -> Unit = {}
     var onTouch: () -> Unit = {}
 
     @Volatile private var bmp: Bitmap? = null
+    /** Where the laptop says its pointer is, and where this phone just put it. */
     @Volatile private var cur = floatArrayOf(-1f, -1f)
-    @Volatile private var alive = false
+    private var mine = cur
+    private var mineUntil = 0L
     @Volatile private var chan: Channel? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_DIM; textAlign = Paint.Align.CENTER; textSize = 15 * resources.displayMetrics.scaledDensity }
@@ -252,7 +262,6 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private var zoom = 1f
     private var panX = 0f
     private var panY = 0f
-    private val m = Matrix()
 
     /**
      * Fills the width even where that leaves part of the height out of view: what is left above a keyboard is
@@ -262,17 +271,69 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         set(v) { if (v != field) { field = v; if (v) aim = true; place() } }
     private var aim = false
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        alive = true
-        thread(name = "syncpad-screen") { loop() }
+    // ---- on screen or not
+    private val ui = Handler(Looper.getMainLooper())
+    /** Everything said to the laptop from the main thread, in order. */
+    private val say = Executors.newSingleThreadExecutor { Thread(it, "syncpad-screen-say").apply { isDaemon = true } }
+    private val lock = Object()
+    private var attached = false
+    private var window = true
+    @Volatile private var visible = false
+    private var running = false                     // the loop below; under [lock]
+    /** Nothing new has been drawn since the view came back. */
+    @Volatile private var waiting = true
+    /** The last picture, shown until then. */
+    private var snap: Bitmap? = null
+    private var of: String? = null                  // which laptop all this is about
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); attached = true; looked() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); attached = false; looked() }
+    override fun onWindowVisibilityChanged(v: Int) { super.onWindowVisibilityChanged(v); window = v == VISIBLE; looked() }
+
+    private fun looked() {
+        val on = attached && window
+        if (on == visible) return
+        if (!on) keepPicture()
+        visible = on
+        ui.removeCallbacksAndMessages(null)
+        if (on) {
+            troubles = 0
+            waiting = true
+            val now = hub.link.laptop?.hostId
+            if (now != of) {                        // another laptop: nothing of the old one may show
+                of = now; snap = null; bmp = null; vw = 0; vh = 0; zoom = 1f; monitor = 0
+                chan?.close()
+            }
+            synchronized(lock) {
+                lock.notifyAll()
+                if (!running) { running = true; thread(name = "syncpad-screen") { loop() } }
+            }
+            if (surface != null) tell("resume")
+            // The line can have died unnoticed meanwhile. Then start over rather than wait for it.
+            val then = chan
+            if (streaming) ui.postDelayed({ if (waiting && chan === then) then?.close() }, 2000L + 4 * maxOf(0, hub.status.rtt))
+        } else {
+            removeCallbacks(hold)
+            if (dragging) { hub.button(0, false); dragging = false }
+            if (canRest) { tell("pause"); ui.postDelayed({ if (!visible) chan?.close() }, REST) } else chan?.close()
+        }
+        invalidate()
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        alive = false
+    /** Takes a copy of what is shown, while it still can be: the video's surface goes with the page. */
+    fun keepPicture() {
+        if (waiting || vw == 0 || !texture.isAvailable) return
+        val w = min(vw, 1280)
+        runCatching { texture.getBitmap(w, maxOf(1, w * vh / vw)) }.getOrNull()?.let { snap = it }
+    }
+
+    /** The app is closing. */
+    fun release() {
+        attached = false
+        looked()
+        ui.removeCallbacksAndMessages(null)
         chan?.close()
-        if (dragging) hub.button(0, false)
+        say.shutdown()
     }
 
     // ---- what the link can carry: size and quality follow how long the network takes per frame
@@ -284,7 +345,8 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private val frames = ArrayDeque<Long>()
 
     private fun pick(): Pair<Int, Int> {
-        val want = (maxOf(width, height) * zoom).toInt().coerceIn(640, 1920)
+        // In steps, so that a pinch does not ask for a new size with every movement.
+        val want = LEVELS.last { it.first >= min((maxOf(width, height) * zoom).toInt(), LEVELS[0].first) }.first
         if (quality >= 80) return want to 85                     // "Sharper picture": as asked, whatever it costs
         val (w, q) = LEVELS[level]
         return minOf(want, w) to q
@@ -302,16 +364,21 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         // On the internet, start small and grow; nearby, start sharp.
         level = if (hub.status.via.startsWith("Internet")) 3 else 1
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
-        while (alive) {
+        while (true) {
+            synchronized(lock) {
+                // The video needs its surface, which takes a frame or two to appear.
+                val end = System.nanoTime() + 1_000_000_000L
+                while (visible && surface == null && video && System.nanoTime() < end) lock.wait(100)
+                if (!visible) { running = false; return }
+            }
             val ch = hub.link.openChannel(Wire.SCREEN)
             if (ch == null) { Thread.sleep(700); continue }
             chan = ch
             try {
-                val s = surface
-                if (ch.welcome.optInt("video") > 0 && video && s != null) watch(ch, s) else pictures(ch)
+                if (ch.welcome.optInt("video") > 0 && video && surface != null) watch(ch) else pictures(ch)
             } catch (_: Exception) {
-            } finally { streaming = false; ch.close() }
-            if (alive) Thread.sleep(300)
+            } finally { streaming = false; canRest = false; ch.close() }
+            if (visible) Thread.sleep(300)
         }
     }
 
@@ -319,27 +386,45 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private val texture = TextureView(context).apply {
         isOpaque = false
         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t); place(); chan?.close() }
+            override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
+                synchronized(lock) { surface = Surface(t); lock.notifyAll() }
+                place()
+                tell("resume")                              // a new surface needs a picture that stands alone
+            }
             override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = place()
-            override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
-            override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { surface = null; chan?.close(); return true }
+            override fun onSurfaceTextureUpdated(t: SurfaceTexture) {
+                if (waiting && visible) { waiting = false; this@ScreenView.invalidate() }
+                snap = null
+            }
+            override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+                val s = surface; val p = player
+                surface = null; player = null
+                // The decoder has to let go first, and that can take a moment.
+                thread { p?.close(); s?.release(); t.release() }
+                return false
+            }
         }
     }
     @Volatile private var surface: Surface? = null
-    /** Off once this phone's decoder or the laptop's encoder turned out not to work: pictures are the fallback. */
-    @Volatile private var video = true
+    @Volatile private var player: Player? = null
+    /** Until when to do without, once this phone's decoder or the laptop's encoder did not work: pictures are the fallback. */
+    @Volatile private var noVideo = 0L
+    private val video get() = SystemClock.elapsedRealtime() >= noVideo
+    private fun giveUp() { noVideo = SystemClock.elapsedRealtime() + 300_000 }
     @Volatile private var streaming = false
-    private var troubles = 0
+    @Volatile private var canRest = false                   // the laptop knows "pause"
+    @Volatile private var troubles = 0
     @Volatile private var vw = 0
     @Volatile private var vh = 0
 
     private fun wish(t: String) = JSONObject().put("t", t).put("w", if (quality >= 80) 2560 else 1920).put("m", monitor)
         .put("sharp", quality >= 80).put("far", hub.status.via.startsWith("Internet")).toString().toByteArray()
 
-    private fun tellView() {
-        val ch = chan ?: return
-        if (streaming) thread { runCatching { ch.send(wish("view")) } }
+    private fun tell(t: String) {
+        if (say.isShutdown) return
+        say.execute { if (streaming) runCatching { chan?.send(wish(t)) } }
     }
+    private fun tellView() = tell("view")
 
     private fun count() {
         val now = System.nanoTime()
@@ -347,21 +432,24 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         synchronized(frames) { frames.addLast(now); while (frames.size > 1 && now - frames.first() > 1_000_000_000L) frames.removeFirst(); fps = frames.size.toFloat() }
     }
 
-    private fun watch(ch: Channel, s: Surface) {
-        val player = Player(s) {
+    private fun watch(ch: Channel) {
+        fun make(s: Surface) = Player(s) {
             count()
+            troubles = 0
             netMs = hub.status.rtt
             if (bmp != null) bmp = null                    // back from the lock screen
             postInvalidateOnAnimation()
         }
         try {
-            streaming = true
             ch.send(wish("stream"))
-            while (alive) {
+            canRest = ch.welcome.optInt("video") > 1
+            streaming = true
+            if (!visible) tell("pause")                    // left again while this was starting
+            while (true) {
                 val d = ch.recv()
                 if (d.isEmpty()) continue
                 if (d[0] == '{'.code.toByte()) {
-                    if (JSONObject(String(d)).optString("t") == "novideo") { video = false; return }
+                    if (JSONObject(String(d)).optString("t") == "novideo") { giveUp(); return }
                     continue
                 }
                 if (d[0] != Wire.VIDEO || d.size < HEAD) continue
@@ -376,25 +464,30 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
                     if (n != monitors) { monitors = n; post { onMonitors(n) } }
                     postInvalidateOnAnimation()
                 }
-                if (number != 0) {
+                val s = surface
+                if (number != 0 && s != null && visible) {
                     if (w != vw || h != vh) { vw = w; vh = h; post { place() } }
+                    val key = flags and KEY != 0
+                    val p = player?.takeIf { it.surface === s && !it.closed } ?: if (key) make(s).also { player = it } else null
                     try {
-                        player.feed(d, HEAD, w, h, flags and KEY != 0)
-                        check(player.owed < 40) { "nothing comes out" }
-                        if (player.owed == 0) troubles = 0
+                        p?.feed(d, HEAD, w, h, key)
+                        check(p == null || p.owed < 40) { "nothing comes out" }
                     } catch (_: Exception) {
+                        p?.close()
                         // Once or twice can be the phone taking its decoder back; more often, do without.
-                        if (++troubles >= 3) { video = false; return }
-                        player.close()
-                        ch.send(wish("key"))
+                        if (surface === s && visible) {
+                            if (++troubles >= 3) { giveUp(); return }
+                            ch.send(wish("key"))
+                        }
                     }
-                } else if (flags and JPEG != 0) BitmapFactory.decodeByteArray(d, HEAD, d.size - HEAD)?.let { bmp = it; count(); postInvalidateOnAnimation() }
+                } else if (flags and JPEG != 0) BitmapFactory.decodeByteArray(d, HEAD, d.size - HEAD)?.let { bmp = it; waiting = false; count(); postInvalidateOnAnimation() }
                 // Said only now, so the laptop's pace follows what this phone can show.
                 if (number != 0 || flags and (JPEG or ALIVE) != 0) ch.send(ByteBuffer.allocate(5).put(Wire.ACK).putInt(number).array())
             }
         } finally {
             streaming = false
-            player.close()
+            player?.close()
+            player = null
         }
     }
 
@@ -413,8 +506,9 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         }
         // Two requests in flight, so the next frame is already on its way while this one draws.
         ask(); ask()
-        var spare: Bitmap? = null              // the frame before last is decoded over, so frames cost no new memory
-        while (alive) {
+        // Old frames are decoded over, so frames cost no new memory; but only once the display is surely done with them.
+        val old = ArrayDeque<Bitmap>()
+        while (visible) {
             val d = ch.recv()
             val took = ((System.nanoTime() - sent.removeFirst()) / 1_000_000).toInt()
             if (d.size < 10) { ask(); continue }
@@ -429,49 +523,66 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
             ask()
             if (fw > 0 && d.size > at) {
                 adapt(maxOf(1, took - waited))
-                val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = spare?.takeIf { it.width == fw && it.height == fh } }
+                val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = if (old.size > 3) old.removeFirst().takeIf { it.width == fw && it.height == fh } else null }
                 val next = try { BitmapFactory.decodeByteArray(d, at, d.size - at, o) } catch (_: IllegalArgumentException) { BitmapFactory.decodeByteArray(d, at, d.size - at) }
-                if (next != null) { spare = old; old = bmp; bmp = next; if (next.width != vw || next.height != vh) { vw = next.width; vh = next.height; post { place() } } }
+                if (next != null) { bmp?.let { old.addLast(it) }; bmp = next; waiting = false; if (next.width != vw || next.height != vh) { vw = next.width; vh = next.height; post { place() } } }
                 count()
             }
             postInvalidateOnAnimation()
         }
     }
-    private var old: Bitmap? = null
 
     private fun size(): Pair<Int, Int>? = bmp?.let { it.width to it.height } ?: if (vw > 0) vw to vh else null
+    private var placed = 0f
 
-    /** Puts the picture where the zoom and the pan want it. On the main thread. */
+    /** Whether the picture's shape is another one, and not just the same rounded differently. */
+    private fun shape(s: Pair<Int, Int>) = s.first.toFloat() / s.second
+
+    /**
+     * Puts the picture where the zoom and the pan want it. On the main thread.
+     *
+     * The video's view itself is moved. TextureView has a transform of its own for this, but that waits for the
+     * next video picture before it shows: on a still screen the pointer would run away from the picture.
+     */
     private fun place() {
         if (width == 0) return
-        size()?.let { (w, h) -> layout(w, h) } ?: return
-        m.setRectToRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), fit, Matrix.ScaleToFit.FILL)
-        texture.setTransform(m)
+        val s = size() ?: return
+        placed = shape(s)
+        layout(s.first, s.second)
+        texture.pivotX = 0f; texture.pivotY = 0f
+        texture.scaleX = fit.width() / width; texture.scaleY = fit.height() / height
+        texture.translationX = fit.left; texture.translationY = fit.top
         invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); place() }
 
     override fun dispatchDraw(c: Canvas) {
+        size()?.let { if (abs(shape(it) - placed) > .01f || aim) place() }
+        if (waiting) snap?.let { c.drawBitmap(it, null, fit, paint) }
         super.dispatchDraw(c)
         overlay(c)
     }
 
+    private fun pointer(): FloatArray {
+        val left = mineUntil - SystemClock.uptimeMillis()
+        if (left <= 0) return cur
+        postInvalidateDelayed(left + 1)
+        return mine
+    }
+
     /** Over the video: the lock screen's picture, the pointer, and how the link is doing. */
     private fun overlay(c: Canvas) {
-        val b = bmp
-        val size = size()
-        if (size == null) {
+        if (size() == null) {
             c.drawText(if (!hub.online && hub.usingBt) "Screen view needs Wi-Fi or USB" else "Waiting for the laptop screen", width / 2f, height / 2f, text)
             return
         }
-        layout(size.first, size.second)
-        if (b != null) c.drawBitmap(b, null, fit, paint)
-        val (x, y) = cur
+        bmp?.let { c.drawBitmap(it, null, fit, paint) }
+        val (x, y) = pointer()
         if (x < 1f || y < 1f) c.drawCircle(fit.left + x * fit.width(), fit.top + y * fit.height(), 7 * resources.displayMetrics.density, ring)
         // Frames per second and the network's share of each frame, top left.
         val still = System.nanoTime() - lastNew > 1_200_000_000L
-        val label = (if (still) "Still" else "${fps.toInt()} fps") + if (netMs >= 0) "  ${netMs} ms" else ""
+        val label = if (waiting && bmp == null) "Connecting" else (if (still) "Still" else "${fps.toInt()} fps") + if (netMs >= 0) "  ${netMs} ms" else ""
         val d = resources.displayMetrics.density
         val w = badgeText.measureText(label) + 20 * d
         badgeBox.set(10 * d, 10 * d, 10 * d + w, 38 * d)
@@ -490,7 +601,7 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         val w = pw * s; val h = ph * s
         if (aim) {
             aim = false
-            val (cx, cy) = cur
+            val (cx, cy) = pointer()
             if (cx in 0f..1f && cy in 0f..1f && (cx < 1f || cy < 1f)) { panX = w * (.5f - cx); panY = h * (.5f - cy) }
         }
         val mx = maxOf(0f, (w - width) / 2); val my = maxOf(0f, (h - height) / 2)
@@ -507,7 +618,12 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     private var moved = false
     private var multi = false
     private var dragging = false
+    /** What two fingers turned out to be doing. Until that is clear, nothing moves: not here, not on the laptop. */
+    private var pinch = false
+    private var slide = false
     private var span = 0f
+    private var span0 = 0f
+    private var mx0 = 0f; private var my0 = 0f
     private val slop = 9 * resources.displayMetrics.density
 
     private val hold = Runnable {
@@ -517,7 +633,14 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         haptic(16)
     }
 
-    private fun point(x: Float, y: Float) = hub.absolute((x - fit.left) / fit.width(), (y - fit.top) / fit.height(), monitor)
+    private fun point(x: Float, y: Float) {
+        val px = ((x - fit.left) / fit.width()).coerceIn(0f, 1f); val py = ((y - fit.top) / fit.height()).coerceIn(0f, 1f)
+        hub.absolute(px, py, monitor)
+        // Shown under the finger right away. The laptop's own word on it is a round trip old.
+        mine = floatArrayOf(px, py)
+        mineUntil = SystemClock.uptimeMillis() + 250 + maxOf(0, hub.status.rtt)
+        invalidate()
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -531,7 +654,10 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(hold)
-                if (!dragging) { multi = true; mid(e); span = span(e); moved = false }
+                if (!dragging && e.pointerCount == 2) {
+                    multi = true; pinch = false; slide = false
+                    mid(e); span = span(e); span0 = span; mx0 = lx; my0 = ly
+                }
             }
             MotionEvent.ACTION_MOVE -> when {
                 dragging -> point(e.getX(0), e.getY(0))
@@ -539,18 +665,22 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
                     val px = lx; val py = ly
                     mid(e)
                     val s = span(e)
-                    if (abs(s - span) > slop || hypot(lx - px, ly - py) > 1) moved = true
-                    if (span > 1) {
-                        val z = (zoom * s / span).coerceIn(1f, 5f)
-                        val k = z / zoom
-                        panX = (panX + width / 2f - lx) * k + lx - width / 2f
-                        panY = (panY + height / 2f - ly) * k + ly - height / 2f
-                        zoom = z
+                    if (!pinch && abs(s - span0) > slop * (if (slide) 4f else 1.5f)) { pinch = true; moved = true; span = s }
+                    else if (!pinch && !slide && hypot(lx - mx0, ly - my0) > slop) { slide = true; moved = true }
+                    if (pinch) {
+                        if (span > 1) {
+                            val z = (zoom * s / span).coerceIn(1f, 5f)
+                            val k = z / zoom
+                            panX = (panX + width / 2f - px) * k + lx - width / 2f
+                            panY = (panY + height / 2f - py) * k + ly - height / 2f
+                            zoom = z
+                        }
+                        place()
+                    } else if (slide) {
+                        if (cropped()) { panX += lx - px; panY += ly - py; place() }
+                        else hub.scroll(-(lx - px) * 1.4f, (ly - py) * 1.4f * if (hub.natural) 1 else -1)
                     }
                     span = s
-                    if (cropped()) { panX += lx - px; panY += ly - py }
-                    else hub.scroll(-(lx - px) * 1.4f, (ly - py) * 1.4f * if (hub.natural) 1 else -1)
-                    place()
                 }
                 !multi -> {
                     if (!moved && hypot(e.x - x0, e.y - y0) > slop) { moved = true; removeCallbacks(hold); lx = e.x; ly = e.y }
@@ -560,8 +690,11 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
                     }
                 }
             }
+            // The next finger down in this gesture starts from where the others are.
+            MotionEvent.ACTION_POINTER_UP -> if (multi && e.pointerCount > 2) { pinch = false; slide = false }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(hold)
+                if (pinch && zoom < 1.04f) { zoom = 1f; place() }      // all but closed is closed
                 when {
                     dragging -> { hub.button(0, false); dragging = false }
                     multi -> if (!moved && e.eventTime - t0 < 300) { point(lx, ly); hub.click(1); haptic(12) }

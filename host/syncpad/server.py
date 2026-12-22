@@ -289,6 +289,7 @@ class Server:
         self._peers = {}
         self._plock = threading.Lock()
         self.viewers = 0                     # phones watching the screen right now
+        self._ready = None                   # (stream, since): warmed up, for the next look at the screen
         self.clip = winclip.Watcher(self._clip_changed) if clipboard else None
         self._stop = False
         self._socks = []
@@ -404,6 +405,7 @@ class Server:
             s.close()
         if self._capturer:
             self._capturer.close()
+        self._keep_stream(None)
 
     def pending(self, ip):
         with self._plock:
@@ -496,20 +498,14 @@ class Server:
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
-                ch.send(json.dumps({"t": "welcome", "video": 1}).encode())
+                ch.send(json.dumps({"t": "welcome", "video": 2}).encode())
                 if kind == KIND_SCREEN:
-                    with self._plock:
-                        self.viewers += 1
-                    self.on_change()
+                    ch.looking = False
+                    self._look(ch, True)
                     try:
                         self._screen(ch)
                     finally:
-                        with self._plock:
-                            self.viewers -= 1
-                            idle = self.viewers == 0
-                        if idle and self._capturer:
-                            self._capturer.close()          # its process is only worth keeping while someone looks
-                        self.on_change()
+                        self._look(ch, False)
                 else:
                     self._file(ch, device_id)
         except (OSError, WireError, ValueError, AttributeError, KeyError, TypeError, RecursionError):
@@ -554,6 +550,47 @@ class Server:
             with self.slock:
                 self.sessions.pop(s.sid, None)
             self.on_change()
+
+    def _look(self, ch, on):
+        """Keeps count of who is looking at the screen right now."""
+        with self._plock:
+            if ch.looking == on:
+                return
+            ch.looking = on
+            self.viewers += 1 if on else -1
+            idle = self.viewers == 0
+        if idle and self._capturer:
+            self._capturer.close()          # its process is only worth keeping while someone looks
+        self.on_change()
+
+    STREAM_KEPT = 120       # seconds a finished stream stays ready: starting one takes a second or more
+
+    def _take_stream(self, options):
+        from . import video
+        with self._plock:
+            kept, self._ready = self._ready, None
+        if kept and kept[0].proc.is_alive():
+            kept[0].start(options)
+            return kept[0]
+        return video.Stream(options)
+
+    def _keep_stream(self, stream):
+        """Holds on to one resting stream (or none), for a while."""
+        with self._plock:
+            old, self._ready = self._ready, (stream, time.monotonic()) if stream else None
+        if old:
+            old[0].close()
+        if stream:
+            t = threading.Timer(self.STREAM_KEPT, self._drop_stream, (stream,))
+            t.daemon = True
+            t.start()
+
+    def _drop_stream(self, stream):
+        with self._plock:
+            if not self._ready or self._ready[0] is not stream or time.monotonic() - self._ready[1] < self.STREAM_KEPT - 1:
+                return
+            self._ready = None
+        stream.close()
 
     def _screen(self, ch):
         from .screen import Capturer
@@ -609,13 +646,14 @@ class Server:
         far, sharp = bool(m.get("far")), bool(m.get("sharp"))
         top = (20 if sharp else 8) if far else (30 if sharp else 20)
         return {"monitor": int(clamp(int(m.get("m", 0)), 0, 15)), "width": int(clamp(int(m.get("w", 1920)), 640, 2560)),
-                "top": top * 1_000_000, "fps": 30 if far else 60, "rate": 2_500_000 if far else 12_000_000}
+                "sharp": sharp, "top": top * 1_000_000, "fps": 30 if far else 60, "rate": 2_500_000 if far else 12_000_000}
 
     def _stream(self, ch, m):
         """H.264 for as long as the phone looks. False if this laptop cannot, before anything was sent."""
         from . import video
-        stream = video.Stream(self._view(m))
+        stream = self._take_stream(self._view(m))
         over = threading.Event()
+        resting = threading.Event()            # the phone turned to something else, and will be back
         shown = threading.Event()              # the phone has taken the last still picture
 
         def listen():
@@ -635,26 +673,41 @@ class Server:
                         stream.send("view", v)
                     elif r.get("t") == "key":
                         stream.send("key")
+                    elif r.get("t") == "pause":
+                        resting.set()
+                        stream.send("pause", "phone")
+                        self._look(ch, False)
+                    elif r.get("t") == "resume":
+                        self._look(ch, True)
+                        shown.set()
+                        again.set()
+                        resting.clear()
+                        stream.send("resume")
             except (OSError, WireError, ValueError, TypeError, KeyError, AttributeError):
                 pass
             finally:
                 over.set()
-                stream.close()
+                stream.send("pause", "phone")       # also wakes the loop below
 
+        again = threading.Event()              # back from a rest: the last still picture has to be sent anew
         view = self._view(m)
+        ears = threading.Thread(target=listen, daemon=True, name="syncpad-screen-acks")
         try:
             first = stream.get(15)
             if first is None or first[0] == "none":
                 return False
-            threading.Thread(target=listen, daemon=True, name="syncpad-screen-acks").start()
+            ears.start()
             lost, last = first[0] == "lost", None
             while not over.is_set():
-                got = stream.get(0.12 if lost else 5)
+                got = stream.get(0.12 if lost and not resting.is_set() else 5)
+                if again.is_set():
+                    again.clear()
+                    last = None
                 if isinstance(got, bytes):
                     lost, last = False, None
                     ch.send(got)
                 elif got is None:
-                    if lost:
+                    if lost and not resting.is_set():
                         last = self._still(ch, view, last, shown)
                     else:                      # a still screen: show the line is alive, and hear back
                         ch.send(video.HEAD.pack(video.KIND, video.ALIVE, 0, 65535, 65535, 0, 0, 0))
@@ -667,7 +720,16 @@ class Server:
                     return True
             return True
         finally:
-            stream.close()
+            if ears.ident:                     # started, so the line is over: nobody else may talk to the stream
+                try:
+                    ch.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                ears.join(2)
+            if not ears.ident or ears.is_alive() or self._stop or not stream.rest():
+                stream.close()
+            else:
+                self._keep_stream(stream)
 
     def _still(self, ch, view, last, shown):
         """The lock screen or a UAC prompt as a picture: video cannot see it, the helper can."""
