@@ -544,3 +544,14 @@ def test_asking_the_phone_for_control(srv):
     assert until(lambda: srv.mirror.state()["control"] == "shell")
     screen.close()
     home.close()
+
+
+def test_a_locked_phone_is_said_and_unsaid(srv):
+    home, screen, st = begin(srv)
+    assert srv.mirror.state()["locked"] is False
+    screen.send(t="locked", v=True)
+    assert until(lambda: srv.mirror.state()["locked"] is True) and srv.mirror.state()["state"] == "live"
+    screen.send(t="locked", v="no")
+    assert until(lambda: srv.mirror.state()["locked"] is False)
+    screen.close()
+    home.close()

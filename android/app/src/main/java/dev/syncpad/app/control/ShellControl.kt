@@ -102,6 +102,16 @@ class ShellControl(ctx: Context) : PhoneControl {
         return h.denied?.let(ShellReason::denied) ?: ""
     }
 
+    /** The helper that was told, and what: said once to each. */
+    private var told: Pair<ShellLink.Helper, Boolean>? = null
+
+    /** Has the helper set whether Android asks before the screen is shown. False without a helper. [onChange] follows once it tried. */
+    fun free(on: Boolean): Boolean {
+        val h = ShellLink.now?.takeIf { it.version == version } ?: return false
+        if (told != h to on && queue.put(ShellMsg.Free(on))) told = h to on
+        return true
+    }
+
     private fun changed() {
         val h = ShellLink.now
         if (h == null) queue.clear()
@@ -137,6 +147,7 @@ class ShellControl(ctx: Context) : PhoneControl {
                 ShellWire.OK -> ShellLink.denied(h, null)
                 ShellWire.DENIED -> ShellLink.denied(h, r.readString() ?: "")
             }
+            if (m is ShellMsg.Free) onChange()
         } catch (_: RemoteException) {
             ShellLink.lost(h)
         } catch (_: RuntimeException) {               // one thing that did not work must not end the thread

@@ -155,6 +155,8 @@ class Hub(private val ctx: Context) : Sink {
     var sharp: Boolean by pref("sharp", false)
     /** Whether the laptop may touch and type here while it sees the screen. */
     var mirrorControl: Boolean by pref("mirrorcontrol", false) { mirror.poke() }
+    /** Whether the laptop's Start is enough, without a question here each time. */
+    var mirrorFree: Boolean by pref("mirrorfree", false) { mirror.settle() }
     var toldUnsteady = false
 
     val version: String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -221,7 +223,10 @@ class Hub(private val ctx: Context) : Sink {
     val addon = AddonControl(ctx)
 
     init {
-        Controls.all = listOf(ShellControl(ctx), addon)        // the ways to control this phone, best first
+        val cable = ShellControl(ctx)
+        Controls.all = listOf(cable, addon)                    // the ways to control this phone, best first
+        cable.onChange = { main.post { mirror.settle() } }
+        main.post { mirror.settle() }
         link.uid = phoneId()
         link.mode = mode
         link.remote = remote

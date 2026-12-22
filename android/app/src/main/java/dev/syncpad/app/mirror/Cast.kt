@@ -124,18 +124,19 @@ class Cast(
         if (over) { ch.close(); return false }
         out.start()
         source.begin(out, wish)
+        if (locked) sayLocked(out, true)
         onLive(true)
         try {
             while (!over) when (val o = MirrorWire.parse(ch.recv())) {
                 is Order.Ack -> if (o.number > 0) source.acked(o.number)
-                is Order.Touch -> { val s = source.fit; act { hands.touch(o.action, s.x(o.x), s.y(o.y), o.ms) } }
-                is Order.Scroll -> { val s = source.fit; act { hands.scroll(s.x(o.x), s.y(o.y), o.dx, o.dy) } }
+                is Order.Touch -> { val s = source.fit; if (!locked) act { hands.touch(o.action, s.x(o.x), s.y(o.y), o.ms) } }
+                is Order.Scroll -> { val s = source.fit; if (!locked) act { hands.scroll(s.x(o.x), s.y(o.y), o.dx, o.dy) } }
                 is Order.Json -> when (o.m.optString("t")) {
                     "sync" -> source.key()
                     "pause" -> source.pause(o.m.optBoolean("v"))
                     "stop" -> { end("user"); return true }
                     "ask" -> onAsk()
-                    else -> act { hands.json(o.m) }
+                    else -> if (!locked) act { hands.json(o.m) }
                 }
                 null -> {}
             }
@@ -157,6 +158,18 @@ class Cast(
     fun again(w: Wish) { wish = w; move() }
 
     private fun move() { val b = box ?: return; moving = true; b.ch.close() }
+
+    @Volatile private var locked = false
+
+    /** The phone was locked or unlocked. Nobody touches a locked phone from the laptop. */
+    fun locked(on: Boolean) = act {
+        locked = on
+        if (on) hands.release()
+        box?.let { sayLocked(it, on) }
+        if (!on) source.key()
+    }
+
+    private fun sayLocked(b: Outbox, on: Boolean) = b.json(JSONObject().put("t", "locked").put("v", on))
 
     /** Tells the laptop at once if what it may do changed. */
     fun poke() = act { look() }

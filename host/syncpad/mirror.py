@@ -273,6 +273,7 @@ class Show:
         self.ch, self.device_id, self.rid, self.name, self.addr = ch, device_id, rid, name, addr
         self.w = self.h = 0
         self.size(m)
+        self.locked = False
         self.set_control(m.get("control"))
         self.why = ""
         self.control_seen = time.monotonic()
@@ -343,6 +344,9 @@ class Show:
             return True
         if t == "control":
             self.set_control(m.get("v"))
+            return True
+        if t == "locked":
+            self.locked = m.get("v") is True
             return True
         if t == "bye":
             self.why = m.get("why") if m.get("why") in WHYS else "error"
@@ -608,10 +612,10 @@ class Mirror:
     def state(self):
         with self.lock:
             live, asked = self.live, self.asked
-            out = {"state": "none", "name": "", "via": "", "why": "", "w": 0, "h": 0, "control": "none", "ws": None}
+            out = {"state": "none", "name": "", "via": "", "why": "", "w": 0, "h": 0, "control": "none", "locked": False, "ws": None}
             if live:
                 s = self._control(live.device_id)
-                out.update(state="live", name=live.name, via=self._via(live.addr, s), w=live.w, h=live.h, control=live.control,
+                out.update(state="live", name=live.name, via=self._via(live.addr, s), w=live.w, h=live.h, control=live.control, locked=live.locked,
                            ws={"port": live.door.port, "key": live.door.key})
                 return out
             s = self._control(asked.device_id if asked else None)

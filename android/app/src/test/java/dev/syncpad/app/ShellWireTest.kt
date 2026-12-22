@@ -17,13 +17,13 @@ class ShellWireTest {
 
     @Test fun everyMessageComesBackTheSame() {
         for (m in listOf(ShellMsg.Touch(2, 0f, 1f, 4_294_967_295), ShellMsg.Scroll(.25f, .5f, -120, 37), ShellMsg.Text("héllo 😀\n"),
-            ShellMsg.Text(""), ShellMsg.Key("backspace", setOf()), ShellMsg.Key("c", setOf("ctrl", "alt")), ShellMsg.Release, ShellMsg.Ping)
+            ShellMsg.Text(""), ShellMsg.Key("backspace", setOf()), ShellMsg.Key("c", setOf("ctrl", "alt")), ShellMsg.Release, ShellMsg.Ping, ShellMsg.Free(true), ShellMsg.Free(false))
             + ShellWire.NAV.map { ShellMsg.Nav(it) }) assertEquals(m, ShellWire.decode(ShellWire.encode(m)))
     }
 
     @Test fun nonsenseIsNotRead() {
         for (b in listOf(byteArrayOf(), byteArrayOf(0), byteArrayOf(9), byteArrayOf(1, 0), byteArrayOf(3, 99), byteArrayOf(3, -1),
-            byteArrayOf(6, 1), byteArrayOf(5, 0), ShellWire.encode(ShellMsg.Touch(7, 0f, 0f, 0)), ShellWire.encode(down()) + 0))
+            byteArrayOf(6, 1), byteArrayOf(8), byteArrayOf(8, 2), byteArrayOf(5, 0), ShellWire.encode(ShellMsg.Touch(7, 0f, 0f, 0)), ShellWire.encode(down()) + 0))
             assertNull(ShellWire.decode(b))
         val wild = ShellWire.decode(ShellWire.encode(ShellMsg.Touch(0, Float.NaN, 9f, 0))) as ShellMsg.Touch
         assertEquals(0f, wild.x); assertEquals(1f, wild.y)

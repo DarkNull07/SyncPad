@@ -163,7 +163,8 @@ Phone to laptop, frames up to 4 MiB:
 - pictures as in Video above, `11 | flags u8 | number u32 | FFFF | FFFF | width u16 | height u16 | 1 u8 | H.264`, with flags
   1 (key picture, Annex B, starts with SPS and PPS), 0 (any other) or 8 (no data, every 5 s while nothing changes).
   Numbers count up from 1.
-- `{"t":"geom","w","h"}` before the first picture of a new size, `{"t":"control","v"}`, `{"t":"bye","why"}` before closing.
+- `{"t":"geom","w","h"}` before the first picture of a new size, `{"t":"control","v"}`, `{"t":"locked","v"}` when the phone is locked or
+  unlocked while Android lets sharing go on, `{"t":"bye","why"}` before closing.
 
 Laptop to phone, frames up to 64 KiB:
 

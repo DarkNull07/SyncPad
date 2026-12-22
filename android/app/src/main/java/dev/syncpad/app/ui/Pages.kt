@@ -331,6 +331,12 @@ fun MirrorPage(shell: Shell) {
                 else Action("Start", Modifier.fillMaxWidth(), primary = true, enabled = hub.online, icon = Icons.Rounded.PlayArrow) { m.start() }
             }
         }
+        Card {
+            Toggle("Start without asking", "Pressing Start on the laptop is enough, and sharing goes on after a lock. Anyone who uses your paired laptop can then see this screen while SyncPad is open here.",
+                hub.mirrorFree) { hub.mirrorFree = it }
+        }
+        if (hub.mirrorFree && !m.free) Body(if (m.freeTried) "This phone did not allow it. In Android's developer options, turn on \"Disable permission monitoring\" if it is there, then plug the cable in again."
+            else "One step left: plug in the cable and press \"Set up over the cable\" on the laptop's Phone screen page. Until then Android asks.", Ink, Modifier.padding(horizontal = 4.dp))
         Section("Control from the laptop")
         Card {
             Toggle("Let my laptop control this phone", "While the screen is shared, the laptop can tap, type and open anything here, as if it held the phone. When off, it can only look.",
@@ -360,8 +366,8 @@ fun MirrorPage(shell: Shell) {
             RowItem("Keep SyncPad running", "Some phones close apps in the background, which ends sharing. Allow background use in SyncPad's battery settings.",
                 Icons.Rounded.BatteryChargingFull, onTap = { shell.openBatterySettings() })
         }
-        listOf("Android asks every time. Choose Entire screen.", "Apps that protect their content, such as banking and some video apps, stay black on the laptop.",
-            "On newer Android versions sharing stops when the phone locks. The screen stays on while you share.").forEach { Body(it, modifier = Modifier.padding(horizontal = 4.dp)) }
+        listOf(if (m.free && hub.mirrorFree) "Android does not ask any more. A notification shows whenever the screen is shared." else "Android asks every time. Choose Entire screen.", "Apps that protect their content, such as banking and some video apps, stay black on the laptop.",
+            if (m.free) "While the phone is locked the laptop shows no picture. After ten minutes sharing ends." else "On newer Android versions sharing stops when the phone locks. The screen stays on while you share.").forEach { Body(it, modifier = Modifier.padding(horizontal = 4.dp)) }
     }
 }
 

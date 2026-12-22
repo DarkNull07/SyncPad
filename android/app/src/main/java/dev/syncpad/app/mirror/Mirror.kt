@@ -2,19 +2,25 @@ package dev.syncpad.app.mirror
 
 import android.os.SystemClock
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import dev.syncpad.app.Hub
 import dev.syncpad.app.control.Controls
+import dev.syncpad.app.control.ShellControl
 import dev.syncpad.app.net.Phase
 import dev.syncpad.app.net.Wire
 import org.json.JSONObject
@@ -58,6 +64,35 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     private fun tell(state: String, why: String? = null) =
         hub.link.json(JSONObject().put("t", "mirror").put("state", state).put("rid", wish.rid).apply { if (why != null) put("why", why) })
 
+    // ---- without asking
+    /** Android lets SyncPad show the screen without its question, and go on while the phone is locked. */
+    var free by mutableStateOf(false); private set
+    /** The cable's helper is there and was asked for that. */
+    var freeTried by mutableStateOf(false); private set
+    /** Android would not ask, but the person here wants to be asked: SyncPad does. */
+    var wantsStart by mutableStateOf(false); private set
+
+    @Suppress("DEPRECATION")
+    private fun allowedToShow() = runCatching {
+        (ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager)
+            .checkOpNoThrow("android:project_media", Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /** Makes what Android allows match the switch, as soon as the cable's helper can do that. */
+    fun settle() {
+        free = allowedToShow()
+        val cable = Controls.all.filterIsInstance<ShellControl>().firstOrNull()
+        freeTried = if (free != hub.mirrorFree) cable?.free(hub.mirrorFree) == true else false
+    }
+
+    /** The person's answer to SyncPad's own question. */
+    fun allowStart(yes: Boolean) {
+        if (!wantsStart) return
+        wantsStart = false
+        val shell = hub.shellForUpdate
+        if (yes && shell != null) { dialog = true; shell.askScreen() } else refuse()
+    }
+
     // ---- control
     /** The laptop asks to control this phone; the person has not answered yet. */
     var wantsControl by mutableStateOf(false); private set
@@ -84,14 +119,15 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
             "start" -> {
                 val w = Wish(m.optString("rid").take(32), m.optInt("w", 1920).coerceIn(320, 3840), m.optInt("fps", 60).coerceIn(5, 120),
                     m.optBoolean("far", line.via == "Internet"))
-                if (sharing && host == hub.current) { wish = w; cast?.again(w) } else ask(w)
+                if (sharing && host == hub.current) { wish = w; cast?.again(w) } else { mine = false; ask(w) }
             }
             "stop" -> stop("user")
         }
     }
 
     /** From the button on this phone. */
-    fun start() { if (!busy) ask(Wish(far = line.via == "Internet")) }
+    fun start() { if (!busy) { mine = true; ask(Wish(far = line.via == "Internet")) } }
+    private var mine = false
 
     private fun ask(w: Wish) {
         wish = w
@@ -106,14 +142,17 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
 
     private fun show() {
         main.removeCallbacks(tooLate)
-        if (dialog) return
+        if (dialog || wantsStart) return
         val shell = hub.shellForUpdate
-        if (hub.inFront && shell != null) { dialog = true; Notes.unask(ctx); shell.askScreen() }
+        if (hub.inFront && shell != null) {
+            Notes.unask(ctx)
+            if (mine || hub.mirrorFree || !allowedToShow()) { dialog = true; shell.askScreen() } else wantsStart = true
+        }
         else { Notes.ask(ctx, hub.laptopName); main.postDelayed(tooLate, 60_000) }
     }
 
     /** SyncPad came to the front: a question may be waiting, and what the laptop may do may have changed in Settings. */
-    fun resumed() { if (stage == Stage.ASKING) show(); poke() }
+    fun resumed() { settle(); if (stage == Stage.ASKING) show(); poke() }
 
     /** Android's dialog was answered. */
     fun answered(code: Int, data: Intent?) {
@@ -150,12 +189,48 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         }, main)
         // Places in a single app's picture are not places on the screen, so nothing may be touched then.
         val hands = Hands({ hub.mirrorControl }, { if (from.partial) null else Controls.best() })
+        asleep = false
         cast = Cast(line, from, hands, wish,
             onLive = { on -> main.post { if (projection === p) stage(if (on) Stage.LIVE else Stage.STARTING) } },
             onEnd = { why -> main.post { if (projection === p) stop(why) } },
             onAsk = { main.post { if (projection === p) askControl() } }).also { it.start() }
         awake.run()
+        ContextCompat.registerReceiver(ctx, lockWatch, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) },
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        watching = true
+        sawLock()
     }
+
+    // ---- while the phone is locked: only where Android lets sharing go on
+    private var asleep = false
+    private var watching = false
+    private val again = Runnable { sawLock() }
+    private val lockWatch = object : BroadcastReceiver() {
+        // Android's lock is a little behind these.
+        override fun onReceive(c: Context?, i: Intent?) { sawLock(); main.removeCallbacks(again); main.postDelayed(again, 500) }
+    }
+    /** Locked for good, probably put away: an open line would only cost battery. */
+    private val away = Runnable { if (asleep) stop("locked") }
+    /** Keeps the line to the laptop while the screen is off. */
+    private val cpu by lazy { power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SyncPad:locked").apply { setReferenceCounted(false) } }
+
+    private fun sawLock() {
+        if (!sharing) return
+        val l = locked()
+        if (l == asleep) return
+        asleep = l
+        cast?.locked(l)
+        main.removeCallbacks(away)
+        if (l) {
+            runCatching { if (wake.isHeld) wake.release(); cpu.acquire(LOCKED + 5_000) }
+            main.postDelayed(away, LOCKED)
+        } else {
+            runCatching { if (cpu.isHeld) cpu.release() }
+            awake.run()
+        }
+    }
+
+    private companion object { const val LOCKED = 10 * 60_000L }
 
     private fun locked(): Boolean = runCatching {
         (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked || !power.isInteractive
@@ -169,7 +244,8 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         override fun run() {
             main.removeCallbacks(this)
             if (!sharing) return
-            runCatching { wake.acquire(60_000) }
+            sawLock()
+            if (!asleep) runCatching { wake.acquire(60_000) }
             main.postDelayed(this, 20_000)
         }
     }
@@ -185,7 +261,10 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         partial = false
         ended = if (stage == Stage.ASKING) "" else why
         stage(Stage.OFF)
-        main.removeCallbacks(tooLate); main.removeCallbacks(awake)
+        main.removeCallbacks(tooLate); main.removeCallbacks(awake); main.removeCallbacks(away); main.removeCallbacks(again)
+        if (watching) { watching = false; runCatching { ctx.unregisterReceiver(lockWatch) } }
+        runCatching { if (cpu.isHeld) cpu.release() }
+        wantsStart = false
         Notes.unask(ctx)
         wantsControl = false; Notes.uncontrol(ctx)
         tell(if (why == "error") "error" else "stopped", why)

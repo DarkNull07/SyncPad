@@ -233,6 +233,13 @@ class MirrorTest {
         v.ch.send(touch)
         await("touch") { c.did.isNotEmpty() }
         assertEquals("touch 0 0.50 1.00 5", c.did.first())
+        cast.locked(true)
+        assertTrue(v.said("locked").getBoolean("v")); await("lifted for the lock") { c.did.last() == "release" }
+        val before = c.did.size
+        v.ch.send(touch); v.json("""{"t":"nav","a":"home"}"""); v.json("""{"t":"ask"}"""); await("read") { ends.remove("asked") }
+        assertEquals("a locked phone is not touched", before, c.did.size)
+        cast.locked(false); assertFalse(v.said("locked").getBoolean("v"))
+        v.ch.send(touch); await("touch again") { c.did.size > before }
         assertEquals("nothing changes, but it is there", 8, v.next("alive", 8000, ::video)[1].toInt())
 
         // The way there breaks with a finger down: the finger is lifted and the phone comes back, with a number that is used up.

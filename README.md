@@ -54,8 +54,8 @@ Wi-Fi or the internet, and turns when the phone turns. The page has Back, Home, 
   a small helper from SyncPad's own app; it ends when the phone restarts or SyncPad updates, and comes back by itself the next time the cable is in. Some phones also need *USB debugging (Security settings)* or
   *Disable permission monitoring* in Developer options. *Without a cable:* `SyncPad-Control.apk`, a separate small app that holds only an
   accessibility service, has no internet access, and takes orders only from SyncPad. SyncPad itself never asks for accessibility.
-- **Limits set by Android:** it asks every time; protected apps (banking, some video) stay black; newer versions stop sharing when
-  the phone locks. The phone's sound is not sent.
+- **Limits set by Android:** it asks every time, and newer versions stop sharing when the phone locks. Both end if you turn on **Start without
+  asking** on the phone's Share screen page and plug in the cable once. Protected apps (banking, some video) stay black. The phone's sound is not sent.
 
 ## The laptop window
 

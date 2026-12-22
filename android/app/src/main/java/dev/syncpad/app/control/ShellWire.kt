@@ -13,6 +13,8 @@ sealed class ShellMsg {
     object Release : ShellMsg()
     /** Does nothing; the answer says whether touches are allowed. */
     object Ping : ShellMsg()
+    /** Whether Android lets SyncPad show the screen without asking each time, also through a lock. */
+    data class Free(val on: Boolean) : ShellMsg()
 }
 
 /** What the app and its helper say to each other. No Android in here, so it can be tested anywhere. */
@@ -77,6 +79,7 @@ object ShellWire {
         }
         ShellMsg.Release -> ByteBuffer.allocate(1).put(6)
         ShellMsg.Ping -> ByteBuffer.allocate(1).put(7)
+        is ShellMsg.Free -> ByteBuffer.allocate(2).put(8).put(if (m.on) 1 else 0)
     }.array()
 
     /** Null for anything that is not exactly one message. */
@@ -98,6 +101,7 @@ object ShellWire {
             }
             kind == 6 && left == 0 -> ShellMsg.Release
             kind == 7 && left == 0 -> ShellMsg.Ping
+            kind == 8 && left == 1 -> when (b.get().toInt()) { 0 -> ShellMsg.Free(false); 1 -> ShellMsg.Free(true); else -> null }
             else -> null
         }
     }

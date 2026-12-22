@@ -17,7 +17,7 @@ window.MirrorPage = (() => {
   const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-  let D = { state: 'none', name: '', via: '', why: '', w: 0, h: 0, control: '', ws: null };   // the newest state
+  let D = { state: 'none', name: '', via: '', why: '', w: 0, h: 0, control: '', locked: false, ws: null };   // the newest state
   let ST = {};                      // the newest numbers
   let H = null;                     // helpers given to mount
   let U = null;                     // the page while it is mounted
@@ -223,7 +223,7 @@ window.MirrorPage = (() => {
   }
 
   /* ================================================================ touch, wheel and keys */
-  const drives = () => D.state === 'live' && (D.control === 'shell' || D.control === 'addon') && !!P && !P.ended;
+  const drives = () => D.state === 'live' && !D.locked && (D.control === 'shell' || D.control === 'addon') && !!P && !P.ended;
   let T = null;                     // the finger that is down
   const wheel = { x: 0, y: 0, px: 0, py: 0, raf: 0 };
 
@@ -349,6 +349,7 @@ window.MirrorPage = (() => {
       case 'denied': return ['phone', 'Not shared', 'The question on the phone was closed. Start asks again.', 'Start', 'start'];
       case 'stopped': { const [a, b] = LOST[D.why] || LOST.lost; return [D.why === 'locked' ? 'lock' : 'phone', a, b, 'Start', 'start']; }
       case 'live': if (P && P.ended) return ['phone', ...LOST.error, 'Start', 'start'];
+        if (D.locked) return ['lock', 'The phone is locked', 'Unlock it and the picture comes back.', 'Stop', 'stop', true];
         return ['', 'Waiting for the picture', ''];
       default: return ['phone', n, 'Shows its screen here, live.', 'Start', 'start'];
     }
@@ -360,7 +361,8 @@ window.MirrorPage = (() => {
     if (c === 'none' && ['ready', 'live', 'stopped'].includes(D.state)) html += card('Control', 'Set up control', `<div class="mway"><b>With the cable</b><small>Feels best. Needs USB debugging, once after each phone restart.</small><button class="btn sm primary" data-do="setup">Set up over the cable</button></div>
       <div class="mway"><b>Without a cable</b><small>In SyncPad on the phone: More, Share screen, install the SyncPad Control add-on.</small></div>`, 'mctl');
     else if (c === 'off' && live) html += card('Control', 'View only', '<div class="m">To click and type here, allow it on the phone once.</div><button class="btn sm primary" data-do="ask">Ask the phone</button><div class="m masked" hidden>Look at the phone and tap <b>Allow</b>. No question there? Open SyncPad on the phone, then <b>More</b>, <b>Share screen</b>, and turn on <b>Let my laptop control this phone</b>.</div>', 'mctl');
-    else if (live && drives()) html += card('Control', 'Use it like a touchscreen', `<div class="m mkeys"><span>Click, hold and drag</span><i>Tap, press, swipe</i><span>Right button</span><i>Back</i><span>Middle button</span><i>Home</i><span>Wheel</span><i>Scroll</i><span>Keyboard</span><i>Types on the phone</i></div>`);
+    else if (live && D.locked) html += card('Control', 'Waits for the phone', '<div class="m">It goes on when the phone is unlocked.</div>');
+    else if (live && drives()) html += card('Control', 'Use it like a touchscreen', `<div class="m mkeys"><span>Click, hold and drag</span><i>Tap, press, swipe</i><span>Right button</span><i>Back</i><span>Middle button</span><i>Home</i><span>Wheel</span><i>Scroll</i><span>Keyboard</span><i>Types on the phone</i></div>${c === 'addon' && D.via === 'USB' ? '<button class="btn sm" data-do="setup">Use the cable, it feels better</button>' : ''}`);
     else if (!live && D.state !== 'none') html += card('How', 'Start here, agree on the phone', '<div class="m">Nothing is shown until you tap Start in Android’s own question. You can stop from either side.</div>');
     return html + '<p class="note mnote">Protected apps, such as banking and passwords, stay black.</p>';
   }
@@ -368,7 +370,7 @@ window.MirrorPage = (() => {
 
   function render() {
     if (!U) return;
-    const live = D.state === 'live' && !(P && P.ended) && !noVideo, shown = live && U.pic;
+    const live = D.state === 'live' && !(P && P.ended) && !noVideo, shown = live && U.pic && !D.locked;
     if (!shown && expanded) { expanded = false; U.root.classList.remove('exp'); fit(); }
     U.root.dataset.state = D.state; U.root.classList.toggle('live', live); U.root.classList.toggle('shown', shown); U.root.classList.toggle('drives', drives());
     U.sub.textContent = live && D.name ? `${D.name}, live on this laptop` : 'See and use your phone from this laptop';

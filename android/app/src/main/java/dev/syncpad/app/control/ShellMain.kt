@@ -263,6 +263,7 @@ private class ShellHands {
 
     @Synchronized fun act(m: ShellMsg): Boolean {
         val now = SystemClock.uptimeMillis()
+        if (m is ShellMsg.Free) return free(m.on)       // has nothing to do with touching
         // Asked when something begins, not for every move.
         if (!(m is ShellMsg.Touch && m.action != PhoneControl.DOWN) && m != ShellMsg.Release && denied() != null) return false
         return when (m) {
@@ -273,6 +274,7 @@ private class ShellHands {
             is ShellMsg.Key -> ShellWire.keyCode(m.name).let { it != 0 && press(it, ShellWire.meta(m.mods)) }
             ShellMsg.Release -> { release(); true }
             ShellMsg.Ping -> true
+            is ShellMsg.Free -> false
         }
     }
 
@@ -351,6 +353,12 @@ private class ShellHands {
         "quick" -> panel("expandSettingsPanel", "expand-settings")
         else -> false
     }
+
+    private fun free(on: Boolean): Boolean = runCatching {
+        val p = ProcessBuilder("cmd", "appops", "set", ShellWire.PACKAGE, "PROJECT_MEDIA", if (on) "allow" else "default")
+            .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+        p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0
+    }.getOrDefault(false)
 
     private fun panel(method: String, command: String): Boolean = runCatching {
         val bar = Sys.stub("com.android.internal.statusbar.IStatusBarService", Sys.binder("statusbar"))

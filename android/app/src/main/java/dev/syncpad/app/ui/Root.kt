@@ -175,6 +175,11 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                 modifier = Modifier.clip(R18).background(Ink).padding(horizontal = 18.dp, vertical = 12.dp))
         }
     }
+    if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,
+        title = { Text("Show this screen on ${hub.laptopName}?") },
+        text = { Body("The laptop sees everything on this screen until you stop it.") },
+        confirmButton = { TextButton({ hub.mirror.allowStart(true) }) { Text("Start") } },
+        dismissButton = { TextButton({ hub.mirror.allowStart(false) }) { Text("Not now", color = Dim) } })
     if (hub.mirror.wantsControl) AlertDialog(onDismissRequest = { hub.mirror.allowControl(false) }, shape = R24,
         title = { Text("Let ${hub.laptopName} control this phone?") },
         text = { Body("While the screen is shared, it can tap, type and open anything here, as if it held the phone. You can turn this off under More, Share screen.") },

@@ -72,6 +72,12 @@ class ShellControlTest {
         assertTrue(c.key("a", setOf("ctrl"))); assertEquals(ShellMsg.Key("a", setOf("ctrl")), h.next())
         c.release(); assertEquals(ShellMsg.Release, h.next())
 
+        // Whether Android asks before showing the screen: said once to a helper, again when it is wanted otherwise.
+        val seen = java.util.concurrent.atomic.AtomicInteger(); c.onChange = { seen.incrementAndGet() }
+        assertTrue(c.free(true)); assertTrue(c.free(true)); assertEquals(ShellMsg.Free(true), h.next())
+        until { seen.get() == 1 }
+        assertTrue(c.free(false)); assertEquals(ShellMsg.Free(false), h.next())
+
         // The phone's maker says no, and later the person allows it.
         h.answer = ShellWire.DENIED
         c.text("hi"); assertEquals(ShellMsg.Text("hi"), h.next())

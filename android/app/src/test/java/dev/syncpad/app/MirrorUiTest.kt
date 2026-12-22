@@ -114,6 +114,28 @@ class MirrorUiTest {
         await("then the link goes") { hub.link.status.phase == Phase.OFF }
     }
 
+    /** Android would not ask any more, but the switch here is off: SyncPad asks itself. With the switch on nobody is asked. */
+    @Test fun askingWithoutAndroid() {
+        val ops = shadowOf(app.getSystemService(android.app.AppOpsManager::class.java))
+        ops.setMode("android:project_media", android.os.Process.myUid(), app.packageName, android.app.AppOpsManager.MODE_ALLOWED)
+        hub.pair(Laptop("0011223344556677", "8899aabbccddeeff", "ab".repeat(32), "MY-PC", 9, emptyList()))
+        hub.foreground(); hub.shellForUpdate = shell
+        rule.setContent { Root(shell, Tab.MORE, "mirror") }
+        val start = org.json.JSONObject("""{"a":"start","rid":"01020304"}""")
+        rule.runOnIdle { hub.mirror.told(start) }; rule.waitForIdle()
+        assertTrue(called.isEmpty()); save("mirror_own_question")
+        rule.onNodeWithText("Not now").performClick(); rule.waitForIdle()
+        assertEquals("denied", hub.mirror.ended)
+        rule.runOnIdle { hub.mirror.told(start) }; rule.waitForIdle()
+        rule.runOnIdle { hub.mirror.allowStart(true) }
+        assertEquals(listOf("ask"), called)
+        rule.runOnIdle { hub.mirror.answered(Activity.RESULT_CANCELED, null); hub.mirrorFree = true; hub.mirror.settle() }
+        assertTrue(hub.mirror.free); save("mirror_free")
+        rule.runOnIdle { hub.mirror.told(start) }
+        assertEquals("nothing to tap", listOf("ask", "ask"), called); assertFalse(hub.mirror.wantsStart)
+        rule.runOnIdle { hub.mirror.answered(Activity.RESULT_CANCELED, null); hub.mirrorFree = false }
+    }
+
     /** Agreed: the service is started with the answer, and the link stays while it shares. */
     @Test fun linkStaysWhileSharing() = FakeLaptop().use { pc ->
         hub.pair(pc.laptop)
