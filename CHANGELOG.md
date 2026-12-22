@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1, 22 December 2026
+
+- The new laptop window opens again when a phone is paired; in 0.8.0 it never appeared
+- SyncPad no longer stops with an error ("not a photo image") when it has to use the classic window
+
 ## 0.8.0, 22 December 2026
 
 - Laptop Link: one laptop's touchpad, mouse and keyboard reach another, as if it were a second monitor. Push the pointer over the edge you set in the Laptops tab.
