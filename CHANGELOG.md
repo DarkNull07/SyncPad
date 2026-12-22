@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0, 23 December 2026
+
+- Your phone's screen live on the laptop, used with mouse and keyboard: tap, swipe, scroll, Back, Home and typing, over a cable, Wi-Fi or the internet
+- Two ways to let the laptop control the phone: set it up over the USB cable, which feels best, or with the small add-on app SyncPad Control, which needs no cable. Ask the phone brings the question up there
+- Start without asking, if you want it: Start on the laptop is enough, and sharing goes on after the phone locks. It needs the cable once, and on some phones a developer option
+- The Laptops page now starts with two plain choices: Share mouse and keyboard, or View and control
+- View and control: the other laptop's screen in a window or full screen, with a choice of display and quality, or only watch. The watched laptop shows who is connected and has a Stop button
+- A cable between two laptops is used by itself, and Wi-Fi again when you unplug it: USB4 or Thunderbolt USB-C, network cables, USB-to-Ethernet adapters and some USB link cables. The app shows which cables work
+- The laptop window can be resized and snapped, keeps its size, and no longer covers a hidden taskbar when maximised. Its search is better too
+- Pairing laptops by code no longer leaves only one of them paired, waits for a stuck laptop nearby, or keeps showing a used code
+- Forget ends control at once, and control of a laptop comes back by itself after a short dropout
+- Good to know: laptop cables and View and control are not tested on many laptops yet, protected apps on the phone stay black, and the phone's sound is not sent
+
 ## 0.8.3, 22 December 2026
 
 - Pair two laptops that are not on the same network: one shows a code, you type it on the other
