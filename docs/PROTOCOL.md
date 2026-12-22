@@ -34,7 +34,7 @@ trusts a host after the handshake proves the host has the key.
     phone -> host   "SPD1" | kind u8 | deviceId 8 | clientNonce 16
     host  -> phone  "SPD1" | hostNonce 16          (or closes the socket)
 
-kind: 1 control, 2 screen, 3 file.
+kind: 1 control, 2 screen, 3 file, 4 and 5 laptop link, 6 the phone's screen on the laptop.
 
 Keys: HKDF-SHA256(ikm = k, salt = clientNonce | hostNonce, info = label), 32
 bytes each, labels `syncpad1 c2s`, `syncpad1 s2c`, `syncpad1 udp c2s`,
@@ -143,6 +143,55 @@ From `"video":2` on, `{"t":"pause"}` stops the pictures while the phone shows so
 else, with everything kept ready; the signs of life go on. `{"t":"resume"}` continues with
 a key picture. The laptop keeps a finished stream ready for two minutes as well, since
 starting one takes about a second and continuing one about 20 ms.
+
+## Phone screen on the laptop
+
+Code: `host/syncpad/mirror.py`. A phone that can do this says `"mirror":1` in its control hello. On the control channel:
+
+- laptop to phone: `{"t":"mirror","a":"start","rid":8 hex,"w":1920,"fps":60,"far":bool}`, `{"t":"mirror","a":"stop"}`
+- phone to laptop: `{"t":"mirror","state":"asking"|"denied"|"stopped"|"error","rid","why":"user"|"locked"|"replaced"|"error"}`
+
+Once the person agreed in Android's own dialog, the phone opens a channel of kind 6 with the usual handshake. Paired
+phones only: a laptop's id and an unused pairing code are refused. The laptop answers `{"t":"welcome","mirror":1}` and the
+phone starts with `{"t":"mirror","rid","w","h","control"}`. `rid` is the laptop's request, good for one channel, or empty
+when the person started it on the phone; with any other the laptop answers `{"t":"stop"}` and hangs up. One session at a
+time, a new one replaces the old. `control` says how the phone can be controlled: `shell`, `addon`, `off` (its switch is
+off) or `none` (nothing set up).
+
+Phone to laptop, frames up to 4 MiB:
+
+- pictures as in Video above, `11 | flags u8 | number u32 | FFFF | FFFF | width u16 | height u16 | 1 u8 | H.264`, with flags
+  1 (key picture, Annex B, starts with SPS and PPS), 0 (any other) or 8 (no data, every 5 s while nothing changes).
+  Numbers count up from 1.
+- `{"t":"geom","w","h"}` before the first picture of a new size, `{"t":"control","v"}`, `{"t":"bye","why"}` before closing.
+
+Laptop to phone, frames up to 64 KiB:
+
+| message | layout |
+|---|---|
+| ack | `12 \| number u32`: this picture and all before it are done with (0 for a sign of life) |
+| touch | `13 \| action u8 (0 down, 1 move, 2 up, 3 cancel) \| x u16 \| y u16 \| ms u32`, x and y 0..65535 of the picture |
+| scroll | `14 \| x u16 \| y u16 \| dx i16 \| dy i16`, 120 per notch, positive dy towards the top |
+| `{"t":"nav","a"}` | back, home, recents, notifications, quick, volup, voldown |
+| `{"t":"text","s"}` | a long text comes in several |
+| `{"t":"key","k","m"}` | a key name with any of ctrl, shift, alt |
+| `{"t":"sync"}` | send a key picture, also when nothing changes |
+| `{"t":"pause","v"}` | true: nobody is looking; after false comes a `sync` |
+| `{"t":"stop"}` | the end |
+
+The phone ignores all input unless its own switch for it is on. The laptop ends the session when the phone's control
+session is gone for 10 s. Through iroh, kind 6 has the priority of the screen.
+
+### To the window
+
+The SyncPad window decodes the pictures itself. It gets them from `ws://127.0.0.1:<port>/<key>`: loopback only, one client,
+a random 32-hex key that opens it once (a new one is made when the page leaves), and only from a local page (`Origin`
+absent, `null` or `file://`). Laptop to page: the picture messages unchanged, except that the SPS says pictures are never
+reordered, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch {a,x,y}`, `scroll {x,y,dx,dy}`, `nav`,
+`text`, `key`, `sync` and `pause` as above.
+
+A page that falls behind is never sent a backlog: the laptop drops what waits, asks the phone for a key picture and
+goes on from there. A finger that is down when the page goes away is cancelled.
 
 ## File channel
 

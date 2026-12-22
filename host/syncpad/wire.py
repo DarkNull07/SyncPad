@@ -14,13 +14,17 @@ UDP_PORT = 47800
 DISCOVERY_PORT = 47801
 KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK = 1, 2, 3, 4
 KIND_LINK_BULK = 5                            # a link session's second stream: clipboard data and files
+KIND_MIRROR = 6                               # the phone's screen on the laptop: see mirror.py
 MAX_FRAME = 4 * 1024 * 1024
 TAG = 16
 
 M_STATE, M_BUTTON, M_UPING, M_FRAME, M_ACK, M_DATA = 0x01, 0x02, 0x09, 0x10, 0x12, 0x20
+M_TOUCH, M_SCROLL = 0x13, 0x14                # laptop to phone, on KIND_MIRROR
 
 STATE = struct.Struct(">BIiiii")
 UDP_HEAD = struct.Struct(">IQ")
+MIRROR_TOUCH = struct.Struct(">BBHHI")        # type, action (0 down 1 move 2 up 3 cancel), x, y of 65535, ms
+MIRROR_SCROLL = struct.Struct(">BHHhh")       # type, x, y of 65535, dx, dy (120 a notch, up is positive)
 
 # ---- laptop to laptop ("Link"). See docs/PROTOCOL.md, section Link.
 LINK_VERSION = 1
