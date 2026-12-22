@@ -61,7 +61,7 @@ class LinkEvent:
     request    peer=PeerInfo        (on B) A asks to pair/control; data=6-digit code -> answer with confirm_pair()
     sas        peer=PeerInfo        (on A) the 6-digit code for a pairing start_pair() began
     code       data={code, seconds, of, anywhere}   the code show_code() asked for, ready to be typed elsewhere
-    code_gone  data=why             that code ended: "used", "time" or "tries"
+    code_gone  data=why             that code ended: "used", "time", "tries" or "lost" (connection)
     code_failed data=why            the code typed here did not pair, in words for the person
     file_offer peer=PeerInfo        files arriving with "ask" permission; data={id, from, names, count, size}
     forgotten  peer=PeerInfo

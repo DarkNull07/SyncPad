@@ -147,6 +147,7 @@ class LinkBackend:
         link.on_pair_request = self._on_request
         link.pairing.on_cancel = self._on_request_gone
         link.pairing.on_code_dead = lambda: self._code_over("tries")
+        link.pairing.on_code_lost = lambda: self._code_over("lost")
         link.on_paired = self._on_paired
         link.on_hello = self._on_hello
         link.on_returned = self._on_returned
@@ -380,12 +381,7 @@ class LinkBackend:
             try:
                 if len(code) != CODE_LEN:
                     raise PairError(f"The code has {CODE_LEN} letters and digits")
-                for f in self.link.discover(0.8):              # on the same network it is quicker, and needs no internet
-                    try:
-                        pid = attempt(f["addr"], f["port"])
-                        break
-                    except PairError as e:
-                        why = str(e) if str(e) == "Wrong code" else why
+                pid, why = self._type_nearby(code, cancel)     # on the same network it is quicker, and needs no internet
                 if pid is None and not cancel.is_set():
                     if not self.anywhere():
                         raise PairError(why or "That laptop is not on this network. Turn on Connect from anywhere to reach it")
@@ -398,6 +394,8 @@ class LinkBackend:
                         d.close()
             except (PairError, OSError) as e:
                 why = str(e)
+            except Exception as e:                             # the page must hear something, whatever it was
+                why = f"That did not work ({type(e).__name__})"
             if self._typing is cancel:
                 self._typing = None
             if cancel.is_set() and pid is None:
@@ -408,6 +406,26 @@ class LinkBackend:
             self._emit(LinkEvent("paired", self._peer_by_id(pid) or PeerInfo(pid, "Laptop", paired=True), True))
             self._input_update()
         threading.Thread(target=run, daemon=True, name="syncpad-link-type").start()
+
+    def _type_nearby(self, code, cancel, limit=6.0):
+        """Tries the laptops on this network all at once: one that stalls must not hold up the others or the internet."""
+        from .linkpair import PairError
+        near, stop, out = self.link.discover(0.8)[:16], threading.Event(), []
+
+        def one(f):
+            try:
+                out.append((self.link.pair_start(f["addr"], f["port"], code=code, cancel=stop), ""))
+            except PairError as e:
+                out.append((None, str(e) if str(e) == "Wrong code" else ""))
+            except Exception:
+                out.append((None, ""))
+        for f in near:
+            threading.Thread(target=one, args=(f,), daemon=True, name="syncpad-link-near").start()
+        end = time.time() + limit
+        while len(out) < len(near) and time.time() < end and not cancel.is_set() and not any(p for p, _ in out):
+            time.sleep(0.03)
+        stop.set()
+        return next((p for p, _ in out if p), None), next((w for _, w in out if w), "")
 
     def cancel_type(self):
         ev, self._typing = self._typing, None

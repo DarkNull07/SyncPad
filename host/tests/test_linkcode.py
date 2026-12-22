@@ -1,5 +1,7 @@
 """Pairing two laptops by a typed code: over the network, and through iroh with no shared address."""
 import asyncio
+import json
+import socket
 import threading
 import time
 
@@ -157,3 +159,72 @@ def test_a_code_works_once_even_when_typed_twice_at_once(pair2):
     [t.start() for t in ts]
     [t.join(10) for t in ts]
     assert sum(isinstance(x, tuple) for x in out) == 1
+
+
+def test_a_waits_until_b_has_stored_it(pair2, monkeypatch):
+    """Closing right after the last message could lose it on a bad connection: only A would be paired then."""
+    a, b, *_ = pair2
+    real, stored = linkpair._keep, []
+
+    def slow(config, *args):
+        if config is b.config:
+            time.sleep(0.6)
+        real(config, *args)
+        stored.append(config)
+    monkeypatch.setattr(linkpair, "_keep", slow)
+    linkpair.pair_with(a.config, "127.0.0.1", b.port, code=b.link.pair_code())
+    assert stored == [a.config, b.config]
+
+
+def test_a_used_code_does_not_stay_on_screen_when_the_connection_breaks(pair2, monkeypatch):
+    a, b, _, bb, _, gb = pair2
+    bb.show_code()
+    assert wait(lambda: of(gb, "code"))
+    real = linkpair._mac
+    monkeypatch.setattr(linkpair, "_mac", lambda key, label, t: b"" if label == b"A ok" else real(key, label, t))
+    monkeypatch.setattr(linkpair, "_keep", lambda *x: (_ for _ in ()).throw(OSError()))        # A dies there
+    with pytest.raises(PairError):
+        linkpair.pair_with(a.config, "127.0.0.1", b.port, code=of(gb, "code")[0].data["code"])
+    assert wait(lambda: [e.data for e in of(gb, "code_gone")] == ["lost"])
+    assert not of(gb, "paired")
+
+
+def test_a_laptop_nearby_that_stalls_does_not_hold_it_up(pair2, monkeypatch):
+    a, b, ba, bb, ga, gb = pair2
+    dead = socket.create_server(("127.0.0.1", 0))                      # takes the connection and never answers
+    near = [{"addr": "127.0.0.1", "port": p} for p in (dead.getsockname()[1], b.port)]
+    monkeypatch.setattr(a.link, "discover", lambda t=1: near)
+    bb.show_code()
+    assert wait(lambda: of(gb, "code"))
+    start = time.monotonic()
+    ba.type_code(of(gb, "code")[0].data["code"])
+    assert wait(lambda: of(ga, "paired")) and time.monotonic() - start < 3
+    real = ba._type_nearby
+    monkeypatch.setattr(ba, "_type_nearby", lambda code, cancel: real(code, cancel, 0.5))
+    near.pop()
+    ba.type_code("AAAAA-AAAAA")                                        # only the stalling one: told soon, not after 95 s
+    assert wait(lambda: of(ga, "code_failed"), 4)
+    dead.close()
+
+
+def test_strange_discovery_answers(monkeypatch):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    good = {"h": "00" * 8, "p": 5, "caps": ["link"]}
+
+    def answer():
+        _, who = s.recvfrom(64)
+        for m in ([], {"caps": ["link"]}, dict(good, h=7), dict(good, h="zz"), dict(good, p="x"), dict(good, p=70000), dict(good, caps=None), good):
+            s.sendto(b"SPD!" + json.dumps(m).encode(), who)
+        s.sendto(b"SPD!{", who)
+    threading.Thread(target=answer, daemon=True).start()
+    found = linkpair.discover(0.5, port=s.getsockname()[1], targets=("127.0.0.1",))
+    s.close()
+    assert [f["port"] for f in found] == [5]
+
+
+def test_whatever_goes_wrong_the_page_hears_of_it(pair2, monkeypatch):
+    a, _, ba, _, ga, _ = pair2
+    monkeypatch.setattr(a.link, "discover", lambda t=1: 1 / 0)
+    ba.type_code("AAAAA-AAAAA")
+    assert wait(lambda: of(ga, "code_failed"))

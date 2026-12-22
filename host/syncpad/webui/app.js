@@ -295,7 +295,7 @@ const Pair = {
   farGone(why) {
     const box = $('#farcode'); if (!box || this.mode !== 'show' || why === 'used') return;
     clearInterval(this._tick); $('#sheetbox [data-copy]').disabled = true; $('.code', box)?.classList.add('spent');
-    $('#farline').innerHTML = `${why === 'tries' ? 'Too many wrong tries.' : 'This code ran out.'} <button class="lnk" data-new>Show a new code</button>`;
+    $('#farline').innerHTML = `${why === 'tries' ? 'Too many wrong tries.' : why === 'lost' ? 'The connection dropped before both laptops had paired.' : 'This code ran out.'} <button class="lnk" data-new>Show a new code</button>`;
     $('#farline [data-new]').addEventListener('click', () => this.show());
   },
   type() {
