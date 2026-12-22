@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.2, 22 December 2026
+
+- A phone that pairs again, also after a reinstall, replaces its old entry instead of showing twice (the phone needs this version too). Phones show when they were last used, and likely old pairings are pointed out
+- Laptop Link: the mouse no longer stays captured when the other laptop refuses, is locked or drops out while you cross
+- Ctrl+Alt+Esc also works on the laptop being controlled, and Ctrl+Alt+Del no longer leaves Ctrl and Alt stuck
+- Selecting text or moving a window up to the edge no longer jumps to the other laptop
+- Linked laptops find each other again after an address change, show Connected after unlocking, and keep their edges when a monitor is added, removed or resized
+- Switching and Crossing wait show what you picked, Ask before receiving files works both ways, and questions wait for you if the window was closed
+- Safer pairing codes between laptops: both laptops need this version to pair
+- The phone no longer has to connect twice when a laptop link changes at the same moment
+
 ## 0.8.1, 22 December 2026
 
 - The new laptop window opens again when a phone is paired; in 0.8.0 it never appeared
