@@ -81,3 +81,49 @@ def test_split_apk_and_two_phones():
     assert start(usb)[0] and BASE in usb.lines[2]
     usb = Usb(devices="A1\tdevice\nB2\tdevice\nC3\tunauthorized\n")
     assert start(usb)[0] and sum("CLASSPATH" in l for l in usb.lines) == 2
+
+
+class Conf:
+    def __init__(self):
+        self.settings, self.saved = {}, 0
+
+    def save(self):
+        self.saved += 1
+
+
+def test_it_comes_back_by_itself_only_where_it_was_wanted(monkeypatch):
+    monkeypatch.setattr(ph.time, "sleep", lambda s: None)
+    usb, conf = Usb(), Conf()
+    usb.ready, usb.enabled = ["A1"], True
+    k = ph.Keeper(usb, conf)
+    k.look(now=100)
+    assert usb.lines == []                                   # never asked for on this phone
+    assert k.start() == (True, ph.STARTED) and conf.settings["helper_phones"] == ["A1"] and conf.saved == 1
+    usb.lines.clear()
+    usb.pid = "123"
+    k.look(now=200)
+    assert usb.lines == ["pidof syncpad-control"]            # it runs: left alone
+    k.look(now=201)
+    assert len(usb.lines) == 1                               # not asked again at once
+    usb.pid = ""
+    k.look(now=220)
+    assert any("app_process" in l for l in usb.lines)        # SyncPad was updated: started again
+    usb.lines.clear()
+    usb.note = "refused no"
+    k.look(now=240)
+    n = len(usb.lines)
+    k.look(now=300)
+    assert len(usb.lines) == n                               # refused: the phone is not pestered
+    usb.ready = []
+    k.look(now=301)
+    usb.ready, usb.note = ["A1"], "ready 1"
+    k.look(now=302)
+    assert len(usb.lines) > n                                # plugged in again
+
+
+def test_a_phone_that_hangs_does_not_stop_the_keeper():
+    usb, conf = Usb(), Conf()
+    usb.ready, conf.settings["helper_phones"], usb.pid = ["A1"], ["A1"], subprocess.TimeoutExpired("adb", 8)
+    k = ph.Keeper(usb, conf)
+    k.look(now=1)
+    assert not k.lock.locked()

@@ -6,6 +6,7 @@ restarts or SyncPad is updated. It only listens to the app, never to the network
 """
 import re
 import subprocess
+import threading
 import time
 
 PACKAGE = "dev.syncpad.app"
@@ -79,8 +80,9 @@ def _start(usb, serial, sleep, clock):
     return False, NOT_STARTED + (f" ({said[6:150]})" if said.startswith("error ") else "")
 
 
-def start(usb, sleep=time.sleep, clock=time.monotonic) -> tuple[bool, str]:
-    """Starts it on the cabled phone. (worked, what to tell the person). Takes up to some ten seconds."""
+def start(usb, sleep=time.sleep, clock=time.monotonic, done=None) -> tuple[bool, str]:
+    """Starts it on the cabled phone. (worked, what to tell the person). Takes up to some ten seconds.
+    done: a list that gets the phones on which it worked."""
     if not usb or not usb.adb:
         return False, NO_ADB
     try:
@@ -88,8 +90,60 @@ def start(usb, sleep=time.sleep, clock=time.monotonic) -> tuple[bool, str]:
         if not ready:
             return False, APPROVE if waiting else NO_CABLE
         results = [_start(usb, s, sleep, clock) for s in ready]
+        if done is not None:
+            done.extend(s for s, r in zip(ready, results) if r[0])
         return next((r for r in results if r[0]), results[0])
     except subprocess.TimeoutExpired:
         return False, SILENT
     except OSError:
         return False, NO_ADB
+
+
+class Keeper:
+    """Brings the helper back by itself when a phone it was set up on is on the cable again: it ends when the
+    phone restarts or SyncPad is updated there. Phones on which nobody asked for it are left alone."""
+
+    EVERY = 15.0
+
+    def __init__(self, usb, config):
+        self.usb, self.config = usb, config
+        self.lock = threading.Lock()
+        self.tried = {}                      # serial -> when to look again
+
+    def start(self):
+        """The person asked for it."""
+        done = []
+        with self.lock:
+            result = start(self.usb, done=done)
+        known = list(self.config.settings.get("helper_phones") or [])
+        new = [s for s in done if s not in known]
+        if new:
+            self.config.settings["helper_phones"] = (known + new)[-8:]
+            self.config.save()
+        return result
+
+    def look(self, now=None, sleep=time.sleep, clock=time.monotonic):
+        """Now and then, on a thread of its own. Quiet: it only does what was agreed to before."""
+        now = time.monotonic() if now is None else now
+        known = self.config.settings.get("helper_phones") or []
+        for serial in [s for s in self.usb.ready if s in known]:
+            if now < self.tried.get(serial, 0) or not self.lock.acquire(blocking=False):
+                continue
+            self.tried[serial] = now + self.EVERY
+            try:
+                if not (self.usb._run("-s", serial, "shell", f"pidof {NAME}").stdout or "").strip():
+                    ok, _ = _start(self.usb, serial, sleep, clock)
+                    if not ok:
+                        self.tried[serial] = now + 20 * self.EVERY      # refused, or gone from the phone: do not pester it
+            except (OSError, subprocess.SubprocessError):
+                pass
+            finally:
+                self.lock.release()
+        for s in [s for s in self.tried if s not in self.usb.ready]:
+            del self.tried[s]                # plugged in again: look at once
+
+    def run(self):
+        while True:
+            time.sleep(3)
+            if self.usb.enabled and self.usb.adb:
+                self.look()

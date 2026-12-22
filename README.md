@@ -51,7 +51,7 @@ Wi-Fi or the internet, and turns when the phone turns. The page has Back, Home, 
 - **Control it:** click to tap, hold, drag to swipe, wheel to scroll, right-click for Back, and type with the laptop's keyboard.
   It is off until you turn on *Let my laptop control this phone* in More > Share screen on the phone, and works only while sharing.
 - **Two ways to set that up,** either is enough. *With the cable:* USB debugging, then the button on the Phone screen page starts
-  a small helper from SyncPad's own app; needed again after the phone restarts or SyncPad updates. Some phones also need *USB debugging (Security settings)* or
+  a small helper from SyncPad's own app; it ends when the phone restarts or SyncPad updates, and comes back by itself the next time the cable is in. Some phones also need *USB debugging (Security settings)* or
   *Disable permission monitoring* in Developer options. *Without a cable:* `SyncPad-Control.apk`, a separate small app that holds only an
   accessibility service, has no internet access, and takes orders only from SyncPad. SyncPad itself never asks for accessibility.
 - **Limits set by Android:** it asks every time; protected apps (banking, some video) stay black; newer versions stop sharing when

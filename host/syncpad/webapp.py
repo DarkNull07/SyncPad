@@ -490,7 +490,9 @@ class WebApp:
         server.on_alert = lambda s: self.q.put(("alert", s))
         from . import mirror, phonehelper
         self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
-        self.mirror.starter = lambda: phonehelper.start(self.usb)
+        self.keeper = phonehelper.Keeper(usb, config)
+        self.mirror.starter = self.keeper.start
+        threading.Thread(target=self.keeper.run, daemon=True, name="syncpad-helper-keeper").start()
         tidy()
         self.helper_old = False
         threading.Thread(target=self._helper_check, daemon=True).start()
