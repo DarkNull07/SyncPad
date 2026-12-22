@@ -216,6 +216,7 @@ class Pairing:
         self.config, self.on_request, self.on_paired, self.port = config, on_request, on_paired, port
         self.on_cancel = lambda req: None
         self.on_code_dead = lambda: None        # too many wrong tries: a new code is needed
+        self.on_code_lost = lambda: None        # it was right, but the connection broke before both had paired
         self._lock = threading.Lock()
         self.requests = {}
         self._code = None            # (code, until, tries left)
@@ -246,6 +247,7 @@ class Pairing:
 
     def serve(self, sock, head, addr):
         """Runs on the server's connection thread."""
+        spent = False                                   # the code was used, but nobody is paired yet
         try:
             sock.settimeout(10)
             _, ver, mode, peer_id, _ = HEAD.unpack(head)
@@ -306,7 +308,7 @@ class Pairing:
                     if not self._code or self._code[0] != code:
                         right = False                   # used, cancelled or replaced meanwhile
                     elif right:
-                        self._code = None               # works once
+                        self._code, spent = None, True  # works once
                     else:
                         self._code[2] -= 1
                         if self._code[2] <= 0:
@@ -321,9 +323,13 @@ class Pairing:
                 return
             _keep(self.config, peer_id, k.psk, name, peer_static, [] if addr[0] == BRIDGE else [addr[0]], peer_info, info,
                   mode == MODE_CODE)
+            spent = False
             self.on_paired(peer_id, name, req.id if mode == MODE_SAS else "code")
         except (OSError, ValueError, KeyError, TypeError, PairError, wire.WireError, struct.error):
             pass
+        finally:
+            if spent:
+                self.on_code_lost()
 
 
 def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp: None, my_port=wire.TCP_PORT,
@@ -368,7 +374,7 @@ def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp
         else:
             k = _Secrets(shared, t)
             on_sas(k.sas, fp)
-        end = time.time() + timeout
+        end = time.time() + (min(timeout, 10) if code else timeout)      # nobody has to press anything for a code
         sock.settimeout(0.25)
         while True:
             if cancel is not None and cancel.is_set():
@@ -391,6 +397,11 @@ def pair_with(config, host, port=wire.TCP_PORT, code=None, on_sas=lambda sas, fp
             raise PairError("Pairing failed")
         name = str(peer_info.get("name", "Laptop"))[:60]
         _keep(config, peer_id, k.psk, name, peer_static, [] if bridged else [host], peer_info, info, bool(code))
+        try:                                # B hangs up once it has stored us; closing earlier could lose our last message
+            sock.settimeout(5)
+            sock.recv(1)
+        except OSError:
+            pass
         return peer_id, name
     except (OSError, ValueError, wire.WireError, struct.error) as e:
         raise PairError("Pairing failed") from e
@@ -432,12 +443,14 @@ def discover(timeout=1.0, port=wire.DISCOVERY_PORT, targets=("255.255.255.255",)
                 continue
             try:
                 m = json.loads(data[4:])
-            except ValueError:
+                if "link" not in m.get("caps", []) or m["h"] == skip:
+                    continue
+                one = {"h": m["h"], "name": str(m.get("name", ""))[:60], "fp": str(m.get("fp", "")),
+                       "addr": addr[0], "port": int(m.get("p", wire.TCP_PORT))}
+                if len(bytes.fromhex(m["h"])) == 8 and 0 < one["port"] < 65536:
+                    found[m["h"]] = one
+            except (ValueError, TypeError, KeyError, AttributeError):       # anyone may answer anything
                 continue
-            if "link" not in m.get("caps", []) or m.get("h") == skip:
-                continue
-            found[m["h"]] = {"h": m["h"], "name": str(m.get("name", ""))[:60], "fp": str(m.get("fp", "")),
-                             "addr": addr[0], "port": int(m.get("p", wire.TCP_PORT))}
     finally:
         s.close()
     return list(found.values())
