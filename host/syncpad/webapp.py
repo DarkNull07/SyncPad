@@ -123,7 +123,8 @@ def last_used(t: float) -> str:
 
 def peer_dict(p: PeerInfo) -> dict:
     return {"id": p.id, "name": p.name, "host": p.host, "status": p.status, "paired": p.paired, "rtt": p.rtt_ms,
-            "perms": dict(p.perms, files={True: "yes", False: "no"}.get(p.perms.get("files", "ask"), "ask")), "monitors": [mon_dict(m) for m in p.monitors]}
+            "perms": dict(p.perms, files={True: "yes", False: "no"}.get(p.perms.get("files", "ask"), "ask")), "monitors": [mon_dict(m) for m in p.monitors],
+            "via": p.via, "mbps": p.mbps, "sharing": p.sharing, "viewing": p.viewing, "denied": p.denied, "used_by": p.used_by}
 
 
 def arr_dict(arr: Arrangement) -> list:
@@ -215,6 +216,10 @@ class OverlayThread:
 
 
 # ================================================================ the bridge
+def intent_of(v):
+    return v if v in ("share", "view") else None
+
+
 class Api:
     """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
 
@@ -377,8 +382,8 @@ class Api:
     def link_stop_discover(self):
         self._app.link.stop_discover()
 
-    def link_start_pair(self, peer_id):
-        return self._app.link.start_pair(str(peer_id))
+    def link_start_pair(self, peer_id, intent="share"):
+        return self._app.link.start_pair(str(peer_id), intent=intent_of(intent))
 
     def link_cancel_pair(self, peer_id):
         self._app.link.cancel_pair(str(peer_id))
@@ -402,12 +407,12 @@ class Api:
     def mirror_setup(self):
         self._app.mirror.setup()                   # returns at once; adb takes seconds
 
-    def link_show_code(self, perms=None):
+    def link_show_code(self, perms=None, intent=None):
         """This laptop shows a code for one on another network; it arrives as a link_code event."""
         fn = getattr(self._app.link, "show_code", None)
         if fn is None:
             return False
-        fn(dict(perms or {}))
+        fn(dict(perms or {}), intent=intent_of(intent))
         return True
 
     def link_code_perms(self, perms):
@@ -417,11 +422,11 @@ class Api:
         self._app.waiting.pop("code", None)
         self._app.link.cancel_code()
 
-    def link_type_code(self, code):
+    def link_type_code(self, code, intent="share"):
         fn = getattr(self._app.link, "type_code", None)
         if fn is None:
             return False
-        fn(str(code)[:40])
+        fn(str(code)[:40], intent=intent_of(intent))
         return True
 
     def link_cancel_type(self):
@@ -448,21 +453,42 @@ class Api:
         a.link.set_perms(str(peer_id), dict(perms))
         p = a.peers.get(peer_id)
         if p:
-            p.perms = dict(perms)
+            p.perms = {**p.perms, **dict(perms)}
+            a.dirty.add("link")
 
-    def link_open_window(self, peer_id):
-        """Remote window mode: the backend opens a native viewer of that laptop (LinkBackend.open_window)."""
+    def link_view(self, peer_id, view_only=False):
+        """View and control: that laptop's screen in a window here (LinkBackend.open_window)."""
         a = self._app
-        fn = getattr(a.link, "open_window", None)
-        if fn is None:
-            a.say("Remote window needs the newer link backend", "warn")
-            return False
         try:
-            fn(str(peer_id))
+            a.link.open_window(str(peer_id), view_only=bool(view_only))
         except Exception as e:
-            a.say(f"Could not open the remote window: {e}", "warn")
+            a.say(f"Could not open its screen: {e}", "warn")
             return False
         return True
+
+    def link_view_close(self, peer_id):
+        fn = getattr(self._app.link, "close_window", None)
+        fn and fn(str(peer_id))
+
+    def link_open_window(self, peer_id):
+        return self.link_view(peer_id)
+
+    def link_share(self, peer_id, on):
+        """Share mouse and keyboard with that laptop, on or off."""
+        return self._app.share_with(str(peer_id), bool(on))
+
+    def link_mode(self, opts):
+        """{"edge": bool}: cross at the screen edge, or only with the keys."""
+        return self._app.set_link_option("edge", bool((opts or {}).get("edge")))
+
+    def link_allow_cable(self):
+        """Windows asks (UAC); returns when the person has answered."""
+        a = self._app
+        fn = getattr(a.link, "allow_cable", None)
+        ok, text = fn() if fn else (False, "")
+        a.say(text or ("The cable is allowed" if ok else "The cable was not allowed"), "ok" if ok else "warn")
+        a.dirty.add("link")
+        return bool(ok)
 
     def link_move(self, lid, ox, oy):
         """The page dropped a laptop at (ox, oy) inches. Snapped here too, then saved; returns the final place."""
@@ -892,10 +918,18 @@ class WebApp:
     def link_state(self):
         s = self.config.settings
         return {"peers": [peer_dict(p) for p in self.peers.values()], "arrangement": arr_dict(self.arr),
-                "options": {"mode": str(s.get("link_mode", "edge")).capitalize(), "wait": f"{int(s.get('link_wait_ms', 40))} ms",
+                "cable": self._cable(),
+                "options": {"edge": str(s.get("link_mode", "edge")).lower() == "edge", "mode": str(s.get("link_mode", "edge")).capitalize(), "wait": f"{int(s.get('link_wait_ms', 40))} ms",
                             "clipboard": s.get("link_clip", True), "files": s.get("link_files", True),
                             "paused": bool(s.get("link_paused"))},
                 "real": not isinstance(self.link, NullBackend)}
+
+    def _cable(self):
+        fn = getattr(self.link, "cable", None)
+        try:
+            return fn() if fn else None
+        except Exception:
+            return None
 
     # ---------------------------------------------------------------- pump
     def _pump_loop(self):
@@ -971,7 +1005,7 @@ class WebApp:
             self._offer_update_open()
         if "settings" in self.dirty:
             self.emit("settings", self.settings_state())
-        if "link" in self.dirty:
+        if "link" in self.dirty or tick % 16 == 0:      # a cable that is plugged in tells nobody
             ls = self.link_state()
             if ls != self._link_seen:            # status repeats every second
                 self._link_seen = ls
@@ -1010,11 +1044,46 @@ class WebApp:
         else:
             arr.put(local)
         for p in self.peers.values():
-            arr.put(Laptop(p.id, p.name, p.monitors or [DEFAULT_MON]))
+            if p.sharing:
+                arr.put(Laptop(p.id, p.name, p.monitors or [DEFAULT_MON]))
         for l in list(arr.laptops):
-            if not l.local and l.id not in self.peers:
+            if not l.local and not (l.id in self.peers and self.peers[l.id].sharing):
                 arr.remove(l.id)
         return arr
+
+    def share_with(self, pid, on):
+        p = self.peers.get(pid)
+        if p is None:
+            return False
+        fn = getattr(self.link, "set_share", None)
+        if fn:
+            fn(pid, on)
+        p.sharing = on
+        self._place(p)
+        self._save_layout()
+        self.dirty.add("link")
+        return True
+
+    def _place(self, p):
+        """Only laptops that share the mouse stand on the map. One that leaves keeps its place for later."""
+        places = self.config.settings.setdefault("link_places", {})
+        have = next((l for l in self.arr.laptops if l.id == p.id), None)
+        if not p.sharing:
+            if have is not None:
+                places[p.id] = [have.ox, have.oy]
+                self.arr.remove(p.id)
+        else:
+            self.arr.put(Laptop(p.id, p.name, p.monitors or [DEFAULT_MON]))
+            if have is None and p.id in places:
+                lap = self.arr.laptop(p.id)
+                new = lap.ox, lap.oy
+                lap.ox, lap.oy = places[p.id]
+                if not self.arr.valid():
+                    lap.ox, lap.oy = new
+        for l in list(self.arr.laptops):            # nobody may stand alone: the pointer could not get there
+            if not l.local and not any(s.la == l.id for s in self.arr.segments()):
+                self.arr.remove(l.id)
+                self.arr.put(l)
 
     def _save_layout(self):
         self.config.settings["link_layout"] = self.arr.to_json()
@@ -1043,9 +1112,10 @@ class WebApp:
 
     def set_link_option(self, key, value):
         s = self.config.settings
-        if key == "mode" and value in ("Edge", "Hotkey", "Window"):
-            s["link_mode"] = value.lower()
-            self.link.set_options({"mode": value.lower()})
+        if key == "edge":
+            s["link_mode"] = "edge" if value else "hotkey"
+            self.link.set_options({"mode": s["link_mode"]})
+            self.dirty.add("link")
         elif key == "wait" and value in ("0 ms", "40 ms", "120 ms"):
             s["link_wait_ms"] = int(value.split()[0])
             self.link.set_options({"wait_ms": int(value.split()[0])})
@@ -1071,14 +1141,14 @@ class WebApp:
         if e.kind == "paired":
             if e.data:
                 self.peers[p.id] = p
-                self.arr.put(Laptop(p.id, p.name, p.monitors or [DEFAULT_MON]))
+                self._place(p)
                 self._save_layout()
                 self.say(f"Paired with {p.name}", "ok")
             self.emit("link_paired", {"peer": peer_dict(p), "ok": bool(e.data)})
         elif e.kind == "status":
             old = self.peers.get(p.id)
             self.peers[p.id] = p
-            if p.monitors and (not old or old.monitors != p.monitors):
+            if p.sharing and p.monitors and (not old or old.monitors != p.monitors):
                 self.arr.put(Laptop(p.id, p.name, p.monitors))
         elif e.kind == "forgotten":
             self.peers.pop(p.id, None)

@@ -40,7 +40,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  <header class="ph"><h1 id="h-title">SyncPad</h1><p class="sub" id="h-sub"></p></header>
  <div class="grid">
   <div class="card hero" id="h-hero"><div class="pulse" id="h-pulse"></div><div class="grow"><div class="k">Phone</div><div class="v" id="h-phone">No phone yet</div><div class="m" id="h-via"></div></div><button class="btn" id="h-act">Pair a phone</button></div>
-  <button class="card tile" id="h-link" data-go="laptops"><div class="k">Laptop link</div><div class="v" id="h-lname">Not set up</div><div class="m" id="h-lstate">Share one mouse and keyboard</div></button>
+  <button class="card tile" id="h-link" data-go="laptops"><div class="k">Laptops</div><div class="v" id="h-lname">Not set up</div><div class="m" id="h-lstate">Use another laptop from this one</div></button>
   <button class="card tile" id="h-last" data-go="files"><div class="k">Last file</div><div class="v" id="h-fname">Nothing yet</div><div class="m" id="h-fmeta">Files you send and receive show up here</div></button>
   <button class="card drop" data-drop="send" id="h-drop"><svg class="dropic" viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><div class="v">Drop files here</div><div class="m" id="h-dropm">or click to choose · sends to your phone</div></button>
  </div>
@@ -57,17 +57,38 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 </template>
 
 <template id="p-laptops">
- <header class="ph row-h"><div><h1>Laptops</h1><p class="sub" id="l-sub">Drag screens to match your desk. The shared edge glows.</p></div><button class="btn primary" id="l-add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add laptop</button></header>
- <div class="arrange" id="arrange"><div class="edge" id="edge"></div><p class="arrhint" id="arrhint"></p></div>
- <div class="lapgrid">
-  <div class="card"><div class="k">Paired laptops</div><div class="list peers" id="peerlist"></div></div>
-  <div class="card controls">
-   <div class="ctl"><div><b>Switching</b><small id="modehelp">Move past the shared edge</small></div><div class="seg seg3" id="modeseg" role="radiogroup" aria-label="Switching"><span class="thumb"></span><button role="radio" data-v="Edge">Edge</button><button role="radio" data-v="Hotkey">Hotkey</button><button role="radio" data-v="Window">Window</button></div></div>
-   <div class="ctl"><div><b>Crossing wait</b><small>Pause at the edge before crossing</small></div><div class="seg seg3 small" id="waitseg" role="radiogroup" aria-label="Crossing wait"><span class="thumb"></span><button role="radio" data-v="0 ms">0 ms</button><button role="radio" data-v="40 ms">40 ms</button><button role="radio" data-v="120 ms">120 ms</button></div></div>
-   <div class="ctl"><div><b>Hotkeys</b><small>Switch laptops · return here</small></div><div class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>←</kbd><kbd>→</kbd><span class="sep"></span><kbd>Scroll Lock</kbd></div></div>
-   <label class="ctl sw"><div><b>Share clipboard</b><small>Copy on one laptop, paste on the other</small></div><input type="checkbox" id="lclip"><span class="track"><span class="knob"></span></span></label>
-   <label class="ctl sw"><div><b>Send files between laptops</b><small>Drag a file across the edge</small></div><input type="checkbox" id="lfiles"><span class="track"><span class="knob"></span></span></label>
-  </div>
+ <header class="ph row-h"><div><h1>Laptops</h1><p class="sub" id="l-sub">Two ways to use another laptop from this one. Pick one to start.</p></div><button class="btn primary" id="l-add" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add laptop</button></header>
+ <div class="ways" id="l-none">
+  <article class="card way"><div class="picbox"><svg class="pic pic1" viewBox="0 0 480 214" aria-hidden="true">
+    <g class="pme"><rect x="36" y="30" width="184" height="118" rx="9"/><rect class="base" x="22" y="152" width="212" height="38" rx="8"/></g><rect class="kc k0" x="66" y="172" width="16" height="9" rx="2.5"/><rect class="kc k1" x="86" y="172" width="16" height="9" rx="2.5"/><rect class="kc k2" x="106" y="172" width="16" height="9" rx="2.5"/><rect class="kc k3" x="126" y="172" width="16" height="9" rx="2.5"/><rect class="kc k4" x="146" y="172" width="16" height="9" rx="2.5"/><rect class="kc k5" x="166" y="172" width="16" height="9" rx="2.5"/>
+    <g class="pot"><rect x="260" y="30" width="184" height="118" rx="9"/><rect class="base" x="246" y="152" width="212" height="8" rx="4"/></g>
+    <rect class="note1" x="282" y="52" width="104" height="36" rx="7"/><text class="typed" x="293" y="76"><tspan class="ty t0">H</tspan><tspan class="ty t1">e</tspan><tspan class="ty t2">l</tspan><tspan class="ty t3">l</tspan><tspan class="ty t4">o</tspan></text>
+    <path class="glow" d="M220 40V138M260 40V138"/>
+    <text class="lb" x="128" y="208">This laptop</text><text class="lb" x="352" y="180">Other laptop</text>
+    <g class="ptr"><path class="arw" d="M0 0V18L5 13.6 8.6 21.2 11.8 19.8 8.3 12.4H14.6Z"/></g></svg></div><h2>Share mouse and keyboard</h2><p>Sit in front of both. Move the pointer past the edge of this screen and it is on the other laptop. Your keyboard goes with it.</p><button class="btn primary" data-setup="share" aria-label="Set up: share mouse and keyboard">Set up</button></article>
+  <article class="card way"><div class="picbox"><svg class="pic pic2" viewBox="0 0 480 214" aria-hidden="true">
+    <g class="pme"><rect x="30" y="18" width="248" height="156" rx="10"/><rect class="base" x="12" y="178" width="284" height="9" rx="4.5"/></g>
+    <rect class="winbar" x="58" y="36" width="192" height="120" rx="8"/><circle class="wd" cx="70" cy="45" r="2.5"/><circle class="wd" cx="79" cy="45" r="2.5"/>
+    <path class="winpane" d="M58 54H250V148A8 8 0 0 1 242 156H66A8 8 0 0 1 58 148Z"/><rect class="sc" x="78" y="68" width="60" height="7" rx="3.5"/><rect class="sc" x="78" y="82" width="92" height="7" rx="3.5"/><rect class="sc" x="78" y="96" width="76" height="7" rx="3.5"/><rect class="hit" x="78" y="118" width="56" height="22" rx="7"/>
+    <path class="wire" d="M306 100C322 78 334 78 350 96"/>
+    <g class="pot"><rect x="360" y="66" width="98" height="64" rx="7"/><rect class="base" x="350" y="133" width="118" height="6" rx="3"/></g><rect class="sc" x="370.72" y="75.72" width="33.6" height="3.92" rx="1.96"/><rect class="sc" x="370.72" y="83.56" width="51.52" height="3.92" rx="1.96"/><rect class="sc" x="370.72" y="91.4" width="42.56" height="3.92" rx="1.96"/><rect class="hit" x="370.72" y="103.72" width="31.36" height="12.32" rx="3.92"/>
+    <circle class="ring" cx="106" cy="129" r="15"/>
+    <text class="lb" x="154" y="206">This laptop</text><text class="lb" x="409" y="158">Other laptop</text>
+    <g class="ptr"><path class="arw" d="M0 0V18L5 13.6 8.6 21.2 11.8 19.8 8.3 12.4H14.6Z"/></g></svg></div><h2>View and control</h2><p>See the other laptop's screen in a window here. Click in it, and it happens there. The other laptop can be in another room or city. Like AnyDesk.</p><button class="btn primary" data-setup="view" aria-label="Set up: view and control">Set up</button></article>
+ </div>
+ <p class="needs" id="l-needs">The other laptop needs SyncPad too. Get it there from <b class="pick">syncpad-dark.vercel.app</b></p>
+ <div class="list" id="peerlist"></div>
+ <div class="cableline" id="cableline"></div>
+ <div class="lapgrid" id="l-share">
+  <section class="card mapcard" id="mapcard"><b class="ct" id="maptitle">Where is the other laptop?</b><small id="mapsub">Drag it to where it stands on your desk</small>
+   <div class="arrange" id="arrange"><div class="marks" id="marks" aria-hidden="true"></div><div class="edge" id="edge"></div></div></section>
+  <section class="card controls">
+   <label class="ctl sw" data-share-only><div><b>Cross at the screen edge</b><small id="crosshelp"></small></div><input type="checkbox" id="lcross"><span class="track"><span class="knob"></span></span></label>
+   <div class="ctl" id="waitrow"><div><b>How easily it crosses</b><small id="waithelp"></small></div><div class="seg seg3 small" id="waitseg" role="radiogroup" aria-label="How easily it crosses"><span class="thumb"></span><button role="radio" data-v="0 ms">Easy</button><button role="radio" data-v="40 ms">Normal</button><button role="radio" data-v="120 ms">Firm</button></div></div>
+   <div class="ctl keylist" id="keylist" data-share-only></div>
+   <label class="ctl sw"><div><b>Share the clipboard</b><small>Copy on one laptop, paste on the other</small></div><input type="checkbox" id="lclip"><span class="track"><span class="knob"></span></span></label>
+   <label class="ctl sw"><div><b>Send files between laptops</b><small id="filehelp">Copy a file on one, paste it on the other</small></div><input type="checkbox" id="lfiles"><span class="track"><span class="knob"></span></span></label>
+  </section>
  </div>
 </template>
 
@@ -85,12 +106,6 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 </template>
 
 <template id="p-screen"><!-- mirror.js fills it --></template>
-
-<template id="p-remote">
- <header class="ph"><h1>Remote window</h1><p class="sub">Open the other laptop in a window of its own, here on this screen</p></header>
- <div class="list" id="rwlist"></div>
- <p class="note">The window shows the other laptop live. Click into it to drive it; close it to stop.</p>
-</template>
 
 <template id="p-settings">
  <header class="ph"><h1>Settings</h1><p class="sub" id="set-sub"></p></header>
