@@ -947,7 +947,7 @@ class App:
                     pystray.MenuItem("Pause link", lambda: self.q.put(("link", "pause")),
                                      checked=lambda item: bool(self.config.settings.get("link_paused"))),
                     pystray.MenuItem("Arrange screens", lambda: self.q.put(("link", "open"))),
-                    pystray.MenuItem("Open remote window", pystray.Menu(self._window_items)))),
+                    pystray.MenuItem("View and control", pystray.Menu(self._window_items)))),
                 pystray.MenuItem("Quit", lambda: self.q.put("quit"))))
             self.tray.run_detached()
         except Exception:

@@ -32,13 +32,18 @@ class PhoneSide:
         self.ready = threading.Event()
         self.id = ""
         self.error = None
-        self.tcp = socket.socket()
-        self.tcp.bind((HERE, 0))
-        self.port = self.tcp.getsockname()[1]
+        while True:                       # Windows may keep that number's UDP side for itself
+            self.tcp, self.udp = socket.socket(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.tcp.bind((HERE, 0))
+            self.port = self.tcp.getsockname()[1]
+            try:
+                self.udp.bind((HERE, self.port))
+                break
+            except OSError:
+                self.tcp.close()
+                self.udp.close()
         self.tcp.listen(8)
         self.tcp.setblocking(False)
-        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.udp.bind((HERE, self.port))
         self.udp.settimeout(0.5)
         self.peer_udp = None
         self.laptop_addr = laptop_addr

@@ -4,7 +4,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,12 +25,14 @@ import java.security.MessageDigest
  * same key as the installed app. The first time, Android asks to let SyncPad install apps
  * and may ask to confirm; from Android 12 on, later updates by the app that installed
  * itself need no tap at all.
+ *
+ * The add-on "SyncPad Control" is downloaded, checked and installed the same way (control/AddonControl.kt).
  */
 object SelfUpdate {
     /** Blocking. Reports progress 0..1; returns the verified file, or throws with a reason a person can read. */
-    fun download(file: File, apkUrl: String, sumsUrl: String, progress: (Float) -> Unit): File {
+    fun download(file: File, apkUrl: String, sumsUrl: String, name: String = "SyncPad.apk", progress: (Float) -> Unit): File {
         val want = get(sumsUrl).inputStream.use { it.readBytes() }.toString(Charsets.UTF_8).lines()
-            .firstOrNull { it.trim().endsWith("  SyncPad.apk") }?.substringBefore(' ')?.lowercase()
+            .firstOrNull { it.trim().endsWith("  $name") }?.substringBefore(' ')?.lowercase()
             ?: throw java.io.IOException("The release has no checksum for the app")
         val md = MessageDigest.getInstance("SHA-256")
         val c = get(apkUrl)
@@ -56,20 +61,39 @@ object SelfUpdate {
         if (responseCode !in 200..299) throw java.io.IOException("Download failed ($responseCode)")
     }
 
-    /** Hands the file to Android's installer. The answer arrives in [Done]. */
-    fun install(ctx: Context, apk: File) {
+    /** Whether the file is app [pkg], signed with the key SyncPad itself is signed with. */
+    fun ours(ctx: Context, apk: File, pkg: String): Boolean = runCatching {
+        val pm = ctx.packageManager
+        val mine = keys(pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES))
+        @Suppress("DEPRECATION")          // Android 9 leaves out the new kind of answer for files
+        val info = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)?.takeIf { it.signingInfo != null }
+            ?: pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNATURES)
+        info?.packageName == pkg && mine.isNotEmpty() && keys(info) == mine
+    }.getOrDefault(false)
+
+    @Suppress("DEPRECATION")
+    private fun keys(i: PackageInfo): Set<Signature> = (i.signingInfo?.apkContentsSigners ?: i.signatures).orEmpty().toSet()
+
+    /** Told how installing the add-on went: Android's status and message. */
+    @Volatile var onAddon: ((Int, String) -> Unit)? = null
+
+    /** Hands the file to Android's installer, for this app or for app [pkg]. The answer arrives in [Done]. */
+    fun install(ctx: Context, apk: File, pkg: String = ctx.packageName) {
+        val self = pkg == ctx.packageName
         val pi = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(ctx.packageName)
+            setAppPackageName(pkg)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             if (Build.VERSION.SDK_INT >= 34) setRequestUpdateOwnership(true)
+            // Said as it is: Android may then restrict the add-on's accessibility setting until the person allows it.
+            if (!self && Build.VERSION.SDK_INT >= 33) setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
         }
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
-            s.openWrite("SyncPad.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
+            s.openWrite("app.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val done = PendingIntent.getBroadcast(ctx, id, Intent(ctx, Done::class.java).setPackage(ctx.packageName), flags)
+            val done = PendingIntent.getBroadcast(ctx, id, Intent(ctx, Done::class.java).setPackage(ctx.packageName).putExtra("addon", !self), flags)
             s.commit(done.intentSender)
         }
     }
@@ -77,8 +101,13 @@ object SelfUpdate {
     /** Android's answer: ask the person when it must, or say why it did not work. */
     class Done : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
+            val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            if (status != PackageInstaller.STATUS_PENDING_USER_ACTION && intent.getBooleanExtra("addon", false)) {
+                onAddon?.invoke(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty())
+                return
+            }
             val hub = (ctx.applicationContext as App).hub
-            when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     @Suppress("DEPRECATION")
                     val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return

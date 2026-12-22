@@ -34,7 +34,8 @@ trusts a host after the handshake proves the host has the key.
     phone -> host   "SPD1" | kind u8 | deviceId 8 | clientNonce 16
     host  -> phone  "SPD1" | hostNonce 16          (or closes the socket)
 
-kind: 1 control, 2 screen, 3 file.
+kind: 1 control, 2 screen, 3 file, 4 and 5 laptop link, 6 the phone's screen on the laptop, 7 a laptop calling back
+(see Link, "Calling back").
 
 Keys: HKDF-SHA256(ikm = k, salt = clientNonce | hostNonce, info = label), 32
 bytes each, labels `syncpad1 c2s`, `syncpad1 s2c`, `syncpad1 udp c2s`,
@@ -144,6 +145,58 @@ else, with everything kept ready; the signs of life go on. `{"t":"resume"}` cont
 a key picture. The laptop keeps a finished stream ready for two minutes as well, since
 starting one takes about a second and continuing one about 20 ms.
 
+## Phone screen on the laptop
+
+Code: `host/syncpad/mirror.py`. A phone that can do this says `"mirror":1` in its control hello. On the control channel:
+
+- laptop to phone: `{"t":"mirror","a":"start","rid":8 hex,"w":1920,"fps":60,"far":bool}`, `{"t":"mirror","a":"stop"}`
+- phone to laptop: `{"t":"mirror","state":"asking"|"denied"|"stopped"|"error","rid","why":"user"|"locked"|"replaced"|"error"}`
+
+Once the person agreed in Android's own dialog, the phone opens a channel of kind 6 with the usual handshake. Paired
+phones only: a laptop's id and an unused pairing code are refused. The laptop answers `{"t":"welcome","mirror":1}` and the
+phone starts with `{"t":"mirror","rid","w","h","control"}`. `rid` is the laptop's request, good for one channel, or empty
+when the person started it on the phone; with any other the laptop answers `{"t":"stop"}` and hangs up. One session at a
+time, a new one replaces the old. `control` says how the phone can be controlled: `shell`, `addon`, `off` (its switch is
+off) or `none` (nothing set up).
+
+Phone to laptop, frames up to 4 MiB:
+
+- pictures as in Video above, `11 | flags u8 | number u32 | FFFF | FFFF | width u16 | height u16 | 1 u8 | H.264`, with flags
+  1 (key picture, Annex B, starts with SPS and PPS), 0 (any other) or 8 (no data, every 5 s while nothing changes).
+  Numbers count up from 1.
+- `{"t":"geom","w","h"}` before the first picture of a new size, `{"t":"control","v"}`, `{"t":"locked","v"}` when the phone is locked or
+  unlocked while Android lets sharing go on, `{"t":"bye","why"}` before closing.
+
+Laptop to phone, frames up to 64 KiB:
+
+| message | layout |
+|---|---|
+| ack | `12 \| number u32`: this picture and all before it are done with (0 for a sign of life) |
+| touch | `13 \| action u8 (0 down, 1 move, 2 up, 3 cancel) \| x u16 \| y u16 \| ms u32`, x and y 0..65535 of the picture |
+| scroll | `14 \| x u16 \| y u16 \| dx i16 \| dy i16`, 120 per notch, positive dy towards the top |
+| `{"t":"nav","a"}` | back, home, recents, notifications, quick, volup, voldown |
+| `{"t":"text","s"}` | a long text comes in several |
+| `{"t":"key","k","m"}` | a key name with any of ctrl, shift, alt |
+| `{"t":"sync"}` | send a key picture, also when nothing changes |
+| `{"t":"pause","v"}` | true: nobody is looking; after false comes a `sync` |
+| `{"t":"ask"}` | `control` is `off` and the laptop's person would like it on: the phone asks its own person |
+| `{"t":"stop"}` | the end |
+
+The phone ignores all input unless its own switch for it is on, which each paired laptop has by itself, and while it is
+locked. The laptop ends the session when the phone's control
+session is gone for 10 s. Through iroh, kind 6 has the priority of the screen.
+
+### To the window
+
+The SyncPad window decodes the pictures itself. It gets them from `ws://127.0.0.1:<port>/<key>`: loopback only, one client,
+a random 32-hex key that opens it once (a new one is made when the page leaves), and only from a local page (`Origin`
+absent, `null` or `file://`). Laptop to page: the picture messages unchanged, except that the SPS says pictures are never
+reordered, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch {a,x,y}`, `scroll {x,y,dx,dy}`, `nav`,
+`text`, `key`, `sync` and `pause` as above.
+
+A page that falls behind is never sent a backlog: the laptop drops what waits, asks the phone for a key picture and
+goes on from there. A finger that is down when the page goes away is cancelled.
+
 ## File channel
 
 Phone to host: `{"t":"put","name","size"}`, host `{"t":"go"}`, then binary frames
@@ -205,12 +258,54 @@ welcome is the phone's screen protocol above (`stream`, H.264 pictures, `12 | nu
 and through the iroh bridge (127.0.0.2) only with the internet permission too. Control uses
 the ordinary session: `L_ENTER` at the clicked pixel, then `M_LABS` (`>BIiiI`: epoch, x, y
 on B's virtual desktop, buttons) for the pointer, and `L_BTN`, `L_KEY` and wheel totals as usual.
-Code: `host/syncpad/remotewin.py`.
+Code: `host/syncpad/remotewin.py`, on B's side `host/syncpad/viewers.py`.
+
+Between two laptops the channel also carries these JSON messages. Everything in them may be missing, and a side that
+does not know one ignores it:
+
+- A's hello, `stream` and `view` carry `only`: true for a view only window. B then refuses that laptop's `L_ENTER`
+  (`ST_DENIED`) and ends control it has. When A's person takes control in another way (screen edge, keys), A's window
+  stops being view only, and A says so with L_HELLO `{"only":false}` on the control stream, so it arrives before L_ENTER.
+- B's welcome carries `lock: 1` when A may send `{"t":"lock"}`, which locks B (Windows takes Win+L from nobody else).
+- `{"t":"refused","why":...}` in place of the welcome: `off`, `permission`, `internet` or `stopped`.
+- `{"t":"lost","locked":bool,"picture":bool}`: B cannot show its screen now (lock screen, security prompt).
+- `{"t":"bye","why":...}` before B hangs up on purpose: `stopped` (its person pressed Stop or Ctrl+Alt+Esc; that laptop
+  is kept out for 30 seconds) or one of the reasons above.
+
+Monitor numbers count the main monitor first, then from left to right. In a picture message that only moves the pointer
+(number 0) the width field is the pointer's shape: a Windows `IDC_` number, 1 for a program's own shape, 0 for hidden.
 
 ### Discovery
 
 When Link is available the `SPD!` reply also carries `caps:["link"]`, `fp` (this laptop's
 pairing fingerprint, 16 hex) and `name`. Phones ignore the extra fields.
+
+A laptop asks from every real adapter at once: from a socket bound to each of its IPv4 addresses, to that network's
+broadcast address and 255.255.255.255. The answering side also listens on its own address on each direct cable, so
+the reply leaves through the network the question came from.
+
+### Cable
+
+Code: `host/syncpad/netif.py`. A cable is any wired adapter that is up and has no router: `USB4(TM) P2P Network
+Adapter` (USB-C to USB-C between two USB4 or Thunderbolt 3+ ports), Ethernet ports and USB-to-Ethernet adapters, and
+USB link cables whose driver is a network adapter. Both ends give themselves a 169.254.x.x address. A plain USB
+cable makes no network, because a PC's USB port is host only.
+
+**Routes.** All known ways are tried at once: cable addresses (only while a cable is up), LAN addresses and what
+discovery finds, being called back, and the internet 0.4 s later. The first half of the handshake (up to the host
+nonce) decides which work; the hello goes only to the best, cable before LAN before internet, with 0.3 s of patience
+for a better one. While connected, a laptop looks for a cable every second for a minute after one appeared, then every
+5 s, and moves (L_MOVE). When the network of a session disappears, or the session ends while in control, it has
+1.5 s to come back another way and goes on with a new L_ENTER that leaves the cursor in place; after that control returns.
+
+**Calling back.** Windows treats a cable as a public network, where one laptop's firewall may let nobody in. If a
+session in any direction is up and the other laptop's caps have `back`, A sends L_DIAL
+`{"t":token 32 hex,"a":[A's addresses],"p":A's port}`. B connects there and sends
+`"SPD1" | 7 | B's hostId 8 | token 16`; from then on the connection is used as if A had opened it to B, handshake
+included. A token works once and for 2 s; B only calls private, link-local and loopback addresses. Another machine may
+have that address on B's network, so on this connection B serves nothing but `SPD1` with A's hostId and kinds 2, 4 and 5
+(no pairing). Such a session
+has no UDP: pointer totals go over its TCP connection.
 
 ### Pairing (TCP 47800, before any session)
 
@@ -284,6 +379,8 @@ the session.
 | 0x4A | L_RELEASE_ALL | (none) | A→B |
 | 0x4B | L_PING | reply u8, sender ns u64, responder ns u64 | both |
 | 0x4C | L_DRAG | JSON, see Dragging files | both, control stream |
+| 0x4D | L_DIAL | JSON {"t","a","p"}, see Calling back; only with cap `back` | both, control stream |
+| 0x4E | L_MOVE | JSON {"sid","epoch","kseq","down":[["k",scancode],["b",button]]}; only with cap `move` | A→B |
 | 0x30 | M_LSTATE | epoch u32, dx i64, dy i64, wheel i64, hwheel i64, bq u32 | A→B, UDP or TCP |
 | 0x31 | M_LABS | epoch u32, x i32, y i32, buttons u32 | A→B, UDP; TCP before a button |
 | 0x20 | M_DATA | offer id 6 ASCII, index u16 (file, or 0xFF01 text, 0xFF02 html, 0xFF03 image), bytes | both, bulk stream |
@@ -295,6 +392,13 @@ B's cursor where it is; otherwise it is placed there (virtual desktop pixels) wi
 **Epochs.** Each L_ENTER carries a new epoch. B applies L_KEY, L_BTN, M_LSTATE and M_LABS only
 for the current epoch of the session in control, so nothing from an earlier crossing can land.
 A later L_ENTER from another laptop wins; the earlier one gets L_LEAVE.
+
+**L_MOVE.** Control goes over to a new session of the same laptop without letting go: A sends the last totals on the
+old session, then L_MOVE as the first frame on the new one, with the old sid, the epoch, the last key or button seq and
+what is held down. B waits up to 250 ms until the old session has delivered that seq, then carries on with the same
+epoch and totals and makes what it holds equal to `down`. If control ended meanwhile B answers L_LEAVE. A keeps
+reading the old session for 1 s and closes it. Laptops without the cap (0.8.3) are moved when control is over. Nothing
+moves while clipboard data or files are on their way.
 
 **M_LSTATE totals.** dx, dy are running totals in 1/256 px, wheel and hwheel in 1/120 notch,
 all starting at 0 with each epoch and never wrapping. B moves by

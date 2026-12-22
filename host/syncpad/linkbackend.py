@@ -13,6 +13,7 @@ a short after() loop started in attach_ui(). Without a UI (tests, console) they 
 from __future__ import annotations
 
 import ctypes
+import inspect
 import queue
 import threading
 import time
@@ -131,8 +132,11 @@ class LinkBackend:
         self._pairs = {}             # peer hex -> cancel Event
         self.remote = None           # remote.Remote, for pairing with a laptop on another network
         self._code = None            # the code on screen here: {code, until, meeting}
+        self._code_intent = None     # what that code is for, "share" or "view"
         self._typing = None          # cancel Event of a code typed here
         self._discovering = threading.Event()
+        self.windows = {}            # peer hex -> its open "View and control" window (None while it opens)
+        self._refused = set()        # peers that did not allow their screen to be seen
         self.source = None
         self._poller = None
         self._run = False
@@ -155,6 +159,9 @@ class LinkBackend:
             link.paused_until = float("inf")
         self.clip = AskHook()
         link.on_ask = self._ask
+        share = self.settings.setdefault("link_share", {})
+        for d in self.config.hosts():
+            share.setdefault(d.hex(), True)      # paired before there was a choice: they shared
         self._load_layout()
 
     # ================================================================ lifecycle
@@ -288,9 +295,10 @@ class LinkBackend:
     def stop_discover(self):
         self._discovering.clear()
 
-    def start_pair(self, peer_id):
+    def start_pair(self, peer_id, intent="share"):
         """Starts pairing on a thread and returns at once with "------". The 6-digit code follows as a
-        LinkEvent("sas", peer, code) as soon as both laptops know it; "paired" ends the attempt."""
+        LinkEvent("sas", peer, code) as soon as both laptops know it; "paired" ends the attempt.
+        intent: what the person wants the other laptop for, "share" or "view" (see _paired_for)."""
         f = self.found.get(peer_id)
         if f is None:
             self._emit(LinkEvent("paired", PeerInfo(peer_id, "Laptop"), False))
@@ -310,11 +318,15 @@ class LinkBackend:
             except (PairError, OSError) as err:
                 why = str(err)
             self._pairs.pop(peer_id, None)
+            if ok:
+                self._paired_for(peer_id, intent)
             p = next((x for x in self.peers() if x.id == peer_id), None) or PeerInfo(peer_id, f.get("name", "Laptop"))
             if why.startswith("Update SyncPad"):
                 self._emit(LinkEvent("warn", data=why))
             self._emit(LinkEvent("paired", p, ok))
             self._input_update()
+            if ok and intent == "view":
+                self.open_window(peer_id)
         threading.Thread(target=run, daemon=True, name="syncpad-link-pair").start()
         return "------"
 
@@ -327,11 +339,12 @@ class LinkBackend:
     def anywhere(self) -> bool:
         return bool(self.remote and self.remote.id and self.settings.get("remote", True))
 
-    def show_code(self, perms=None):
+    def show_code(self, perms=None, intent=None):
         """This laptop shows a code. It arrives as LinkEvent("code", data={code, seconds, anywhere}) once the
         other laptop can find it; "code_gone" says why it ended (used, time, tries)."""
         self.cancel_code()
         self.set_code_perms(perms)
+        self._code_intent = intent
         mine = self._code = {"code": "", "until": 0.0, "meeting": None}
 
         def run():
@@ -366,8 +379,9 @@ class LinkBackend:
             self.cancel_code()
             self._emit(LinkEvent("code_gone", data=why))
 
-    def type_code(self, code):
-        """The code another laptop shows was typed here. Ends in LinkEvent("paired") or ("code_failed", data=why)."""
+    def type_code(self, code, intent="share"):
+        """The code another laptop shows was typed here. Ends in LinkEvent("paired") or ("code_failed", data=why).
+        intent "view" then opens that laptop's screen, "share" turns on crossing at the screen edge."""
         from .linkpair import CODE_LEN, PairError, norm_code
         code = norm_code(code)
         self.cancel_type()
@@ -403,8 +417,11 @@ class LinkBackend:
             if pid is None:
                 self._emit(LinkEvent("code_failed", data=why))
                 return
+            self._paired_for(pid, intent)
             self._emit(LinkEvent("paired", self._peer_by_id(pid) or PeerInfo(pid, "Laptop", paired=True), True))
             self._input_update()
+            if intent == "view":
+                self.open_window(pid)
         threading.Thread(target=run, daemon=True, name="syncpad-link-type").start()
 
     def _type_nearby(self, code, cancel, limit=6.0):
@@ -446,10 +463,105 @@ class LinkBackend:
         except ValueError:
             pass
 
-    def open_window(self, peer_id):
-        """Remote window mode: that laptop's screen in a window here, controlled by clicking into it."""
-        from .remotewin import open_window
-        return open_window(self.link, peer_id)
+    # ---- share mouse and keyboard, per laptop
+    def sharing(self, peer_id) -> bool:
+        """This laptop's mouse and keyboard may go to that laptop (at the edge or with the keys)."""
+        return bool(self.settings.get("link_share", {}).get(peer_id, True))
+
+    def set_share(self, peer_id, on):
+        self.settings.setdefault("link_share", {})[peer_id] = bool(on)
+        cur = self.link.current
+        if on:
+            self.connect(peer_id)
+        elif cur is not None and cur.device_id.hex() == peer_id and self.link.window is None:
+            self.link.release()
+        self.config.save()
+        self._edges_update()
+        self._tell(peer_id)
+
+    def _paired_for(self, peer_id, intent):
+        """What the person wanted when they paired. A laptop that only allowed it starts with sharing off."""
+        share = self.settings.setdefault("link_share", {})
+        if intent == "share":
+            share[peer_id] = True
+            self.settings["link_mode"] = "edge"
+        else:
+            share.setdefault(peer_id, False)
+        self.config.save()
+        self._edges_update()
+
+    # ---- view and control
+    def open_window(self, peer_id, view_only=False):
+        """That laptop's screen in a window here, used by clicking into it. One window per laptop."""
+        from . import remotewin
+        if peer_id in self.stopped:
+            self.connect(peer_id)
+        kw, params = {}, inspect.signature(remotewin.open_window).parameters
+        if "view_only" in params:
+            kw["view_only"] = bool(view_only)
+        if "on_event" in params:
+            kw["on_event"] = lambda kind, data=None: self._window_event(peer_id, kind, data or {})
+        elif peer_id in self.windows:
+            return self.windows[peer_id]
+        self.windows.setdefault(peer_id, None)
+        try:
+            w = remotewin.open_window(self.link, peer_id, **kw)
+        except Exception:
+            self.windows.pop(peer_id, None)
+            raise
+        if peer_id in self.windows:                # it may have closed again already
+            self.windows[peer_id] = w
+        if "on_event" not in kw and getattr(w, "closed", None) is not None:
+            threading.Thread(target=lambda: (w.closed.wait(), self._window_event(peer_id, "closed", {})),
+                             daemon=True, name="syncpad-link-view").start()
+        self._tell(peer_id)
+        return w
+
+    def close_window(self, peer_id):
+        w = self.windows.get(peer_id)
+        if w is not None:
+            w.close()
+
+    def _window_event(self, peer_id, kind, data):
+        if kind == "closed":
+            self.windows.pop(peer_id, None)
+            why, p = data.get("why"), self._peer_by_id(peer_id)
+            name = p.name if p else "The other laptop"
+            if why == "refused":
+                self._refused.add(peer_id)
+                self._emit(LinkEvent("warn", data=f"{name} does not allow this yet. Turn on \"Can control this laptop\" there"))
+            elif why == "lost":
+                self._emit(LinkEvent("warn", data=f"The connection to {name} was lost, so its window closed"))
+        elif kind == "stats":                      # once a second: only news when a picture proves it is allowed
+            if peer_id not in self._refused:
+                return
+            self._refused.discard(peer_id)
+        self._tell(peer_id)
+
+    def _tell(self, peer_id):
+        p = self._peer_by_id(peer_id)
+        if p is not None:
+            self._emit(LinkEvent("status", p))
+
+    # ---- a cable between the laptops (link.py knows; an older one does not)
+    def cable(self):
+        """{"state", "kind", "name", "mbps", "usb4", "ports", "blocked"}, or None when nothing is known."""
+        try:
+            c = self.link.cable()
+            return dict(c) if isinstance(c, dict) else None
+        except Exception:
+            return None
+
+    def allow_cable(self):
+        """Windows asks once, then direct cable networks may reach SyncPad. Blocks until it is answered."""
+        fn = getattr(self.link, "allow_cable", None)
+        if fn is None:
+            return False, "This version cannot do that"
+        try:
+            ok, text = fn()
+            return bool(ok), str(text or "")
+        except Exception as e:
+            return False, f"That did not work ({type(e).__name__})"
 
     def release(self):
         self.link.release()
@@ -485,7 +597,10 @@ class LinkBackend:
     def forget(self, peer_id):
         p = next((x for x in self.peers() if x.id == peer_id), PeerInfo(peer_id, "Laptop"))
         self.link.forget(peer_id)
-        self.settings.get("link_monitors", {}).pop(peer_id, None)
+        for key in ("link_monitors", "link_share", "link_places"):
+            self.settings.get(key, {}).pop(peer_id, None)
+        self._refused.discard(peer_id)
+        self.close_window(peer_id)
         self._emit(LinkEvent("forgotten", p))
         self._input_update()
 
@@ -501,7 +616,7 @@ class LinkBackend:
 
     def set_options(self, opts):
         if "mode" in opts:
-            self.settings["link_mode"] = str(opts["mode"]).lower()
+            self.settings["link_mode"] = "edge" if str(opts["mode"]).lower() == "edge" else "hotkey"
             self._edges_update()
         if "wait_ms" in opts:
             self.settings["link_wait_ms"] = int(opts["wait_ms"])
@@ -527,8 +642,15 @@ class LinkBackend:
             st = CONNECTED                 # it reached us; our way to it may still be coming up
         if pid in self.stopped:
             st = OFFLINE
+        c = self.link.controllers.get(bytes.fromhex(pid))
+        via = rec.get("via")
+        if via is None:                    # an older link.py only tells the internet from the rest
+            via = getattr(c, "via", "") if c is not None and c.connected else ""
         return PeerInfo(pid, rec["name"], (rec.get("addrs") or [""])[0], self._peer_monitors(pid), st, True,
-                        rec.get("rtt_ms"), dict(rec.get("perms", {})))
+                        rec.get("rtt_ms"), dict(rec.get("perms", {})), via=via if st in (CONNECTED, CONTROL, LOCKED) else "",
+                        mbps=int(rec.get("mbps") or 0), sharing=self.sharing(pid), viewing=pid in self.windows,
+                        denied=pid in self._refused or bool(c is not None and getattr(c, "flags", 0) & wire.ST_DENIED),
+                        used_by=bool(rec.get("controls_me")))
 
     def _peer_monitors(self, pid):
         raw = None
@@ -551,6 +673,11 @@ class LinkBackend:
         return next((self._peer(r) for r in self.link.peers() if r["id"] == pid), None)
 
     def _on_status(self, pid, st):
+        if st.get("state") == "controlling":       # it let us in: an old refusal is history
+            self._refused.discard(pid)
+            c = self.link.controllers.get(bytes.fromhex(pid))
+            if c is not None and c.entered:
+                c.flags &= ~wire.ST_DENIED
         p = self._peer_by_id(pid)
         if p is not None:
             self._emit(LinkEvent("status", p))
@@ -612,6 +739,7 @@ class LinkBackend:
         perms = self._pending_perms.pop(request_id, None) if request_id else None
         if perms:
             self.set_perms(pid, perms)
+        self._paired_for(pid, self._code_intent if request_id == "code" else None)
         if request_id == "code":
             self._code_over("used")
         p = self._peer_by_id(pid) or PeerInfo(pid, name, paired=True)
@@ -660,14 +788,15 @@ class LinkBackend:
         return out
 
     def _mode(self):
-        return str(self.settings.get("link_mode", "edge")).lower()
+        """"edge", or "hotkey" for keys only. 0.8 also saved "window", which had the keys off: now it means keys only."""
+        return "edge" if str(self.settings.get("link_mode", "edge")).lower() == "edge" else "hotkey"
 
     def _hotkeys_update(self):
-        """Window mode leaves Ctrl+Alt+arrows to the programs here; Scroll Lock still brings control back."""
+        """With no laptop to share with, Ctrl+Alt+arrows stay with the programs here; Scroll Lock still brings control back."""
         fn = getattr(self.source, "set_hotkeys", None)
         if fn is not None:
             try:
-                fn(cycle=self._mode() != "window", panic_ms=PANIC_MS)
+                fn(cycle=any(self.sharing(d.hex()) for d in self.config.hosts()), panic_ms=PANIC_MS)
             except Exception:
                 pass
 
@@ -685,7 +814,7 @@ class LinkBackend:
             for i, s in enumerate(spans):
                 self.edges[i] = s
             for lap in arr.laptops:
-                if not lap.local:
+                if not lap.local and self.sharing(lap.id):
                     self.returns[lap.id] = arr.edge_pixels(lap.id)
         for d, c in list(self.link.controllers.items()):
             pid = d.hex()
@@ -826,11 +955,9 @@ class LinkBackend:
         elif k == li.EDGE:
             self.crossed(ev.a, ev.b / li.POS_ONE)
         elif k == li.HOTKEY:
-            if self._mode() == "window" and self.link.current is None:
-                return                        # control only starts by clicking into a remote window
             action = {li.HK_TOGGLE: "switch", li.HK_NEXT: "next", li.HK_PREV: "prev"}.get(ev.a)
             if action:
-                self.link.feed(("hotkey", action))
+                self.switch(action)
         elif k == li.PANIC:
             self._panic_t = None
             controlled = self.link.target.active is not None
@@ -845,6 +972,37 @@ class LinkBackend:
             if self.link.current is not None:
                 self.link.release()
 
+    def _row(self, ids):
+        """This laptop and those, as they stand on the desk from left to right."""
+        def x(pid):
+            try:
+                l, _, r, _ = self.arr.laptop(pid).bounds()
+                return (l + r) / 2
+            except (KeyError, AttributeError):
+                return float("inf")
+        mid = x(LOCAL) if x(LOCAL) != float("inf") else 0.0
+        return sorted([LOCAL, *ids], key=lambda i: (mid, 0) if i == LOCAL else (x(i), 1))
+
+    def switch(self, action):
+        """Scroll Lock ("switch") or Ctrl+Alt+arrow ("next" is to the right), among the laptops that share the mouse."""
+        link, cur = self.link, self.link.current
+        ready = {d.hex(): c for d, c in list(link.controllers.items()) if c.connected and self.sharing(d.hex())}
+        if action == "switch":
+            if cur is not None:
+                link.release()
+            elif ready:
+                link._enter(link.last if link.last in ready.values() else next(iter(ready.values())), wire.EDGE_LEFT, 0.5)
+            return
+        row = self._row(ready)
+        here = cur.device_id.hex() if cur is not None else LOCAL
+        to = row[((row.index(here) if here in row else row.index(LOCAL)) + (1 if action == "next" else -1)) % len(row)]
+        if to == here:
+            return
+        if to == LOCAL:
+            link.release()
+        else:
+            link._enter(ready[to], wire.EDGE_LEFT if action == "next" else wire.EDGE_RIGHT, 0.5)
+
     def crossed(self, edge_id, frac):
         """The input layer saw the cursor push through edge `edge_id` at 0..1 along it."""
         e = self.edges.get(edge_id)
@@ -855,7 +1013,7 @@ class LinkBackend:
         mid, side, a, z = e
         px = a + round(frac * (z - a))
         land = self.arr.cross(LOCAL, mid, side, px)
-        if land is None or land.laptop in self.stopped:
+        if land is None or land.laptop in self.stopped or not self.sharing(land.laptop):
             return False
         ok = self.link.enter_at(land.laptop, SIDE[land.edge], land.x, land.y)
         if ok:
@@ -890,13 +1048,12 @@ class LinkBackend:
         return self.link.enter_at(land.laptop, SIDE[land.edge], land.x, land.y)
 
     def _controlling(self, p):
-        if p is None:
+        if p is None or self.link.window is not None:     # the viewing window itself shows who is controlled
             return
         rect = self._primary_rect()
         mons = [(m.x, m.y, m.w, m.h) for m in self.local_monitors()]
         name = p.name
-        dim = self.link.window is None            # a remote window's own picture must stay bright
-        self.ui(lambda o: o.controlling(name, rect, mons, dim=dim, back="Scroll Lock"))
+        self.ui(lambda o: o.controlling(name, rect, mons, dim=True, back="Scroll Lock"))
 
 
 def install(server, input_factory="auto"):

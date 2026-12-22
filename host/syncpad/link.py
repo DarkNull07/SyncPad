@@ -6,6 +6,7 @@ LinkTarget, fed by the server. Link ties both to a local input source and is wha
 import ctypes
 import json
 import os
+import queue
 import random
 import secrets
 import socket
@@ -15,9 +16,9 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
-from . import wire
-from .wire import (L_BTN, L_BTN_S, L_CLIP, L_CLIP_GET, L_DRAG, L_EDGE, L_EDGE_S, L_ENTER, L_ENTER_S, L_HELLO, L_KEY,
-                   L_KEY_S, L_LAYOUT, L_LEAVE, L_LEAVE_S, L_PING, L_PING_S, L_RELEASE_ALL, L_STATE, L_STATE_S,
+from . import netif, wire
+from .wire import (L_BTN, L_BTN_S, L_CLIP, L_CLIP_GET, L_DIAL, L_DRAG, L_EDGE, L_EDGE_S, L_ENTER, L_ENTER_S, L_HELLO, L_KEY,
+                   L_KEY_S, L_LAYOUT, L_LEAVE, L_LEAVE_S, L_MOVE, L_PING, L_PING_S, L_RELEASE_ALL, L_STATE, L_STATE_S,
                    LABS, LSTATE, M_DATA, M_LABS, M_LSTATE, Channel, LinkKeys, LTotals, UdpCrypto, WireError)
 
 TIMEOUT = 0.25            # nothing from the controller this long while in control: release everything
@@ -25,6 +26,12 @@ KEEPALIVE = 0.02          # 50 Hz
 MIN_GAP = 0.001           # at most 1 kHz
 PING_EVERY = 1.0
 IDLE = 4.0                # TCP silence that ends a link connection
+IDLE_CABLE = 2.5          # the same over a direct cable, which never stutters
+RESUME = 1.5              # after a lost connection, control waits this long for another way
+HEAD_START = 0.3          # a slower kind of route waits this long for a better one that is still trying
+BUSY = 1.5                # clipboard data or files moved this recently: do not change routes
+BRIDGE = "127.0.0.2"      # remote.FROM: a connection that came through the internet
+CAPS = ["keys", "clip", "edge", "layout", "move", "back"]     # move: L_MOVE, back: L_DIAL
 PANIC_BLOCK = 30.0        # panic on the target blocks that controller this long
 PANIC_PAUSE = 10.0        # panic on the controller pauses Link this long
 KEEP = -0x80000000        # L_ENTER x/y: leave the target's cursor where it is
@@ -197,6 +204,11 @@ class _TSession:
         self.held = set()          # buttons the controller holds down here
         self.late = None           # a push that overtook the button's release: looked at again then
         self.bulk = None           # the second stream (clipboard data, files), once A opened it
+        self.keys = set()          # keys the controller holds down here
+        try:
+            self.local = ch.sock.getsockname()[0]
+        except (OSError, AttributeError):
+            self.local = ""
 
     def send(self, data: bytes):
         try:
@@ -223,6 +235,7 @@ class LinkTarget:
     def __init__(self, config, inj=None, desktop=desktop_flags, audit=None, on_status=lambda st: None,
                  on_message=lambda device_id, data, reply: None, monitors=local_monitors, elevated=foreground_elevated,
                  on_hello=lambda device_id, hello: None):
+        self.is_cable = lambda peer_ip, local_ip: False      # Link: that address is at the end of a direct cable
         self.on_edge_out = lambda s: None       # called just before L_EDGE goes out (drag back)
         self.dragging_files = lambda: False     # True while an Explorer drag is on this laptop's edge
         if inj is None:
@@ -239,7 +252,7 @@ class LinkTarget:
         self._lock = threading.RLock()
         self._stop = False
         self._flags = 0
-        self._told_locked = set()     # sids that heard "locked" and not yet "unlocked"
+        self._told_locked = set()     # device ids that heard "locked" and not yet "unlocked"
         threading.Thread(target=self._watch, daemon=True, name="syncpad-link-watch").start()
 
     # ---- status
@@ -262,8 +275,8 @@ class LinkTarget:
             ch.send(json.dumps({"t": "welcome", "v": wire.LINK_VERSION, "sid": s.sid, "udp": self.udp_port,
                                 "name": socket.gethostname(), "screen": list(vs),
                                 "monitors": self.monitors(), "remote": getattr(self.config, "remote_id", ""),
-                                "caps": ["keys", "clip", "edge", "layout"]}).encode())
-            self.config.host_seen(device_id, addr[0] if addr else None)
+                                "caps": CAPS}).encode())
+            self.config.host_seen(device_id, addr[0] if addr else None, bool(addr) and self.is_cable(addr[0], s.local))
             self.on_status(self.status())
             ch.sock.settimeout(IDLE)
             while not self._stop:
@@ -322,6 +335,7 @@ class LinkTarget:
             with self._lock:
                 if self.active is s and epoch == s.epoch and seq > s.kseq:
                     s.kseq = seq
+                    (s.keys.add if down else s.keys.discard)(sc)
                     self.inj.key_scan(sc, bool(down))
         elif t == L_BTN:
             _, epoch, seq, b, down = L_BTN_S.unpack(data)
@@ -344,13 +358,20 @@ class LinkTarget:
             with self._lock:
                 if self.active is s:
                     s.held.clear()
+                    s.keys.clear()
                     self.inj.release_all()
+        elif t == L_MOVE:
+            self._take_over(s, unpack_json(data))
         elif t == L_PING:
             _, reply, ts, _ = L_PING_S.unpack(data)
             if not reply:
                 s.send(L_PING_S.pack(L_PING, 1, ts, time.perf_counter_ns()))
         elif t == L_HELLO:
             m = unpack_json(data)
+            if m.get("only") is False:                # its person takes control: its windows are not view only any more
+                from .viewers import not_only
+                not_only(self, s.device_id)
+                return
             if isinstance(m.get("monitors"), list):
                 s.monitors = m["monitors"]
             if isinstance(m.get("remote"), str):
@@ -402,12 +423,15 @@ class LinkTarget:
             flags = self.desktop() & (wire.ST_LOCKED | wire.ST_SECURE)
             if not self.config.settings.get("link_enabled") or not perms.get("control"):
                 flags |= wire.ST_DENIED
+            from .viewers import only_looking
+            if only_looking(self, s.device_id):         # its window is view only: held to that here too
+                flags |= wire.ST_DENIED
             if self.blocked.get(s.device_id, 0) > time.monotonic():
                 flags |= wire.ST_BLOCKED
             if flags:
                 s.epoch = epoch
                 if flags & (wire.ST_LOCKED | wire.ST_SECURE):
-                    self._told_locked.add(s.sid)
+                    self._told_locked.add(s.device_id)
                 s.send(L_STATE_S.pack(L_STATE, epoch, flags))
                 return
             old = self.active
@@ -420,6 +444,7 @@ class LinkTarget:
             s.q = None
             s.kseq = 0
             s.held.clear()
+            s.keys.clear()
             s.late = None
             s.last_rx = time.monotonic()
             self.active = s
@@ -429,6 +454,34 @@ class LinkTarget:
                 s.started = time.time()
                 self.audit.write(event="start", peer=s.device_id.hex(), name=s.name)
         self.on_status(self.status())
+
+    def _take_over(self, s, m):
+        """The laptop in control moved to a better route (L_MOVE): session s goes on where its old one was,
+        same epoch, same totals, and what is held down stays held."""
+        old = self.sessions.get(int(m["sid"]))
+        epoch, kseq = int(m["epoch"]), int(m["kseq"])
+        down = {(str(k), int(v)) for k, v in m.get("down", [])[:64]}
+        if old is s or (old is not None and old.device_id != s.device_id):
+            old = None
+        end = time.monotonic() + TIMEOUT                 # its last keys may still be on the slower way
+        while old is not None and self.active is old and old.kseq < kseq and time.monotonic() < end:
+            time.sleep(0.002)
+        with self._lock:
+            s.epoch = epoch
+            if old is None or self.active is not old or old.epoch != epoch:
+                s.send(L_LEAVE_S.pack(L_LEAVE, epoch, wire.LEAVE_LOST))      # control ended meanwhile
+                return
+            s.totals, s.q, s.kseq, s.edge, s.edge_sent = old.totals, old.q, kseq, old.edge, old.edge_sent
+            s.spans, s.monitors, s.started, s.stalled, s.elevated = old.spans, old.monitors, old.started, old.stalled, old.elevated
+            s.late, s.entered, old.entered = old.late, True, False
+            s.held, s.keys = {v for k, v in down if k == "b"}, {v for k, v in down if k == "k"}
+            if not old.stalled:                          # else everything was let go: nothing is pressed again
+                for v in old.keys ^ s.keys:
+                    self.inj.key_scan(v, v in s.keys)
+                for v in old.held ^ s.held:
+                    self.inj.button(v, v in s.held)
+            s.last_rx = time.monotonic()
+            self.active = s
 
     def _end(self, s, reason):
         """Caller holds the lock."""
@@ -553,7 +606,7 @@ class LinkTarget:
                 if flags:
                     with self._lock:
                         if self.active is s:
-                            self._told_locked.add(s.sid)
+                            self._told_locked.add(s.device_id)
                             s.send(L_STATE_S.pack(L_STATE, s.epoch, flags))
                             self._end(s, "locked")
 
@@ -567,13 +620,24 @@ class LinkTarget:
         if self.desktop() & (wire.ST_LOCKED | wire.ST_SECURE):
             return
         with self._lock:
-            sids, self._told_locked = self._told_locked, set()
-            told = [s for s in self.sessions.values() if s.sid in sids and self.active is not s]
+            ids, self._told_locked = self._told_locked, set()          # by laptop: its session may be another one by now
+            told = [s for s in self.sessions.values() if s.device_id in ids and self.active is not s]
         for s in told:
             s.send(L_STATE_S.pack(L_STATE, s.epoch, 0))
         if self._flags:
             self._flags = 0
             self.on_status(self.status())
+
+    def drop(self, device_id: bytes):
+        """That laptop is not paired any more: its control ends and its sessions close."""
+        with self._lock:
+            gone = [s for s in self.sessions.values() if s.device_id == device_id]
+            a = self.active
+            if a is not None and a.device_id == device_id:
+                self._end(a, "forgotten")
+                a.send(L_LEAVE_S.pack(L_LEAVE, a.epoch, wire.LEAVE_USER))
+        for s in gone:
+            s.ch.close()
 
     def stop(self):
         self._stop = True
@@ -598,12 +662,14 @@ def _set_remote(config, device_id: bytes, rid: str):
             config.save()
 
 
-def _find_host(device_id: bytes):
-    """(address, port) of that laptop if it answers discovery on this network."""
+def _find_host(device_id: bytes, net=None):
+    """[(address, port, our address)] of that laptop if it answers discovery on this laptop's networks, the best first."""
     from .linkpair import discover
     h = device_id.hex()
-    f = next((f for f in discover(0.6) if f["h"] == h), None)
-    return (f["addr"], f["port"]) if f else None
+    f = next((f for f in discover(0.6, adapters=net.adapters if net and net.adapters else None, want=h) if f["h"] == h), None)
+    if not f:
+        return []
+    return [(a[0], f["port"], a[2]) for a in f.get("addrs") or [(f["addr"], False, None)]]
 
 
 def diff32(new, old):
@@ -611,29 +677,103 @@ def diff32(new, old):
 
 
 # ======================================================================== A: controller
+def knock(config, device_id: bytes, sock):
+    """The first half of the handshake: that laptop knows us. Nothing starts there until greet()."""
+    key = config.devices[device_id]["key"]
+    cn = os.urandom(16)
+    sock.sendall(wire.MAGIC + bytes([wire.KIND_LINK]) + config.host_id + cn)
+    r = wire.recv_exact(sock, 20)
+    if r[:4] != wire.MAGIC:
+        raise WireError("not SyncPad")
+    return LinkKeys(key, cn, r[4:])
+
+
+def greet(sock, keys):
+    """The second half: opens the session. (channel, keys, welcome)."""
+    ch = Channel(sock, keys.c2s, keys.s2c)
+    ch.send(json.dumps({"t": "hello", "role": "host-link", "model": socket.gethostname()[:60],
+                        "v": wire.LINK_VERSION, "caps": CAPS}).encode())
+    welcome = json.loads(ch.recv())
+    if welcome.get("t") != "welcome":
+        raise WireError("refused")
+    return ch, keys, welcome
+
+
 def connect(config, device_id: bytes, host: str, port: int, timeout=3.0, hello=None):
     """Opens an authenticated link session to a paired laptop: (channel, keys, welcome)."""
-    key = config.devices[device_id]["key"]
-    sock = socket.create_connection((host, port), timeout)
+    config.devices[device_id]["key"]                    # unknown: KeyError before anything is dialled
+    sock = netif.dial(host, port, timeout)
     try:
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.settimeout(timeout)
-        cn = os.urandom(16)
-        sock.sendall(wire.MAGIC + bytes([wire.KIND_LINK]) + config.host_id + cn)
-        r = wire.recv_exact(sock, 20)
-        if r[:4] != wire.MAGIC:
-            raise WireError("not SyncPad")
-        keys = LinkKeys(key, cn, r[4:])
-        ch = Channel(sock, keys.c2s, keys.s2c)
-        ch.send(json.dumps({"t": "hello", "role": "host-link", "model": socket.gethostname()[:60],
-                            "v": wire.LINK_VERSION, "caps": ["keys", "clip", "edge", "layout"]}).encode())
-        welcome = json.loads(ch.recv())
-        if welcome.get("t") != "welcome":
-            raise WireError("refused")
-        return ch, keys, welcome
+        return greet(sock, knock(config, device_id, sock))
     except BaseException:
         sock.close()
         raise
+
+
+CABLE, LAN, INTERNET = 0, 1, 2                          # better routes first
+
+
+class Route:
+    """One way to a laptop. back: that laptop called us, because we cannot call it (its firewall)."""
+
+    def __init__(self, rank, host, port, local=None, udp=None, back=False):
+        self.rank, self.host, self.port, self.local, self.udp, self.back = rank, host, port, local, udp, back
+        self.via = ("cable", "lan", "internet")[rank]
+        self.order = rank + (0.5 if back else 0)
+        self.sock = self.keys = None
+
+    def close(self):
+        if self.sock is not None:
+            self.sock.close()
+
+
+class Door:
+    """A loopback port that reaches a laptop which has to call us: every connection to it asks for one call.
+    For what dials LinkController.route itself: the bulk stream and the remote window's screen channel."""
+
+    def __init__(self, caller):
+        self.caller = caller
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._loop, daemon=True, name="syncpad-link-door").start()
+
+    def _loop(self):
+        while True:
+            try:
+                a, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._join, args=(a,), daemon=True).start()
+
+    def _join(self, a):
+        b = self.caller()
+        if b is None:
+            a.close()
+            return
+        for s in (a, b):
+            s.settimeout(None)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        threading.Thread(target=self._pump, args=(b, a), daemon=True).start()
+        self._pump(a, b)
+
+    @staticmethod
+    def _pump(a, b):
+        try:
+            while d := a.recv(256 * 1024):
+                b.sendall(d)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+
+    def close(self):
+        self.sock.close()
 
 
 def connect_bulk(config, device_id: bytes, host: str, port: int, sid: int, timeout=5.0):
@@ -668,9 +808,11 @@ class LinkController:
     def __init__(self, config, device_id: bytes, on_status=lambda device_id, st: None,
                  on_return=lambda device_id, side, pos: None, on_message=lambda device_id, data, reply: None,
                  on_notice=lambda s: None, addrs=None, port=None, hello=None, on_hello=lambda device_id, m: None,
-                 dialer=None, finder=None):
+                 dialer=None, finder=None, net=None, caller=None):
         self.config, self.device_id = config, device_id
-        self.finder = finder           # device id -> (address, port) on this network now, or None
+        self.finder = finder           # device id -> [(address, port[, our address])] now, or one, or None
+        self.net = net or netif.Watcher(lambda: [])
+        self.caller = caller           # cable only? -> a socket that laptop opened to us (Link.call), or None
         self._wake_conn = threading.Event()
         rec = config.devices.get(device_id, {})
         self.name = rec.get("name", "Laptop")
@@ -681,8 +823,15 @@ class LinkController:
         self.on_hello = on_hello
         self.dialer = dialer           # remote id -> (host, tcp port, udp port) on loopback, or None
         self.spans = None              # return edges on the target, sent as L_LAYOUT
-        self.via = "lan"
+        self.via = "lan"               # cable, lan or internet
+        self.local = None              # our address of the live session
+        self._local_known = False      # one of our adapters had it then
         self.route = None              # (host, tcp port) of the live session
+        self._door = None              # Door, while that laptop has to call us
+        self._edge = wire.EDGE_LEFT    # the side control last went in through
+        self._gone = threading.Event() # the live session ended
+        self._look = threading.Event() # the networks changed: look for a better route now
+        self._bulk_at = 0.0
         self.state = "offline"         # offline, searching, connected, controlling, locked
         self.ch = self.udp = self.welcome = None
         self.bulk = None               # the session's bulk stream
@@ -704,6 +853,7 @@ class LinkController:
         self._wake = threading.Event()
         self._run = False
         self._usock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._ubound = ""              # the address it is bound to
         self._sendto = self._usock.sendto      # the tests drop packets here
         self.flags = 0
 
@@ -713,6 +863,7 @@ class LinkController:
             self._run = True
             threading.Thread(target=self._connect_loop, daemon=True, name="syncpad-link-conn").start()
             threading.Thread(target=self._udp_loop, daemon=True, name="syncpad-link-udp").start()
+            threading.Thread(target=self._better_loop, daemon=True, name="syncpad-link-route").start()
         return self
 
     def stop(self):
@@ -723,7 +874,14 @@ class LinkController:
             ch.close()
         self._wake.set()
         self._wake_conn.set()
+        self._gone.set()
+        self._look.set()
         self._set("offline")
+
+    def net_changed(self):
+        """A cable, Wi-Fi or another network came or went."""
+        self._wake_conn.set()
+        self._look.set()
 
     @property
     def connected(self):
@@ -732,102 +890,243 @@ class LinkController:
     def _set(self, state):
         if state != self.state:
             self.state = state
-            try:
-                self.on_status(self.device_id, self.status())
-            except Exception:
-                pass
+            self._tell()
+
+    def _tell(self):
+        try:
+            self.on_status(self.device_id, self.status())
+        except Exception:
+            pass
 
     def status(self):
         return {"id": self.device_id.hex(), "name": self.name, "state": self.state,
                 "rtt_ms": round(self.rtt * 1000, 1) if self.rtt is not None else None, "flags": self.flags,
                 "via": self.via}
 
+    # ---- finding a way there
     def _connect_loop(self):
         delay = 1.0
         while self._run:
+            self._wake_conn.clear()
             self._set("searching")
-            ok = False
-            for host in self._candidates():
-                if not self._run:
-                    return
-                udp = None
-                try:
-                    if host.startswith("iroh:"):
-                        r = self.dialer(host[5:]) if self.dialer else None
-                        if not r:
-                            continue
-                        h, tcp, udp = r
-                        ch, keys, welcome = connect(self.config, self.device_id, h, tcp, timeout=8.0)
-                        self._dial = self.route = (h, tcp)
-                    else:
-                        ch, keys, welcome = connect(self.config, self.device_id, host, self.port)
-                        self._dial = self.route = (host, self.port)      # remote windows open their screen channel here
-                except (OSError, WireError, ValueError, KeyError):
-                    continue
-                ok = True
-                delay = 1.0
-                self.via = "internet" if udp else "lan"
-                self._session(ch, keys, welcome, host, udp)
-                break
-            if not ok and self._run and self._look_around():
+            s = self._race(20.0)
+            if s is None:
+                delay = 1.0 if self._wake_conn.wait(delay) else min(delay * 2, 15.0)
                 continue
-            if not ok:
-                self._wake_conn.wait(delay)
-                self._wake_conn.clear()
-                delay = min(delay * 2, 15.0)
+            delay = 1.0
+            self._gone.clear()
+            if not self._install(*s):
+                continue
+            while self._run:
+                self._gone.wait()
+                self._gone.clear()
+                if self.ch is None and not self._resume():
+                    break
 
-    def _look_around(self):
-        """That laptop's address changed: ask the network where it is. True when a new address turned up."""
-        if not self.finder:
-            return False
-        try:
-            at = self.finder(self.device_id)
-        except OSError:
-            return False
-        if not at or (at[0] in self._candidates() and at[1] in (0, self.port)):
-            return False
-        if at[0] in self.addrs:
-            self.addrs.remove(at[0])
-        self.addrs.insert(0, at[0])
-        del self.addrs[6:]
-        self.port = at[1] or self.port
-        return True
-
-    def _candidates(self):
-        """LAN addresses first, then the internet route if both laptops allow it."""
+    def _routes(self, go):
+        """Every way there may be, tried by go(rank, delay, fn); fn returns a Route that got through, or None."""
         rec = self.config.devices.get(self.device_id, {})
-        out = list(dict.fromkeys(a for a in [*self.addrs, *rec.get("addrs", [])] if a and not a.startswith("iroh:")))
+        known = list(dict.fromkeys(a for a in [*self.addrs, *rec.get("addrs", [])] if a and not a.startswith("iroh:")))
+        cables = self.net.cables()
+        cabled = list(dict.fromkeys([*rec.get("cable", []), *(a for a in known if netif.is_link_local(a))]))
+        for a in cables:                                # without a cable these addresses are not even tried
+            for h in cabled:
+                src = a.source(h)
+                if src:
+                    go(CABLE, 0, lambda h=h, src=src: self._knock(Route(CABLE, h, self.port, src)))
+        lan = [h for h in known if not netif.is_link_local(h)]
+        for h in lan:
+            r = CABLE if self.net.is_cable(h) else LAN
+            go(r, 0, lambda h=h, r=r: self._knock(Route(r, h, self.port)))
+        best = CABLE if cables else LAN
+        if self.finder:
+            go(best, 0 if cables or not lan else 0.5, self._find)
+        if self.caller:
+            go(best, 0.1, self._called)
         if self.dialer and rec.get("remote") and rec.get("perms", {}).get("internet"):
-            out.append("iroh:" + rec["remote"])
-        return out
+            go(INTERNET, 0.4, lambda: self._far(rec["remote"]))
 
-    def _session(self, ch, keys, welcome, host, udp=None):
+    def _knock(self, r, timeout=3.0):
+        try:
+            if r.sock is None:
+                r.sock = netif.dial(r.host, r.port, timeout, r.local)
+            r.sock.settimeout(timeout)
+            r.keys = knock(self.config, self.device_id, r.sock)
+            r.local = r.sock.getsockname()[0]
+            return r
+        except BaseException:
+            r.close()
+            raise
+
+    def _find(self, worst):
+        """That laptop's address changed, or it is on a cable: ask the networks where it is."""
+        hits = self.finder(self.device_id) or []
+        routes = []
+        for hit in [hits] if isinstance(hits, tuple) else hits:
+            host, port, src = (*hit, None)[:3]
+            cable = self.net.is_cable(host, src)
+            routes.append(Route(CABLE if cable else LAN, host, port or self.port, src if cable else None))
+        for r in sorted(routes, key=lambda r: r.rank):
+            if r.rank <= worst:
+                try:
+                    return self._knock(r, 1.5)
+                except (OSError, WireError):
+                    continue
+        return None
+
+    def _called(self, worst):
+        sock = self.caller(self.device_id, worst == CABLE)
+        if sock is None:
+            return None
+        host, local = sock.getpeername()[0], sock.getsockname()[0]
+        r = Route(CABLE if self.net.is_cable(host, local) else LAN, host, self.port, local, back=True)
+        r.sock = sock
+        return self._knock(r)
+
+    def _far(self, remote):
+        at = self.dialer(remote)
+        return self._knock(Route(INTERNET, at[0], at[1], udp=at[2]), 8.0) if at else None
+
+    def _race(self, limit, worst=INTERNET):
+        """Tries every way at once, so a dead address costs nothing, and opens a session over the best one
+        that works: (route, channel, keys, welcome), or None. worst: no route of a slower kind than this."""
+        lock, got, trying, over, idle = threading.Condition(), [], [], [], [0]
+
+        def go(rank, delay, fn):
+            if rank > worst:
+                return
+            me = [rank]
+            trying.append(me)
+
+            def run():
+                r = None
+                try:
+                    with lock:
+                        if delay:                       # no longer than the others need to fail
+                            idle[0] += 1
+                            lock.notify_all()
+                            lock.wait_for(lambda: over or idle[0] >= len(trying), delay)
+                            idle[0] -= 1
+                    if not over and self._run:
+                        r = fn(worst) if fn in (self._find, self._called) else fn()
+                except (OSError, WireError, ValueError, KeyError, TypeError, IndexError):
+                    pass
+                finally:
+                    with lock:
+                        trying[:] = [t for t in trying if t is not me]
+                        if r is not None and not over and r.rank <= worst:
+                            got.append(r)
+                            r = None
+                        lock.notify_all()
+                    if r is not None:
+                        r.close()
+            jobs.append(run)
+
+        jobs = []
+        self._routes(go)
+        for run in jobs:
+            threading.Thread(target=run, daemon=True, name="syncpad-link-try").start()
+        end, first = time.monotonic() + limit, None
+        try:
+            while True:
+                with lock:
+                    while True:
+                        now = time.monotonic()
+                        got.sort(key=lambda r: r.order)
+                        if got:
+                            first = first or now
+                            if now >= first + HEAD_START or not any(t[0] < got[0].order for t in trying):
+                                r = got.pop(0)
+                                break
+                        elif not trying or now >= end or not self._run or (worst == INTERNET and self._wake_conn.is_set()):
+                            return None
+                        lock.wait(0.05)
+                try:
+                    return (r, *greet(r.sock, r.keys))
+                except (OSError, WireError, ValueError):
+                    r.close()
+        finally:
+            with lock:
+                over.append(True)
+                lock.notify_all()
+            for r in got:
+                r.close()
+
+    # ---- the live session, and moving it to another route
+    def _busy(self):
+        return time.monotonic() - self._bulk_at < BUSY
+
+    def _install(self, r, ch, keys, welcome, moving=False) -> bool:
+        """Makes this the live session. moving: from the present one, control and all."""
+        door = Door(lambda: self.caller(self.device_id, r.rank == CABLE)) if r.back else None
         with self._lock:
-            self.ch, self.welcome = ch, welcome
+            old, oldbulk, olddoor = self.ch, self.bulk, self._door
+            if not self._run or moving and (old is None or self._busy() or
+                                            (self.entered and "move" not in (welcome.get("caps") or []))):
+                ch.close()                      # nothing to move, or not now: a later look gets another try
+                if door:
+                    door.close()
+                return False
+            on = moving and self.entered
+            if on:
+                self._flush_tcp()
+                sid = (self.welcome or {}).get("sid")
+            self.bulk, self._door = None, door
+            self.welcome, self.via = welcome, r.via
+            self.route = self._dial = ("127.0.0.1", door.port) if door else (r.host, r.port)
+            self.local = None if r.udp else r.local
             self.udp = UdpCrypto(int(welcome["sid"]), keys.udp_c2s, keys.udp_s2c)
-            self.uaddr = ("127.0.0.1", udp) if udp else (host, int(welcome.get("udp", self.port)))
-            self.epoch = 0
-        if not udp:
-            if host in self.addrs:
-                self.addrs.remove(host)
-            self.addrs.insert(0, host)
-            self.config.host_seen(self.device_id, host)
+            # Its firewall lets no UDP in when it had to call us: pointer moves take the TCP connection then.
+            self.uaddr = None if r.back else ("127.0.0.1", r.udp) if r.udp else (r.host, int(welcome.get("udp", r.port)))
+            self._local_known = self.net.owner(self.local) is not None
+            bind = r.local if r.rank == CABLE and not r.back else ""
+            if bind != self._ubound:            # from the cable's own address, or it could leave through another 169.254 network
+                try:
+                    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    u.bind((bind, 0))
+                    self._usock, self._sendto, self._ubound = u, u.sendto, bind
+                except OSError:
+                    pass
+            if not r.udp and not r.back:
+                self.port = r.port
+                if r.rank == LAN:
+                    self.addrs = [r.host] + [a for a in self.addrs if a != r.host][:5]
+            self.ch = ch
+            if on:
+                self._tcp(pack_json(L_MOVE, {"sid": sid, "epoch": self.epoch, "kseq": self.kseq, "down": sorted(self.down)}))
+                self._dirty = True
+        ch.sock.settimeout(IDLE_CABLE if r.rank == CABLE else IDLE)
+        if not r.udp:
+            self.config.host_seen(self.device_id, r.host, r.rank == CABLE)
         if isinstance(welcome.get("remote"), str):
             _set_remote(self.config, self.device_id, welcome["remote"])
         try:
-            self._tcp(pack_json(L_HELLO, self.hello()))
+            self._tcp(pack_json(L_HELLO, {**self.hello(), "caps": CAPS}))
             if self.spans is not None:
                 self._tcp(pack_json(L_LAYOUT, {"edges": self.spans}))
             self.on_hello(self.device_id, welcome)
         except Exception:
             pass
-        self._set("connected")
-        pinger = threading.Thread(target=self._ping_loop, args=(ch,), daemon=True)
-        pinger.start()
-        threading.Thread(target=self._bulk_loop, args=(ch, int(welcome["sid"])), daemon=True,
-                         name="syncpad-link-bulk").start()
+        sid = int(welcome["sid"])
+        for name, fn, a in (("read", self._read, (ch,)), ("ping", self._ping_loop, (ch,)), ("bulk", self._bulk_loop, (ch, sid))):
+            threading.Thread(target=fn, args=a, daemon=True, name="syncpad-link-" + name).start()
+        self._wake.set()
+        if moving:
+            def later():                        # what that laptop still says on the old way is heard first
+                time.sleep(1.0)
+                old.close()
+                for x in (oldbulk, olddoor):
+                    if x is not None:
+                        x.close()
+            threading.Thread(target=later, daemon=True).start()
+            self._tell()
+        elif not self.entered and self.state in ("searching", "offline"):      # not over a "locked" it already heard
+            self._set("connected")
+        return True
+
+    def _read(self, ch):
+        """One session's frames, until it ends."""
         try:
-            ch.sock.settimeout(IDLE)
             while self._run:
                 data = ch.recv()
                 if data:
@@ -837,20 +1136,76 @@ class LinkController:
                         continue
         except (OSError, WireError):
             pass
-        finally:
-            was = self.entered
-            with self._lock:
-                self.entered = False
-                self.down.clear()
+        with self._lock:
+            ours = self.ch is ch
+            if ours:
                 self.ch = self.udp = None
                 bulk, self.bulk = self.bulk, None
-            ch.close()
-            if bulk is not None:
-                bulk.close()
-            if was:
-                self.on_notice(f"Link to {self.name} lost, keys released")
-                self.on_return(self.device_id, None, None)
-            self._set("searching" if self._run else "offline")
+                door, self._door = self._door, None
+        ch.close()
+        if ours:
+            for x in (bulk, door):
+                if x is not None:
+                    x.close()
+            self._gone.set()
+
+    def _resume(self) -> bool:
+        """The session broke. While in control, another route gets a moment to take over: the other laptop has
+        let go of every key and button, and the pointer goes on from where it is."""
+        had = self.entered
+        s = self._race(RESUME, LAN) if had and self._run else None
+        if s and self._install(*s):
+            with self._lock:
+                on, self.entered = self.entered, False
+                self.down.clear()
+                ok = on and self._begin(self._edge, KEEP, KEEP, 0)
+            if ok:
+                self._tell()
+                self._wake.set()
+                return True
+            if not on:                          # the person left control meanwhile
+                self._set("connected")
+                return True
+        with self._lock:
+            self.entered = False
+            self.down.clear()
+        if had:
+            self.on_notice(f"Link to {self.name} lost, keys released")
+            self.on_return(self.device_id, None, None)
+        if self.ch is not None:
+            self._set("connected")
+            return True
+        self._set("searching" if self._run else "offline")
+        return False
+
+    def _better_loop(self):
+        """While connected: drops a route whose network is gone, and moves to a cable (or home from the
+        internet) as soon as that laptop answers there."""
+        next_cable = next_lan = 0.0
+        while self._run:
+            if self._look.wait(1.0):
+                self._look.clear()
+                next_cable = next_lan = 0.0
+            ch = self.ch
+            if not self._run or ch is None:
+                continue
+            if self._local_known:
+                a = self.net.owner(self.local)
+                if a is None or not a.up:
+                    ch.close()                          # the cable was pulled: no need to wait for silence
+                    continue
+            now = time.monotonic()
+            if self._busy():
+                continue
+            s = None
+            if self.via != "cable" and self.net.cables() and now >= next_cable:
+                next_cable = now + (1.0 if now - self.net.since < 60 else 5.0)
+                s = self._race(1.5, CABLE)
+            elif self.via == "internet" and now >= next_lan:
+                next_lan = now + 20.0
+                s = self._race(4.0, LAN)
+            if s:
+                self._install(*s, moving=True)
 
     def _bulk_loop(self, ch, sid):
         """Keeps the bulk stream open while control session ch lives; its frames go to on_message."""
@@ -871,6 +1226,8 @@ class LinkController:
                 while self._run and self.ch is ch:
                     data = b.recv()
                     if data:
+                        if data[0] == M_DATA:
+                            self._bulk_at = time.monotonic()
                         try:
                             self.on_message(self.device_id, data, self.send_bulk)
                         except (ValueError, TypeError, KeyError, struct.error, RecursionError):
@@ -886,6 +1243,8 @@ class LinkController:
     def send_bulk(self, data: bytes) -> bool:
         """Clipboard data and files: the bulk stream, or control while it is not up."""
         b = self.bulk
+        if data[:1] == bytes([M_DATA]):
+            self._bulk_at = time.monotonic()
         if b is not None:
             try:
                 b.send(data)
@@ -998,20 +1357,28 @@ class LinkController:
                 return False
             if self.entered:
                 return True
-            self.epoch = (self.epoch + 1) & 0xFFFFFFFF or 1
-            self._tot = [0, 0, 0, 0]
-            self._q = 0
-            self._mask = 0
-            self._abs = None
-            self.kseq = 0
-            self.down.clear()
             x, y = at if at else (self.entry_point(edge, pos) if pos is not None else (KEEP, KEEP))
-            if not self._tcp(L_ENTER_S.pack(L_ENTER, self.epoch, edge, x, y, mods & 0xFFFF)):
+            if not self._begin(edge, x, y, mods):
                 return False
-            self.entered = True
-            self.flags = 0
-        self._set("controlling")
+        if self.entered:                    # unless the answer was a quick no
+            self._set("controlling")
         self._wake.set()
+        return True
+
+    def _begin(self, edge, x, y, mods) -> bool:
+        """Caller holds the lock."""
+        self.epoch = (self.epoch + 1) & 0xFFFFFFFF or 1
+        self._edge = edge
+        self._tot = [0, 0, 0, 0]
+        self._q = 0
+        self._mask = 0
+        self._abs = None
+        self.kseq = 0
+        self.down.clear()
+        self.flags = 0                      # before asking: the answer may be a quick no
+        if not self._tcp(L_ENTER_S.pack(L_ENTER, self.epoch, edge, x, y, mods & 0xFFFF)):
+            return False
+        self.entered = True
         return True
 
     def leave(self, reason=wire.LEAVE_USER):
@@ -1107,9 +1474,13 @@ class LinkController:
         """Remote window mode: a position on the target's virtual desktop."""
         with self._lock:
             self._abs = (x, y)
-            if self.entered and self.udp and self.uaddr:
+            if self.entered and self.udp:
+                msg = LABS.pack(M_LABS, self.epoch, x, y, self._mask & 0xFF)
+                if self.uaddr is None:
+                    self._tcp(msg)
+                    return
                 try:
-                    self._sendto(self.udp.seal(LABS.pack(M_LABS, self.epoch, x, y, self._mask & 0xFF)), self.uaddr)
+                    self._sendto(self.udp.seal(msg), self.uaddr)
                 except OSError:
                     pass
 
@@ -1126,18 +1497,19 @@ class LinkController:
             self._wake.wait(KEEPALIVE)
             self._wake.clear()
             with self._lock:
-                if not self.entered or self.udp is None:
+                if not self.entered or self.udp is None or self.ch is None:
                     continue
                 now = time.perf_counter()
                 if not (self._dirty or now - self._last_send >= KEEPALIVE):
                     continue
-                pkt = self.udp.seal(self._packet())
+                addr = self.uaddr
+                pkt = self._packet() if addr is None else self.udp.seal(self._packet())
                 self._dirty = False
                 self._last_send = now
-                addr = self.uaddr
+                sendto, ch = self._sendto, self.ch
             try:
-                self._sendto(pkt, addr)
-            except OSError:
+                sendto(pkt, addr) if addr is not None else ch.send(pkt)
+            except (OSError, WireError, AttributeError):
                 pass
             time.sleep(MIN_GAP)
 
@@ -1187,18 +1559,30 @@ class Link:
         self.on_ask = lambda peer, offer: False       # files from a laptop set to "ask": True to take them
         self.on_change = lambda: None                 # the server: role() may differ, tell the phones
         self.on_returned = None                       # (peer, side, pos, mon) -> True if handled
+        self.on_cable = lambda st: None               # cable() changed
+        self.net = netif.Watcher()                    # this laptop's networks; runs between start() and stop()
+        self.net.on_change = self._net_changed
+        self.net.on_tick = self._net_tick
+        self.server = None
+        self.caps = {}                      # device id -> what that laptop's SyncPad can do
+        self._calls = {}                    # token -> (device id, queue): calls asked for with L_DIAL
+        self._calling = threading.Semaphore(8)
+        self._fw = ("allowed", 0.0)         # what Windows Firewall says, and when it was read
+        self._cable_told = None
         self.dialer = None                            # set by the server when iroh is available
         self.source = None
         self.controllers = {}               # device id -> LinkController
         self.window = None                  # remotewin.RemoteWindow in control: pointer moves go to it
+        self.views = {}                     # device id -> the open remotewin.RemoteWindow on that laptop
         self.current = None                 # the controller in control
         self.last = None                    # for the switch hotkey
         self.paused_until = 0.0
         self.target = LinkTarget(config, inj, desktop, on_status=self._target_status,
-                                 on_message=self._message, on_hello=lambda d, m: self.on_hello(d.hex(), m),
+                                 on_message=self._message, on_hello=self._called_in,
                                  **({"elevated": lambda: False, "monitors": lambda: []} if inj is not None else {}))
         self.pairing = Pairing(config, on_request=lambda r: self.on_pair_request(r),
                                on_paired=self._paired, port=port)
+        self.target.is_cable = self.net.is_cable
         self.target.on_edge_out = lambda s: self._drag_out(s.device_id)
         self.target.dragging_files = lambda: self.drag is not None and self.drag.on_edge()
         self.clip = None
@@ -1211,11 +1595,13 @@ class Link:
     def attach(self, server):
         """Called by Server.enable_link once the server listens."""
         self.port = self.pairing.port = server.port
+        self.server = server
         self.target.udp_port = server.port
 
     def start(self, clipboard=True, drag=None):
         """drag: files dragged across the edge (needs the clipboard part); defaults to clipboard."""
         self._running = True
+        self.net.start()
         if clipboard and self.clip is None:
             from .linkclip import LinkClip
             self.clip = LinkClip(self)
@@ -1230,6 +1616,7 @@ class Link:
 
     def stop(self):
         self._running = False
+        self.net.stop()
         for c in list(self.controllers.values()):
             c.stop()
         self.target.stop()
@@ -1273,8 +1660,9 @@ class Link:
             if c is None and self._running:
                 c = LinkController(self.config, device_id, on_status=self._status, on_return=self._returned,
                                    on_message=self._message, on_notice=lambda s: self.on_notice(s),
-                                   on_hello=lambda d, m: self.on_hello(d.hex(), m),
-                                   dialer=lambda rid: self.dialer(rid) if self.dialer else None, finder=_find_host)
+                                   on_hello=self._hello, net=self.net, caller=self.call,
+                                   dialer=lambda rid: self.dialer(rid) if self.dialer else None,
+                                   finder=lambda d: _find_host(d, self.net))
                 self.controllers[device_id] = c
                 c.start()
             return c
@@ -1282,6 +1670,177 @@ class Link:
     def _status(self, device_id, st):
         self.on_status(device_id.hex(), st)
         self._changed()
+        self._tell_cable()
+
+    def _hello(self, device_id, m):
+        if isinstance(m.get("caps"), list):
+            self.caps[device_id] = {str(c) for c in m["caps"][:32]}
+        self.on_hello(device_id.hex(), m)
+
+    def _called_in(self, device_id, m):
+        """That laptop opened a session to us: it is there now, so ours need not wait for its next try."""
+        self._hello(device_id, m)
+        c = self.controllers.get(device_id)
+        if c is not None and (not c.connected or c.via != "cable"):
+            c.net_changed()
+
+    # ---- cables and other networks
+    def _net_changed(self):
+        if self.server is not None:
+            fn = getattr(self.server, "cable_sockets", None)
+            if fn:
+                fn([ip for a in self.net.cables() for ip, _ in a.ipv4])
+        for c in list(self.controllers.values()):
+            c.net_changed()
+
+    def _net_tick(self):
+        if self.net.cables() and time.monotonic() - self._fw[1] > 10:
+            self._fw = (netif.firewall(port=self.port), time.monotonic())
+        self._tell_cable()
+
+    def _tell_cable(self):
+        st = self.cable()
+        if st != self._cable_told:
+            self._cable_told = st
+            try:
+                self.on_cable(st)
+            except Exception:
+                pass
+            self._changed()
+
+    def _via(self, device_id):
+        """(via, our adapter) of that laptop's session, whoever opened it. A cable wins."""
+        out = []
+        c = self.controllers.get(device_id)
+        if c is not None and c.connected:
+            out.append((c.via, None if c.via == "internet" else self.net.owner(c.local)))
+        for s in list(self.target.sessions.values()):
+            if s.device_id == device_id and s.addr:
+                far = s.addr[0] == BRIDGE
+                via = "internet" if far else "cable" if self.net.is_cable(s.addr[0], s.local) else "lan"
+                out.append((via, None if far else self.net.owner(s.local)))
+        if not out:
+            return "", None
+        return next((x for x in out if x[0] == "cable"), out[0])
+
+    def cable(self):
+        """The direct cable to another laptop, for the Laptops page. Cheap: nothing is asked of Windows here.
+
+        state: none, waiting (a cable network is up, no paired laptop answers on it yet) or on. kind: usb4,
+        ethernet (also a USB-to-Ethernet adapter) or usb (a USB link cable). ports: what this laptop can use.
+        found: "" or why a cable that seems plugged in does not work: "usb4_no_network" (Windows sees a computer
+        on USB4 but no network came up) or "no_address" (Windows is still giving the cable an address).
+        blocked: Windows Firewall here lets nobody in over the cable; see allow_cable()."""
+        net = self.net
+        out = {"state": "none", "kind": "", "name": "", "mbps": 0, "usb4": net.usb4, "blocked": False, "found": "",
+               "ports": {"usb4": net.usb4, "ethernet": any(a.type == "ethernet" for a in net.adapters), "usb": True}}
+        used = [a for v, a in map(self._via, self.config.hosts()) if v == "cable"]
+        a = next((a for a in used if a), None)
+        cables = net.cables()
+        if used:
+            out["state"] = "on"
+        elif cables:
+            out["state"] = "waiting"
+            out["blocked"] = self._fw[0] != "allowed" and time.monotonic() - net.since > 4
+        elif any(x.wired and x.up and not x.ipv4 for x in net.adapters):
+            out["found"] = "no_address"
+        elif net.peer_seen:
+            out["found"] = "usb4_no_network"
+        a = a or (cables[0] if cables else None)
+        if a:
+            out.update(kind=a.type if a.wired else "ethernet", name=a.name, mbps=a.mbps)
+        return out
+
+    def allow_cable(self, run=None):
+        """Asks Windows (one prompt) to let other laptops reach this program over direct cables, and nothing else.
+        Only after the person clicked. Blocks until they answered. (ok, message)."""
+        exe = netif.program()
+        if netif.firewall(exe, self.port) == "blocked":        # a rule that says no beats one that says yes
+            return False, ("Windows Firewall is set to block SyncPad. Open Windows Security, Firewall, "
+                           "Allow an app through firewall, and tick SyncPad for private and public networks.")
+        try:
+            code = (run or netif.run_elevated)(netif.allow_command(exe, self.port))
+        except (ValueError, OSError) as e:
+            return False, str(e)
+        self._fw = (netif.firewall(exe, self.port), time.monotonic())
+        self._net_changed()
+        self._tell_cable()
+        if code == 0:
+            return True, "SyncPad is allowed on direct cables"
+        return False, "Nothing was changed" if code == -1 else "Windows did not add the rule"
+
+    def call(self, device_id, cable=False, timeout=2.0):
+        """Asks that laptop, over a session that is up, to open a connection to this one (its firewall may let
+        nobody in). A socket on which it now serves us like a caller, or None. cable: over a direct cable only."""
+        if "back" not in self.caps.get(device_id, ()):
+            return None
+        near = [ip for a in self.net.cables() for ip, _ in a.ipv4]
+        addrs = near if cable else near + [ip for ip in netif.real_ips(self.net.adapters) if ip not in near]
+        if not addrs:
+            return None
+        token, q = os.urandom(16), queue.Queue(1)
+        self._calls[token] = (device_id, q)
+        try:
+            if not self.send_to(device_id, pack_json(L_DIAL, {"t": token.hex(), "a": addrs[:8], "p": self.port}), bulk=False):
+                return None
+            try:
+                return q.get(timeout=timeout)
+            except queue.Empty:                 # popped already: it is arriving at this very moment
+                return None if self._calls.pop(token, None) else q.get(timeout=1)
+        except queue.Empty:
+            return None
+        finally:
+            self._calls.pop(token, None)
+
+    def called_back(self, device_id, token, sock) -> bool:
+        """The server: that laptop called because we asked. Takes the socket over."""
+        want = self._calls.get(token)
+        if want is None or want[0] != device_id or self._calls.pop(token, None) is None:
+            return False
+        want[1].put(socket.socket(fileno=sock.detach()))
+        return True
+
+    def _call_back(self, device_id, m):
+        """That laptop asks to be called: open a connection to it and serve it as if it had called us."""
+        token, port = bytes.fromhex(str(m["t"])), int(m["p"])
+        addrs = [str(a) for a in m["a"][:8]]
+        if len(token) != 16 or not 0 < port < 65536 or self.server is None or not self._calling.acquire(blocking=False):
+            return
+        from .server import local_peer
+        lock, won = threading.Lock(), []
+
+        def one(ip, source):
+            try:
+                if won or not local_peer(ip) or self.net.owner(ip):
+                    return
+                sock = netif.dial(ip, port, 1.5, source)
+            except OSError:
+                return
+            with lock:
+                mine = not won
+                won.append(ip)
+            if not mine:
+                sock.close()
+                return
+            try:
+                sock.sendall(wire.MAGIC + bytes([wire.KIND_LINK_BACK]) + self.config.host_id + token)
+            except OSError:
+                sock.close()
+                return
+            self.server.adopt(sock, (ip, port), device_id)
+
+        def run():
+            try:
+                for ip in addrs:                        # the best first, the others a moment later
+                    ours = [a.source(ip) for a in self.net.adapters if a.up and a.real and a.source(ip)]
+                    for src in (ours if netif.is_link_local(ip) else [None]):
+                        threading.Thread(target=one, args=(ip, src), daemon=True, name="syncpad-link-call").start()
+                    time.sleep(0.1)
+                    if won:
+                        break
+            finally:
+                self._calling.release()
+        threading.Thread(target=run, daemon=True, name="syncpad-link-calls").start()
 
     def _paired(self, device_id, name, request_id=None):
         self._controller(device_id)
@@ -1308,7 +1867,7 @@ class Link:
     def discover(self, timeout=1.0):
         from .linkpair import discover
         paired = {d.hex() for d in self.config.hosts()}
-        found = discover(timeout, skip=self.config.host_id.hex())
+        found = discover(timeout, skip=self.config.host_id.hex(), adapters=self.net.adapters or None)
         for f in found:
             f["paired"] = f["h"] in paired
         return found
@@ -1320,7 +1879,9 @@ class Link:
         for d, rec in self.config.hosts().items():
             c = self.controllers.get(d)
             st = c.status() if c else {"state": "offline", "rtt_ms": None, "flags": 0}
-            out.append({"id": d.hex(), "name": rec["name"], "fp": rec.get("fp", ""), "perms": rec["perms"],
+            via, a = self._via(d)
+            out.append({"via": via, "mbps": a.mbps if a else 0, "wired": bool(a and a.wired),
+                        "id": d.hex(), "name": rec["name"], "fp": rec.get("fp", ""), "perms": rec["perms"],
                         "addrs": rec.get("addrs", []), "seen": rec.get("seen", 0), "state": st["state"],
                         "rtt_ms": st.get("rtt_ms"), "controls_me": bool(ctl and ctl[0] == d)})
         return out
@@ -1350,6 +1911,7 @@ class Link:
         if c:
             c.stop()
         self.config.forget(d)
+        self.target.drop(d)
 
     def connect(self, peer, edge=wire.EDGE_LEFT, pos=0.5):
         """Hotkey or tray: take control of that laptop now."""
@@ -1397,6 +1959,10 @@ class Link:
             if old is not None and old is not c:
                 old.leave()
             self._drag_out(c.device_id)
+            w = self.views.get(c.device_id)
+            if w is not None and w.view_only:       # the person crosses to it: they do not only want to look any more
+                w.leave_view_only()
+                c.send(pack_json(L_HELLO, {"only": False}))     # here, so it arrives before L_ENTER
             self.current = c
             if not enter():
                 self.current = None             # the old one was left above
@@ -1462,6 +2028,8 @@ class Link:
             if self.target.active is not None:
                 self.target.panic()             # B's own person pressed it
             elif c is None:
+                from .viewers import stop_all
+                stop_all(self.target)           # somebody looks at this screen: that ends
                 return False                    # nobody controls anything: the keys mean nothing here
             if c:
                 c.release_all()
@@ -1567,6 +2135,9 @@ class Link:
         return ids
 
     def _message(self, device_id, data, reply):
+        if data[0] == L_DIAL:
+            self._call_back(device_id, unpack_json(data))
+            return
         if data[0] == L_DRAG:
             if self.drag is not None:
                 self.drag.on_message(device_id, data)

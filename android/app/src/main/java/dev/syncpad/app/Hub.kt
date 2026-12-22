@@ -1,5 +1,8 @@
 package dev.syncpad.app
 
+import dev.syncpad.app.control.AddonControl
+import dev.syncpad.app.control.Controls
+import dev.syncpad.app.control.ShellControl
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipDescription
@@ -150,6 +153,13 @@ class Hub(private val ctx: Context) : Sink {
     var checkUpdates: Boolean by pref("updates", true) { if (checkUpdates) checkForUpdate(force = true) else update = null }
     var remote: Boolean by pref("remote", true) { link.remote = remote; if (remote) link.tellRemote() }
     var sharp: Boolean by pref("sharp", false)
+    /** The laptops that may touch and type here while they see the screen. */
+    val mayControl = Laptops("maycontrol") { mirror.poke() }
+    /** The laptops whose Start is enough, without a question here each time. */
+    val mayStart = Laptops("maystart") { mirror.settle() }
+    /** The same two for the laptop in use. */
+    var mirrorControl: Boolean by mayControl
+    var mirrorFree: Boolean by mayStart
     var toldUnsteady = false
 
     val version: String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -170,6 +180,19 @@ class Hub(private val ctx: Context) : Sink {
             prefs.edit().apply { if (value is Boolean) putBoolean(key, value) else putFloat(key, value as Float) }.apply()
             after()
         }
+    }
+
+    /** A permission each laptop has by itself; read and set as a switch, it is the one of the laptop in use. */
+    inner class Laptops(private val key: String, private val after: () -> Unit) : kotlin.properties.ReadWriteProperty<Any?, Boolean> {
+        private var ids by mutableStateOf(prefs.getStringSet(key, null).orEmpty().toSet())
+        operator fun contains(hostId: String?) = hostId in ids
+        fun put(hostId: String, on: Boolean) {
+            ids = if (on) ids + hostId else ids - hostId
+            prefs.edit().putStringSet(key, ids).apply()
+            after()
+        }
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = current in this
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) { current?.let { put(it, value) } }
     }
 
     // ---- transports
@@ -211,7 +234,15 @@ class Hub(private val ctx: Context) : Sink {
         h.onHost = { prefs.edit().putString("hidHost", it).apply() }
     }
 
+    /** This phone's screen on the laptop. */
+    val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
+    val addon = AddonControl(ctx)
+
     init {
+        val cable = ShellControl(ctx)
+        Controls.all = listOf(cable, addon)                    // the ways to control this phone, best first
+        cable.onChange = { main.post { mirror.settle() } }
+        main.post { mirror.settle() }
         link.uid = phoneId()
         link.mode = mode
         link.remote = remote
@@ -262,7 +293,8 @@ class Hub(private val ctx: Context) : Sink {
         if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SyncPad")
         ?.apply { setReferenceCounted(false) }
 
-    private var front = false
+    @Volatile private var front = false
+    val inFront get() = front
 
     fun foreground() {
         front = true
@@ -270,6 +302,9 @@ class Hub(private val ctx: Context) : Sink {
         runCatching { wifiLock?.acquire() }       // stops Wi-Fi power saving, the main source of jitter
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
         link.nudge()
+        mirror.resumed()
+        addon.refresh()                            // back from Android's settings or its installer
+        addon.forgetInstall()
         if (hidOn || mode == Mode.BT) hidLink.start()
         checkForUpdate()
         // Back from Android's "install unknown apps" page: carry on with the update.
@@ -343,10 +378,20 @@ class Hub(private val ctx: Context) : Sink {
     fun background() {
         front = false
         releaseHeld()
-        runCatching { wifiLock?.release() }
-        if (transfers.none { it.running }) io.execute { link.stop(); tunnel?.close() }
         hidLink.stop()
+        mirror.left()
+        rest()
     }
+
+    /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way, no shared screen. */
+    private fun rest() {
+        if (front || mirror.busy) return
+        runCatching { wifiLock?.release() }
+        if (transfers.none { it.running }) io.execute { if (!front && !mirror.busy) { link.stop(); tunnel?.close() } }
+    }
+
+    /** A moment later, so the laptop still hears that it ended. */
+    fun mirrorEnded() { main.postDelayed({ rest() }, 700) }
 
     // ---- laptops
     private fun loadLaptops(): List<Laptop> = runCatching {
@@ -371,8 +416,10 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     fun select(l: Laptop) {
+        if (l.hostId != current) mirror.stop("user")          // the person agreed to show it to the other one
         current = l.hostId
         prefs.edit().putString("current", l.hostId).apply()
+        mirror.settle()                                        // each laptop has its own permissions
         io.execute { link.stop(); link.start(l) }
     }
 
@@ -380,7 +427,8 @@ class Hub(private val ctx: Context) : Sink {
 
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
-        if (current == l.hostId) { current = null; io.execute { link.stop() } }
+        if (current == l.hostId) { mirror.stop("user"); current = null; io.execute { link.stop() } }
+        mayControl.put(l.hostId, false); mayStart.put(l.hostId, false)
     }
 
     // ---- Sink: goes to whichever transport is in use
@@ -457,6 +505,7 @@ class Hub(private val ctx: Context) : Sink {
                 if (m.has("keys")) recorded = Link.strings(m.getJSONArray("keys")) else if (!cancelledRecording) notice = m.optString("err")
                 cancelledRecording = false
             }
+            "mirror" -> main.post { mirror.told(m) }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
     }
@@ -667,7 +716,7 @@ class Hub(private val ctx: Context) : Sink {
             t.cancelled -> "Cancelled"
             else -> "Failed: " + (r.exceptionOrNull()?.message ?: "connection lost")
         }
-        if (!front && transfers.none { it.running }) io.execute { if (!front) link.stop() }
+        rest()
     }
 
     // ---- deck

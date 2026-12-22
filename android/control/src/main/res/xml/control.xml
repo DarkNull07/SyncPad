@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and older: typing needs the field that has the focus, so window content is asked for. No events. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/service_about_old"
+    android:settingsActivity="dev.syncpad.control.MainActivity"
+    android:summary="@string/service_summary" />

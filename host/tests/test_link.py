@@ -244,6 +244,7 @@ def test_keys_and_stuck_key_release_on_disconnect(two):
     assert c.key(0x1D, True) and c.key(0x11D, True) and c.button(0, True)
     assert wait(lambda: ib.keys == {0x1D, 0x11D} and ib.buttons == {0})
     assert not c.key(0x2A, False)                              # pressed before crossing: stays local
+    c.config = Config(a.config.folder / "nobody")               # no way back in
     c.ch.close()                                                # the link drops
     assert wait(lambda: not ib.keys and not ib.buttons, 1.0)
     assert wait(lambda: b.link.target.active is None)

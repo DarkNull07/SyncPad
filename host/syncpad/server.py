@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import secrets
+import select
 import socket
 import struct
 import subprocess
@@ -19,8 +20,8 @@ from .fsapi import FsSession
 from .recorder import Recorder
 from .system import tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
-from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME, M_STATE,
-                   M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
+from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BACK, KIND_LINK_BULK, KIND_MIRROR, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME,
+                   M_STATE, M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
 
 IDLE_LIMIT = 4.0
 MAX_PEERS, MAX_PER_PEER = 64, 16       # connections at once, in all and from one address
@@ -99,6 +100,7 @@ class Session:
         self.pad = None
         self.clipsync = True
         self.cable = False
+        self.mirror = False         # this phone's app can show its screen here
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -234,6 +236,8 @@ class Session:
             self.server.unlock(str(m.get("s", ""))[:128], self)
         elif t == "remote":
             self.server.config.set_remote(self.device_id, m.get("id", ""))
+        elif t == "mirror" and self.server.mirror:
+            self.server.mirror.told(self, m)
 
     def _record(self):
         show = self.server.on_record
@@ -279,6 +283,14 @@ class Session:
         self.ch.close()
 
 
+def gone(sock) -> bool:
+    """The other side has hung up. Reads nothing away."""
+    try:
+        return bool(select.select([sock], [], [], 0)[0]) and sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class Server:
     def __init__(self, config, inp=None, port=wire.TCP_PORT, discovery_port=wire.DISCOVERY_PORT,
                  bind="0.0.0.0", clipboard=True, on_change=lambda: None, on_event=lambda s: None):
@@ -304,11 +316,13 @@ class Server:
         self.clip = winclip.Watcher(self._clip_changed) if clipboard else None
         self._stop = False
         self._socks = []
+        self._cable_socks = {}               # our address on a direct cable -> its discovery socket
         self.remote = None                   # set by the app: reaching this laptop from other networks
         self.agent = None                    # set by the app: the lock-screen helper (agent.Client)
         self.agent_eye = None                # a second connection to it, for pictures, so they never delay typing
         self.link_backend = None             # linkbackend.LinkBackend: what the Laptops tab and tray use
         self.link = None                     # link.Link, once enable_link() ran: laptops controlling laptops
+        self.mirror = None                   # set by the app: mirror.Mirror, the phone's screen on this laptop
         from .agent import session_locked
         self.session_locked = session_locked
 
@@ -451,7 +465,9 @@ class Server:
             self.link_backend.stop()
         if self.link:
             self.link.stop()
-        for s in self._socks:
+        if self.mirror:
+            self.mirror.close()
+        for s in [*self._socks, *self._cable_socks.values()]:
             s.close()
         for s in self.all_sessions():
             s.close()
@@ -483,6 +499,35 @@ class Server:
                 sock.close()
                 continue
             threading.Thread(target=self._client, args=(sock, addr), daemon=True).start()
+
+    def adopt(self, sock, addr, device_id):
+        """Serves a connection this laptop opened itself, for paired laptop device_id that asked to be called (L_DIAL).
+        Somebody else may have that address on this network, so nothing but that laptop's own sessions is served."""
+        with self._plock:
+            self._peers[addr[0]] = self._peers.get(addr[0], 0) + 1
+        self._client(sock, addr, device_id)
+
+    def cable_sockets(self, ips):
+        """Answers discovery from each of these addresses too: with two 169.254 networks, a reply from the
+        everywhere socket can leave through the wrong one."""
+        if self._stop or not self.discovery_port or self.bind != "0.0.0.0":
+            return
+        with self._plock:
+            gone = [self._cable_socks.pop(ip) for ip in list(self._cable_socks) if ip not in ips]
+            for ip in ips:
+                if ip in self._cable_socks:
+                    continue
+                d = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    d.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    d.bind((ip, self.discovery_port))
+                except OSError:
+                    d.close()
+                    continue
+                self._cable_socks[ip] = d
+                threading.Thread(target=self._discovery_loop, args=(d,), daemon=True).start()
+        for d in gone:
+            d.close()
 
     def _udp_loop(self):
         while not self._stop:
@@ -516,7 +561,7 @@ class Server:
             try:
                 data, addr = sock.recvfrom(512)
             except OSError:
-                if self._stop:
+                if self._stop or sock.fileno() < 0:
                     return
                 continue
             if data == b"SPD?" and local_peer(addr[0]):
@@ -531,24 +576,32 @@ class Server:
                     pass
 
     # ---- one TCP connection
-    def _client(self, sock, addr):
+    def _client(self, sock, addr, wanted=None):
+        """wanted: the only laptop served, on a connection opened from here (adopt)."""
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.settimeout(5)
             head = wire.recv_exact(sock, 29)
             kind, device_id, cn = head[4], head[5:13], head[13:]
+            if wanted is not None and (head[:4] != MAGIC or device_id != wanted or kind not in (KIND_LINK, KIND_LINK_BULK, KIND_SCREEN)):
+                return
             if self.link and head[:4] == b"SPDP":
                 self.link.pairing.serve(sock, head, addr)
                 return
-            key = self.config.key_for(device_id) if head[:4] == MAGIC else None
-            if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK, KIND_LINK_BULK):
+            if self.link and head[:4] == MAGIC and kind == KIND_LINK_BACK:
+                if self.config.is_host(device_id):
+                    self.link.called_back(device_id, cn, sock)      # takes the socket over if it was asked for
                 return
-            host = self.config.is_host(device_id)
+            key = self.config.key_for(device_id) if head[:4] == MAGIC else None
+            if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_MIRROR):
+                return
+            if kind == KIND_MIRROR and (not self.mirror or device_id not in self.config.devices):
+                return                          # pairing happens on the control channel only
+            host, refused = self.config.is_host(device_id), ""
             linkish = kind in (KIND_LINK, KIND_LINK_BULK)
             if host and kind == KIND_SCREEN:    # a paired laptop's remote window: see remotewin.py
-                from .remotewin import may_watch
-                if not may_watch(self.config, device_id, addr, bool(self.link)):
-                    return
+                from . import viewers
+                refused = viewers.refusal(self.config, device_id, addr, self.link)
             elif linkish != host or (linkish and not self.link):
                 return                          # laptops only use link sessions, phones never do
             hn = secrets.token_bytes(16)
@@ -562,6 +615,9 @@ class Server:
             sock.sendall(MAGIC + hn)
             hello = json.loads(ch.recv())       # fails unless the phone has the key
             if hello.get("t") != "hello":
+                return
+            if refused:                         # it proved who it is, so it may know why not
+                ch.send(json.dumps({"t": "refused", "why": refused}).encode())
                 return
             model = str(hello.get("model", "Phone"))[:60]
             if kind == KIND_LINK_BULK:
@@ -578,17 +634,24 @@ class Server:
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr)
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True))
+            elif kind == KIND_MIRROR:
+                ch.max_recv = wire.MAX_FRAME
+                ch.send(b'{"t":"welcome","mirror":1}')
+                self.mirror.serve(ch, device_id, model, addr)
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
-                ch.send(json.dumps({"t": "welcome", "video": 2}).encode())
+                ch.send(json.dumps({"t": "welcome", "video": 2, **({"lock": 1} if host else {})}).encode())
                 if kind == KIND_SCREEN:
                     ch.looking = False
+                    ch.watcher = viewers.begin(self.link, device_id, ch, addr, hello) if host else None
                     self._look(ch, True)
                     try:
                         self._screen(ch)
                     finally:
+                        if ch.watcher:
+                            ch.watcher.done()
                         self._look(ch, False)
                 else:
                     self._file(ch, device_id)
@@ -603,8 +666,9 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False):
         s = Session(self, ch, keys, device_id, model, addr)
+        s.mirror = mirror
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
@@ -685,6 +749,8 @@ class Server:
         last = None
         while True:
             m = json.loads(ch.recv())
+            if ch.watcher:
+                ch.watcher.heard(m)
             if m.get("t") == "stream":
                 if self._stream(ch, m):
                     return
@@ -751,6 +817,8 @@ class Server:
                         stream.send("ack", n) if n else shown.set()
                         continue
                     r = json.loads(d)
+                    if ch.watcher:
+                        ch.watcher.heard(r)
                     if r.get("t") == "view":
                         v = self._view(r)
                         v.pop("rate"), v.pop("fps")
@@ -778,7 +846,11 @@ class Server:
         view = self._view(m)
         ears = threading.Thread(target=listen, daemon=True, name="syncpad-screen-acks")
         try:
-            first = stream.get(15)
+            first, end = None, time.monotonic() + 15
+            while first is None and time.monotonic() < end:
+                first = stream.get(0.25)
+                if first is None and gone(ch.sock):      # closed before its first picture: nobody is watching
+                    return True
             if first is None or first[0] == "none":
                 return False
             ears.start()
@@ -794,6 +866,8 @@ class Server:
                 elif got is None:
                     if lost and not resting.is_set():
                         last = self._still(ch, view, last, shown)
+                        if ch.watcher:
+                            ch.watcher.lost(last is not None)
                     else:                      # a still screen: show the line is alive, and hear back
                         ch.send(video.HEAD.pack(video.KIND, video.ALIVE, 0, 65535, 65535, 0, 0, 0))
                 elif got[0] == "lost":

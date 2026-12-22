@@ -23,7 +23,7 @@
 #include <string.h>
 
 #define SI_EXPORT __declspec(dllexport)
-#define SI_VERSION 0x00010100 /* 1.1.0 */
+#define SI_VERSION 0x00010200 /* 1.2.0 */
 
 /* ---- public types (mirrored in host/syncpad/linkinput.py) ---- */
 typedef struct {
@@ -85,6 +85,8 @@ static void push(int kind, int a, int b, int c) {
 #define WM_SI_QUIT (WM_APP + 2)
 #define TIMER_ID 1
 #define MAX_EDGES 32
+#define CAP_ALL 1
+#define CAP_KEYS 2
 
 static HMODULE g_mod;
 static HANDLE g_thread;
@@ -93,7 +95,7 @@ static HWND g_hwnd;
 static HHOOK g_mh, g_kh;
 static HANDLE g_ready;
 static volatile LONG g_running;
-static volatile LONG g_captured;
+static volatile LONG g_captured;    /* 0 off, CAP_ALL mouse and keyboard, CAP_KEYS keyboard only */
 static volatile LONG g_last_hb;
 static POINT g_clip_pt;
 static si_config g_cfg;
@@ -120,14 +122,15 @@ static int key_index(const KBDLLHOOKSTRUCT *k) {
 }
 
 static void apply_clip(void) {
-    if (!g_captured) return;
+    if (g_captured != CAP_ALL) return;
     RECT r = { g_clip_pt.x, g_clip_pt.y, g_clip_pt.x + 1, g_clip_pt.y + 1 };
     ClipCursor(&r);
 }
 
 static void release(int reason) {
-    if (InterlockedExchange(&g_captured, 0)) {
-        ClipCursor(NULL);
+    LONG was = InterlockedExchange(&g_captured, 0);
+    if (was) {
+        if (was == CAP_ALL) ClipCursor(NULL);
         g_edge_hold = 1;
         push(SI_RELEASED, reason, 0, 0);
     }
@@ -139,12 +142,18 @@ static void do_capture(int on, int x, int y) {
         /* bit 2 (a hotkey still held down) stays, or its autorepeat would fire again */
         for (int i = 0; i < (int)sizeof g_remote; i++) g_remote[i] &= 2;
         memset(g_btn_remote, 0, sizeof g_btn_remote);
+        if (on == CAP_KEYS) {               /* a viewing window has the mouse itself */
+            g_edge_cur = -1;
+            InterlockedExchange(&g_last_hb, (LONG)GetTickCount());
+            if (InterlockedExchange(&g_captured, CAP_KEYS) == CAP_ALL) ClipCursor(NULL);
+            return;
+        }
         g_clip_pt.x = x; g_clip_pt.y = y;
         g_abs_have = 0;
         g_edge_cur = -1;
         InterlockedExchange(&g_last_hb, (LONG)GetTickCount());
         SetCursorPos(x, y);
-        InterlockedExchange(&g_captured, 1);
+        InterlockedExchange(&g_captured, CAP_ALL);
         apply_clip();
     } else {
         release(R_API);
@@ -210,7 +219,7 @@ static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp) {
     case WM_XBUTTONDOWN: btn = HIWORD(m->mouseData) == XBUTTON2 ? 4 : 3; down = 1; break;
     case WM_XBUTTONUP: btn = HIWORD(m->mouseData) == XBUTTON2 ? 4 : 3; break;
     }
-    if (g_captured) {
+    if (g_captured == CAP_ALL) {
         if (btn >= 0) {
             if (down) g_btn_remote[btn] = 1;
             if (down || g_btn_remote[btn]) {
@@ -231,7 +240,7 @@ static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp) {
         push(SI_BTN, btn, 0, 0);
         return 1;
     }
-    if (wp == WM_MOUSEMOVE) { edge_check(m->pt); edge_tick(); }
+    if (wp == WM_MOUSEMOVE && !g_captured) { edge_check(m->pt); edge_tick(); }
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
@@ -300,7 +309,7 @@ static void on_raw(HRAWINPUT h) {
     RAWINPUT ri;
     UINT sz = sizeof ri;
     if (GetRawInputData(h, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) == (UINT)-1) return;
-    if (ri.header.dwType != RIM_TYPEMOUSE || !g_captured) return;
+    if (ri.header.dwType != RIM_TYPEMOUSE || g_captured != CAP_ALL) return;
     RAWMOUSE *m = &ri.data.mouse;
     LONG dx = 0, dy = 0;
     if (m->usFlags & MOUSE_MOVE_ABSOLUTE) {
@@ -447,9 +456,10 @@ SI_EXPORT void si_stop(void) {
     SetEvent(g_evt);
 }
 
+/* on: 0 off, 1 mouse and keyboard, 2 keyboard only (x, y unused). Returns the same numbers. */
 SI_EXPORT int si_capture(int on, int x, int y) {
     if (!g_thread || !g_hwnd) return 0;
-    SendMessageW(g_hwnd, WM_SI_CAPTURE, (WPARAM)(on ? 1 : 0),
+    SendMessageW(g_hwnd, WM_SI_CAPTURE, (WPARAM)(on == CAP_KEYS ? CAP_KEYS : on ? CAP_ALL : 0),
                  MAKELPARAM((WORD)(short)x, (WORD)(short)y));
     return g_captured;
 }

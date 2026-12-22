@@ -14,18 +14,23 @@ UDP_PORT = 47800
 DISCOVERY_PORT = 47801
 KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK = 1, 2, 3, 4
 KIND_LINK_BULK = 5                            # a link session's second stream: clipboard data and files
+KIND_MIRROR = 6                               # the phone's screen on the laptop: see mirror.py
+KIND_LINK_BACK = 7                            # a laptop calling back because it was asked to (L_DIAL)
 MAX_FRAME = 4 * 1024 * 1024
 TAG = 16
 
 M_STATE, M_BUTTON, M_UPING, M_FRAME, M_ACK, M_DATA = 0x01, 0x02, 0x09, 0x10, 0x12, 0x20
+M_TOUCH, M_SCROLL = 0x13, 0x14                # laptop to phone, on KIND_MIRROR
 
 STATE = struct.Struct(">BIiiii")
 UDP_HEAD = struct.Struct(">IQ")
+MIRROR_TOUCH = struct.Struct(">BBHHI")        # type, action (0 down 1 move 2 up 3 cancel), x, y of 65535, ms
+MIRROR_SCROLL = struct.Struct(">BHHhh")       # type, x, y of 65535, dx, dy (120 a notch, up is positive)
 
 # ---- laptop to laptop ("Link"). See docs/PROTOCOL.md, section Link.
 LINK_VERSION = 1
 (L_HELLO, L_LAYOUT, L_ENTER, L_LEAVE, L_EDGE, L_KEY, L_BTN, L_STATE,
- L_CLIP, L_CLIP_GET, L_RELEASE_ALL, L_PING, L_DRAG) = range(0x40, 0x4D)
+ L_CLIP, L_CLIP_GET, L_RELEASE_ALL, L_PING, L_DRAG, L_DIAL, L_MOVE) = range(0x40, 0x4F)
 M_LSTATE, M_LABS = 0x30, 0x31                 # UDP, controller to target
 LSTATE = struct.Struct(">BIqqqqI")            # type, epoch, dx, dy (1/256 px), wheel, hwheel (1/120 notch), buttons
 LABS = struct.Struct(">BIiiI")                # type, epoch, x, y (target virtual desktop px), buttons

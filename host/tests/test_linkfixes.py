@@ -164,14 +164,13 @@ def test_screens_that_change_move_the_edges(two):
         ba.stop()
 
 
-def test_window_mode_ignores_the_switch_keys(two):
+def test_old_window_mode_means_keys_only(two):
     s = setup(two)
     a, ba = s[0], s[4]
     try:
-        ba.set_options({"mode": "window"})
-        ba.handle_input(li.LinkEvent(li.HOTKEY, li.HK_TOGGLE))
-        assert a.link.current is None
-        ba.set_options({"mode": "hotkey"})
+        ba.settings["link_mode"] = "window"          # saved by 0.8
+        ba._edges_update()
+        assert ba._mode() == "hotkey" and not ba.edges
         ba.handle_input(li.LinkEvent(li.HOTKEY, li.HK_TOGGLE))
         assert a.link.current is not None
     finally:
@@ -409,3 +408,18 @@ def test_nothing_reaches_a_phone_before_the_welcome():
     s.send(t="welcome", sid=1)
     s.send(t="offer")
     assert got == ["welcome", "linkstate", "offer"]
+
+
+def test_forgetting_a_laptop_ends_its_control(two):  # noqa: F811
+    a, b, _, ib = two
+    c = ready(a, b)
+    assert a.link.connect(b.config.host_id) and wait(lambda: b.link.target.active is not None)
+    c.key(0x1D, True)
+    assert wait(lambda: ib.keys == {0x1D})
+    b.link.forget(a.config.host_id)
+    assert b.link.target.active is None and not ib.keys
+    assert wait(lambda: not b.link.target.sessions and not c.entered and a.link.current is None)
+    c.key(0x1E, True)
+    a.link.connect(b.config.host_id)
+    time.sleep(0.5)
+    assert b.link.target.active is None and not ib.keys and not b.link.target.sessions

@@ -106,6 +106,9 @@ class Link(
         private set
     @Volatile var status = Status(Phase.OFF)
         private set
+    /** Another number after every reconnect, so a second channel can tell what happened to it. */
+    @Volatile var session = 0
+        private set
     @Volatile private var running = false
     @Volatile private var live: Live? = null
     private var loop: Thread? = null
@@ -163,6 +166,7 @@ class Link(
             // would replay everything since the app started as one cursor jump.
             synchronized(totals) { totals.fill(0); fraction.fill(0f); q = 0 }
             live = l
+            session++
             if (running) {
                 set(Status(Phase.CONNECTED, l.label()))
                 l.serve()
@@ -241,7 +245,7 @@ class Link(
     private fun channel(r: Raw, to: Laptop): Pair<Channel, SessionKeys> {
         val keys = SessionKeys(Wire.unhex(to.key), r.clientNonce, r.hostNonce)
         val ch = Channel(r.socket, keys.c2s, keys.s2c)
-        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).toString().toByteArray())
+        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).toString().toByteArray())
         return ch to keys
     }
 

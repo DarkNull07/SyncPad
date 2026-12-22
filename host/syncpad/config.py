@@ -77,7 +77,8 @@ class Config:
                 perms = {**LINK_PERMS, **v.get("perms", {})}
                 perms["files"] = {"yes": True, "no": False}.get(perms["files"], perms["files"])     # 0.8.0 saved the words
                 rec.update(kind="host", perms=perms,
-                           fp=v.get("fp", ""), addrs=list(v.get("addrs", [])), port=int(v.get("port", wire.TCP_PORT)))
+                           fp=v.get("fp", ""), port=int(v.get("port", wire.TCP_PORT)))
+                rec["addrs"], rec["cable"] = _split_addrs(v.get("addrs", []), v.get("cable", []))
             self.devices[bytes.fromhex(d)] = rec
         try:
             self._remote_key = _dpapi(bytes.fromhex(raw["remote_key"]), False) if raw.get("remote_key") else None
@@ -95,7 +96,7 @@ class Config:
             out["uid"] = v["uid"]
         if v.get("kind") == "host":
             out.update(kind="host", perms=v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
-                       addrs=v.get("addrs", []), port=v.get("port", wire.TCP_PORT))
+                       addrs=v.get("addrs", []), cable=v.get("cable", []), port=v.get("port", wire.TCP_PORT))
         return out
 
     def save(self):
@@ -151,8 +152,9 @@ class Config:
         with self.lock:
             old = self.devices.get(device_id, {})
             perms = old.get("perms", dict(LINK_PERMS)) if old.get("kind") == "host" else dict(LINK_PERMS)
+            addrs, cable = _split_addrs(addrs, old.get("cable", []))
             self.devices[device_id] = {"key": key, "name": str(name)[:60], "seen": time.time(), "remote": remote or old.get("remote", ""),
-                                       "kind": "host", "perms": perms, "fp": fp, "addrs": list(addrs)[:6], "port": int(port)}
+                                       "kind": "host", "perms": perms, "fp": fp, "addrs": addrs, "cable": cable, "port": int(port)}
             self.settings["link_enabled"] = True        # Link stays off until the first pairing
             self.save()
 
@@ -172,12 +174,18 @@ class Config:
             self.save()
             return True
 
-    def host_seen(self, device_id: bytes, addr=None):
+    def host_seen(self, device_id: bytes, addr=None, cable=False):
+        """cable: addr is that laptop's end of a direct cable (169.254.x.x always is)."""
         with self.lock:
             d = self.devices.get(device_id)
             if d and d.get("kind") == "host":
                 d["seen"] = time.time()
-                if addr and addr != "127.0.0.2" and addr not in d["addrs"]:      # that one is the internet bridge
+                if addr and (cable or addr.startswith("169.254.")):
+                    known = d.setdefault("cable", [])
+                    if addr not in known:
+                        d["cable"] = [addr] + known[:2]
+                        self.save()
+                elif addr and addr != "127.0.0.2" and addr not in d["addrs"]:      # that one is the internet bridge
                     d["addrs"] = [addr] + d["addrs"][:5]
 
     def key_for(self, device_id: bytes):
@@ -244,7 +252,15 @@ class Config:
             self.save()
 
 
+def _split_addrs(addrs, cable=()):
+    """(addresses on ordinary networks, addresses at the end of a direct cable)."""
+    addrs = [str(a) for a in addrs]
+    far = [a for a in addrs if a.startswith("169.254.")]
+    return [a for a in addrs if a not in far][:6], list(dict.fromkeys([*far, *map(str, cable)]))[:3]
+
+
 def local_ips():
+    """For the phone's pairing link. Laptops also use a direct cable's 169.254 addresses: netif.real_ips()."""
     ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

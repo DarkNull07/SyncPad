@@ -32,8 +32,13 @@ import androidx.compose.ui.unit.sp
 import dev.syncpad.app.DeckKey
 import dev.syncpad.app.Hub
 import dev.syncpad.app.Transfer
+import dev.syncpad.app.control.Controls
+import dev.syncpad.app.control.ShellControl
+import dev.syncpad.app.control.ShellReason
+import dev.syncpad.app.mirror.Mirror
 import dev.syncpad.app.net.HidPhase
 import dev.syncpad.app.net.Phase
+import kotlinx.coroutines.delay
 
 // ---- deck
 
@@ -162,6 +167,8 @@ fun MorePage(shell: Shell, open: (String) -> Unit) = Page {
         Feature("Gamepad", if (hub.usingBt) "Real controller" else "Sends keyboard keys", Icons.Rounded.SportsEsports) { open("gamepad") }
     }
     Card {
+        RowItem("Share screen", if (hub.mirror.sharing) "Your laptop can see this screen" else "Show and control this phone on the laptop", Icons.Rounded.MobileScreenShare,
+            if (hub.mirror.sharing) Accent else Ink, { open("mirror") })
         RowItem("Internet speed", hub.netSpeed.down?.let { d -> "Last: %.0f down, %.0f up Mbit/s".format(d, hub.netSpeed.up ?: 0.0) } ?: "Download, upload and ping", Icons.Rounded.Speed, onTap = { open("speed") })
     }
     Card {
@@ -289,6 +296,89 @@ private fun TransferRow(hub: Hub, t: Transfer) = Row(
             tint = if (t.failed) Warn else if (t.state == "Cancelled") Dim else Accent, modifier = Modifier.size(22.dp))
     }
 }
+
+// ---- this phone's screen on the laptop
+
+@Composable
+fun MirrorPage(shell: Shell) {
+    val hub = shell.hub
+    val m = hub.mirror
+    // Whether a way to control works can change in Android's settings or on the laptop, so look now and then.
+    var ready by remember { mutableStateOf(emptySet<String>()) }
+    var addon by remember { mutableStateOf(hub.addon.progress to hub.addon.reason) }
+    LaunchedEffect(Unit) { while (true) { ready = Controls.all.filter { runCatching { it.ready }.getOrDefault(false) }.map { it.kind }.toSet(); addon = hub.addon.progress to hub.addon.reason; delay(if (addon.first != null) 200 else 1000) } }
+    Page {
+        Card {
+            RowItem(when (m.stage) {
+                Mirror.Stage.OFF -> "Not shared"
+                Mirror.Stage.ASKING -> "Waiting for your answer"
+                Mirror.Stage.STARTING -> "Connecting"
+                Mirror.Stage.LIVE -> "Shown on ${hub.laptopName}"
+            }, when {
+                m.stage == Mirror.Stage.ASKING -> "Android asks before anything is shown."
+                m.stage == Mirror.Stage.STARTING -> "Looking for the laptop."
+                m.stage == Mirror.Stage.LIVE && m.partial -> "Only one app is shown. Choose Entire screen to control the phone."
+                m.stage == Mirror.Stage.LIVE -> "Your laptop can see everything on this screen."
+                !hub.online -> "Connect to the laptop over Wi-Fi, USB or the internet first."
+                m.ended == "locked" -> "It stopped because the phone was locked."
+                m.ended == "replaced" -> "It stopped because the laptop closed it."
+                m.ended == "error" -> "It stopped: the laptop did not answer, or this phone could not make the video."
+                m.ended == "denied" -> "Not started: sharing was not allowed."
+                else -> "Show this phone in the SyncPad window on your laptop."
+            }, Icons.Rounded.MobileScreenShare, if (m.stage == Mirror.Stage.LIVE) Accent else Ink)
+            Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                if (m.stage != Mirror.Stage.OFF) Action("Stop", Modifier.fillMaxWidth(), icon = Icons.Rounded.Stop) { m.stop("user") }
+                else Action("Start", Modifier.fillMaxWidth(), primary = true, enabled = hub.online, icon = Icons.Rounded.PlayArrow) { m.start() }
+            }
+        }
+        Card {
+            Toggle("Start without asking", "Pressing Start on ${hub.laptopName} is enough, and sharing goes on after a lock. Anyone who uses it can then see this screen while SyncPad is open here. Other laptops still have to ask.",
+                hub.mirrorFree) { hub.mirrorFree = it }
+        }
+        if (hub.mirrorFree && !m.free) Body(when (m.freeing) {
+            Mirror.Free.NO_HELPER -> "One step left: the cable helper is not connected, and only it can change this. Plug in the cable and press \"Set up over the cable\" on the laptop's Phone screen page. Until then Android asks."
+            Mirror.Free.FAILED -> "The cable helper tried, but this phone did not allow the change" + (if (m.freeWhy.isEmpty()) "" else " (${m.freeWhy})") + ". Android keeps asking. Some phones have \"Disable permission monitoring\" at the end of the developer options: turn it on and come back here. Afterwards you can turn it off again, if control over the cable still works then."
+            else -> "Changing the setting on this phone."
+        }, Ink, Modifier.padding(horizontal = 4.dp))
+        Section("Control from the laptop")
+        Card {
+            Toggle("Let my laptop control this phone", "While the screen is shared, ${hub.laptopName} can tap, type and open anything here, as if it held the phone. When off, it can only look. Each laptop has its own switch.",
+                hub.mirrorControl) { hub.mirrorControl = it }
+        }
+        if (hub.mirrorControl && ready.isEmpty()) Body("Control needs one of these two.", Ink, Modifier.padding(horizontal = 4.dp))
+        Card {
+            Way("Over the cable", "shell" in ready, "Feels best. Plug the cable in and press \"Set up over the cable\" on the laptop's Phone screen page. After the phone restarts it comes back the next time the cable is in.", Icons.Rounded.Usb)
+            val why = Controls.all.filterIsInstance<ShellControl>().firstOrNull()?.reason.orEmpty()
+            if ("shell" !in ready && why.isNotEmpty() && why != ShellReason.NEVER) Body(why, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+        }
+        Card {
+            val on = "addon" in ready
+            Way("Add-on app", on, "A small separate app that needs no cable. You switch it on in Android's accessibility settings.", Icons.Rounded.Extension)
+            if (!on) {
+                val p = addon.first
+                if (hub.addon.installed) Body(addon.second.orEmpty(), modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                    if (hub.addon.needsInstall) Action(when { p == null -> "Get it"; p > 1f -> "Installing"; else -> "Downloading ${(p * 100).toInt()}%" },
+                        Modifier.fillMaxWidth(), enabled = p == null) { shell.installAddon() }
+                    else Action("Switch on", Modifier.fillMaxWidth()) { shell.openAddonSettings() }
+                }
+            }
+        }
+        Section("Good to know")
+        Card {
+            RowItem("Keep SyncPad running", "Some phones close apps in the background, which ends sharing. Allow background use in SyncPad's battery settings.",
+                Icons.Rounded.BatteryChargingFull, onTap = { shell.openBatterySettings() })
+        }
+        listOf(if (m.free && hub.mirrorFree) "Android does not ask any more. A notification shows whenever the screen is shared." else "Android asks every time. Choose Entire screen.", "Apps that protect their content, such as banking and some video apps, stay black on the laptop.",
+            if (m.free) "While the phone is locked the laptop shows no picture. After ten minutes sharing ends." else "On newer Android versions sharing stops when the phone locks. The screen stays on while you share.").forEach { Body(it, modifier = Modifier.padding(horizontal = 4.dp)) }
+    }
+}
+
+@Composable
+private fun Way(title: String, ready: Boolean, how: String, icon: ImageVector) =
+    RowItem(title, if (ready) "Ready" else how, icon, if (ready) Accent else Ink) {
+        if (ready) Icon(Icons.Rounded.CheckCircle, null, tint = Accent, modifier = Modifier.size(22.dp)) else Text("Not set up", color = Dim, fontSize = 13.sp)
+    }
 
 // ---- connection
 
