@@ -252,7 +252,7 @@ class LinkTarget:
         self._lock = threading.RLock()
         self._stop = False
         self._flags = 0
-        self._told_locked = set()     # sids that heard "locked" and not yet "unlocked"
+        self._told_locked = set()     # device ids that heard "locked" and not yet "unlocked"
         threading.Thread(target=self._watch, daemon=True, name="syncpad-link-watch").start()
 
     # ---- status
@@ -368,6 +368,10 @@ class LinkTarget:
                 s.send(L_PING_S.pack(L_PING, 1, ts, time.perf_counter_ns()))
         elif t == L_HELLO:
             m = unpack_json(data)
+            if m.get("only") is False:                # its person takes control: its windows are not view only any more
+                from .viewers import not_only
+                not_only(self, s.device_id)
+                return
             if isinstance(m.get("monitors"), list):
                 s.monitors = m["monitors"]
             if isinstance(m.get("remote"), str):
@@ -427,7 +431,7 @@ class LinkTarget:
             if flags:
                 s.epoch = epoch
                 if flags & (wire.ST_LOCKED | wire.ST_SECURE):
-                    self._told_locked.add(s.sid)
+                    self._told_locked.add(s.device_id)
                 s.send(L_STATE_S.pack(L_STATE, epoch, flags))
                 return
             old = self.active
@@ -602,7 +606,7 @@ class LinkTarget:
                 if flags:
                     with self._lock:
                         if self.active is s:
-                            self._told_locked.add(s.sid)
+                            self._told_locked.add(s.device_id)
                             s.send(L_STATE_S.pack(L_STATE, s.epoch, flags))
                             self._end(s, "locked")
 
@@ -616,13 +620,24 @@ class LinkTarget:
         if self.desktop() & (wire.ST_LOCKED | wire.ST_SECURE):
             return
         with self._lock:
-            sids, self._told_locked = self._told_locked, set()
-            told = [s for s in self.sessions.values() if s.sid in sids and self.active is not s]
+            ids, self._told_locked = self._told_locked, set()          # by laptop: its session may be another one by now
+            told = [s for s in self.sessions.values() if s.device_id in ids and self.active is not s]
         for s in told:
             s.send(L_STATE_S.pack(L_STATE, s.epoch, 0))
         if self._flags:
             self._flags = 0
             self.on_status(self.status())
+
+    def drop(self, device_id: bytes):
+        """That laptop is not paired any more: its control ends and its sessions close."""
+        with self._lock:
+            gone = [s for s in self.sessions.values() if s.device_id == device_id]
+            a = self.active
+            if a is not None and a.device_id == device_id:
+                self._end(a, "forgotten")
+                a.send(L_LEAVE_S.pack(L_LEAVE, a.epoch, wire.LEAVE_USER))
+        for s in gone:
+            s.ch.close()
 
     def stop(self):
         self._stop = True
@@ -1558,6 +1573,7 @@ class Link:
         self.source = None
         self.controllers = {}               # device id -> LinkController
         self.window = None                  # remotewin.RemoteWindow in control: pointer moves go to it
+        self.views = {}                     # device id -> the open remotewin.RemoteWindow on that laptop
         self.current = None                 # the controller in control
         self.last = None                    # for the switch hotkey
         self.paused_until = 0.0
@@ -1811,7 +1827,7 @@ class Link:
             except OSError:
                 sock.close()
                 return
-            self.server.adopt(sock, (ip, port))
+            self.server.adopt(sock, (ip, port), device_id)
 
         def run():
             try:
@@ -1895,6 +1911,7 @@ class Link:
         if c:
             c.stop()
         self.config.forget(d)
+        self.target.drop(d)
 
     def connect(self, peer, edge=wire.EDGE_LEFT, pos=0.5):
         """Hotkey or tray: take control of that laptop now."""
@@ -1942,6 +1959,10 @@ class Link:
             if old is not None and old is not c:
                 old.leave()
             self._drag_out(c.device_id)
+            w = self.views.get(c.device_id)
+            if w is not None and w.view_only:       # the person crosses to it: they do not only want to look any more
+                w.leave_view_only()
+                c.send(pack_json(L_HELLO, {"only": False}))     # here, so it arrives before L_ENTER
             self.current = c
             if not enter():
                 self.current = None             # the old one was left above

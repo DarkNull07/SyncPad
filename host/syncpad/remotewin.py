@@ -496,6 +496,7 @@ class ScreenStream:
         self.pictures_only = pictures    # this laptop cannot decode H.264: ask for JPEG pictures
         self.no_decoder = False
         self._run = True
+        self._dec = None
         self._lock = threading.Lock()
         self.thread = threading.Thread(target=self._loop, daemon=True, name="syncpad-remotewin-rx")
 
@@ -547,20 +548,19 @@ class ScreenStream:
         self.on_frame()
 
     def _loop(self):
-        dec = None
         try:
             if self.welcome.get("video") and not self.pictures_only:
                 self.ch.send(json.dumps({"t": "stream", "w": self.width, "m": self.monitor,
                                          "sharp": self.sharp, "far": self.far, "only": self.only}).encode())
-                dec = self._video()
+                self._video()
             if self._run:
                 self._pictures()
         except (OSError, WireError, ValueError, struct.error) as e:
             self.error = self.error or str(e)
         finally:
             self.mode = "ended"
-            if dec:
-                dec.close()
+            if self._dec:
+                self._dec.close()
             self.on_frame()
 
     def _video(self):
@@ -573,7 +573,7 @@ class ScreenStream:
             if d[:1] == b"{":
                 m = json.loads(d)
                 if m.get("t") == "novideo":
-                    return dec
+                    return
                 self._told(m)
                 continue
             if len(d) < video.HEAD.size or d[0] != video.KIND:
@@ -596,7 +596,7 @@ class ScreenStream:
                 continue
             if dec is None:
                 try:
-                    dec = self.decoder_factory()
+                    dec = self._dec = self.decoder_factory()
                 except OSError as e:          # no decoder on this laptop: the next channel asks for pictures
                     self.error, self.no_decoder = str(e), True
                     raise
@@ -611,7 +611,6 @@ class ScreenStream:
             if pic:
                 self.decode_ms.append((time.perf_counter() - t0) * 1000)
                 self._set(("nv12", pic[0], pic[1], pic[2], w, h))
-        return dec
 
     def _told(self, m):
         if m.get("t") == "lost":
@@ -644,6 +643,14 @@ class ScreenStream:
 # ======================================================================== control, without any window
 KEEP = -0x80000000       # L_ENTER x, y: B's pointer stays where it is
 NUMLOCK_SC, PAUSE_SC = 0x145, 0x245
+
+# Left and right Ctrl, Shift, Alt and Windows keys: scancode -> virtual key.
+MODIFIERS = {0x1D: 0xA2, 0x11D: 0xA3, 0x2A: 0xA0, 0x36: 0xA1, 0x136: 0xA1, 0x38: 0xA4, 0x138: 0xA5, 0x15B: 0x5B, 0x15C: 0x5C}
+
+
+def _key_down(vk) -> bool:
+    return bool(_u.GetAsyncKeyState(vk) & 0x8000)
+
 
 # Menu "Send keys": (what it says, the keys as people know them, scancodes pressed in order)
 COMBOS = (
@@ -780,6 +787,15 @@ class WindowControl:
     def key(self, sc: int, down: bool) -> bool:
         c = self.controller
         return bool(self.active and c is not None and c.key(sc, down))
+
+    def loose(self, is_down=_key_down):
+        """Ctrl+Alt+Del and Windows prompts take the keyboard without a word, key-ups included: a modifier
+        nobody holds here any more is let go over there too."""
+        c = self.controller
+        if self.active and c is not None:
+            for kind, sc in list(c.down):
+                if kind == "k" and sc in MODIFIERS and not is_down(MODIFIERS[sc]):
+                    c.key(sc, False)
 
     def press(self, combo) -> bool:
         """A key combination from the menu. Takes control for it if need be."""
@@ -1023,6 +1039,11 @@ class RemoteWindow:
         self._todo = (what, arg)
         _u.PostMessageW(self.hwnd, WM_DO, 0, 0)
 
+    def leave_view_only(self):
+        """The person took the mouse to that laptop at the screen edge or with the keys (Link, any thread)."""
+        self.view_only = self.control.view_only = False
+        self.do("toggle_view", False)
+
     def move(self, dx_q8, dy_q8):           # Link.feed, on the input thread
         return self.control.move(dx_q8, dy_q8)
 
@@ -1208,6 +1229,12 @@ class RemoteWindow:
                 _u.PostMessageW(self.hwnd, WM_FRAME, 0, 0)
         if self._conv:
             self._conv.close()
+        with self._swap:
+            if self._back is not None:
+                self._back.close()
+            if self.hwnd is None and self._front is not None:      # swapped in after the window had closed its own
+                self._front.close()
+                self._front = None
 
     def _pixels(self, frame, dib):
         w, h = dib.w, dib.h
@@ -1268,6 +1295,8 @@ class RemoteWindow:
         _u.SetTimer(self.hwnd, TICK, 100, None)
         from . import linkinput
         linkinput.taps.append(self._tap)
+        views = getattr(self.link, "views", {})
+        views[self.device_id] = self
         self.opened.set()
         self._event("open")
         threading.Thread(target=self._connect, daemon=True, name="syncpad-remotewin-conn").start()
@@ -1278,6 +1307,8 @@ class RemoteWindow:
                 _u.TranslateMessage(byref(msg))
                 _u.DispatchMessageW(byref(msg))
         linkinput.taps.remove(self._tap)
+        if views.get(self.device_id) is self:
+            del views[self.device_id]
         self.closed.set()
         self._work.set()
         self._again.set()
@@ -1794,6 +1825,9 @@ class RemoteWindow:
         if self.closed.is_set() or not self.hwnd:
             return False
         if ev.kind == li.KEY:
+            if ev.c == VK_F11 and not ev.b and self._f11:      # its key-up comes when full screen is over already
+                self._f11 = False
+                return True
             if ev.c != VK_F11 or not (self.full and self.control.active):
                 return False
             if ev.b and not self._f11:
@@ -2202,6 +2236,8 @@ class RemoteWindow:
             elif c.flags & (wire.ST_BLOCKED | wire.ST_DENIED):
                 self.hint(self._why_no_control())
         ctl.settle()
+        if not self.full and not QUIET:                    # in full screen the hook has the keys, and hears of it
+            ctl.loose()
         self._active_changed()
         self._resume_now()
         if self._card_now() or self._said:

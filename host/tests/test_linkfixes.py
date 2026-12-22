@@ -408,3 +408,18 @@ def test_nothing_reaches_a_phone_before_the_welcome():
     s.send(t="welcome", sid=1)
     s.send(t="offer")
     assert got == ["welcome", "linkstate", "offer"]
+
+
+def test_forgetting_a_laptop_ends_its_control(two):  # noqa: F811
+    a, b, _, ib = two
+    c = ready(a, b)
+    assert a.link.connect(b.config.host_id) and wait(lambda: b.link.target.active is not None)
+    c.key(0x1D, True)
+    assert wait(lambda: ib.keys == {0x1D})
+    b.link.forget(a.config.host_id)
+    assert b.link.target.active is None and not ib.keys
+    assert wait(lambda: not b.link.target.sessions and not c.entered and a.link.current is None)
+    c.key(0x1E, True)
+    a.link.connect(b.config.host_id)
+    time.sleep(0.5)
+    assert b.link.target.active is None and not ib.keys and not b.link.target.sessions

@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import secrets
+import select
 import socket
 import struct
 import subprocess
@@ -282,6 +283,14 @@ class Session:
         self.ch.close()
 
 
+def gone(sock) -> bool:
+    """The other side has hung up. Reads nothing away."""
+    try:
+        return bool(select.select([sock], [], [], 0)[0]) and sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class Server:
     def __init__(self, config, inp=None, port=wire.TCP_PORT, discovery_port=wire.DISCOVERY_PORT,
                  bind="0.0.0.0", clipboard=True, on_change=lambda: None, on_event=lambda s: None):
@@ -491,11 +500,12 @@ class Server:
                 continue
             threading.Thread(target=self._client, args=(sock, addr), daemon=True).start()
 
-    def adopt(self, sock, addr):
-        """Serves a connection this laptop opened itself, for a paired laptop that asked to be called (L_DIAL)."""
+    def adopt(self, sock, addr, device_id):
+        """Serves a connection this laptop opened itself, for paired laptop device_id that asked to be called (L_DIAL).
+        Somebody else may have that address on this network, so nothing but that laptop's own sessions is served."""
         with self._plock:
             self._peers[addr[0]] = self._peers.get(addr[0], 0) + 1
-        self._client(sock, addr)
+        self._client(sock, addr, device_id)
 
     def cable_sockets(self, ips):
         """Answers discovery from each of these addresses too: with two 169.254 networks, a reply from the
@@ -566,12 +576,15 @@ class Server:
                     pass
 
     # ---- one TCP connection
-    def _client(self, sock, addr):
+    def _client(self, sock, addr, wanted=None):
+        """wanted: the only laptop served, on a connection opened from here (adopt)."""
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.settimeout(5)
             head = wire.recv_exact(sock, 29)
             kind, device_id, cn = head[4], head[5:13], head[13:]
+            if wanted is not None and (head[:4] != MAGIC or device_id != wanted or kind not in (KIND_LINK, KIND_LINK_BULK, KIND_SCREEN)):
+                return
             if self.link and head[:4] == b"SPDP":
                 self.link.pairing.serve(sock, head, addr)
                 return
@@ -833,7 +846,11 @@ class Server:
         view = self._view(m)
         ears = threading.Thread(target=listen, daemon=True, name="syncpad-screen-acks")
         try:
-            first = stream.get(15)
+            first, end = None, time.monotonic() + 15
+            while first is None and time.monotonic() < end:
+                first = stream.get(0.25)
+                if first is None and gone(ch.sock):      # closed before its first picture: nobody is watching
+                    return True
             if first is None or first[0] == "none":
                 return False
             ears.start()

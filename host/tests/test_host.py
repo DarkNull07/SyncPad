@@ -249,6 +249,7 @@ def test_safe_name(n):
 
 def test_screen_frame(srv):
     f = phone(srv, kind=wire.KIND_SCREEN)
+    f.sock.settimeout(12)                             # the first picture starts a process: Capturer gives it 10 s
     for _ in range(2):
         f.send(t="next", w=800, q=50)
         d = f.ch.recv()

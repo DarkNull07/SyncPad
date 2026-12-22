@@ -385,6 +385,17 @@ def test_an_older_laptop_moves_once_control_is_over(plugged, monkeypatch):
     assert wait(lambda: c.via == "cable", 2.5)
 
 
+def test_unlocking_is_heard_after_moving_to_a_cable(plugged):
+    a, b, _, c, plug, _ = plugged
+    laptop.flags["B"] = wire.ST_LOCKED
+    c.enter(wire.EDGE_LEFT, 0.5)
+    assert wait(lambda: c.state == "locked")
+    plug()
+    assert wait(lambda: c.via == "cable" and len(b.link.target.sessions) == 1, 4) and c.state == "locked"
+    laptop.flags["B"] = 0
+    assert wait(lambda: c.state == "connected", 2)
+
+
 def test_files_on_their_way_are_not_cut_off(plugged):
     a, b, _, c, plug, _ = plugged
     stop = []
@@ -466,6 +477,35 @@ def test_nobody_calls_back_unasked(two, monkeypatch):
             if m.get("t") == "00" * 16 else None
     time.sleep(0.5)
     assert not dialled                                                               # only nearby addresses, only real ports
+
+
+def test_a_stranger_at_the_called_address_gets_nothing(two, monkeypatch):
+    """The other laptop's home address may be somebody else's on the network this one is in now."""
+    a, b, _, _ = two
+    c = ready(a, b)
+    asked, served = [], []
+    b.link.on_pair_request = asked.append
+    monkeypatch.setattr(b.link.target, "serve", lambda *x: served.append(x))
+    stranger = socket.create_server(("127.0.0.9", 0))
+    stranger.settimeout(3)
+    me = a.config.host_id
+    heads = [linkpair.HEAD.pack(linkpair.MAGIC, linkpair.VERSION, linkpair.MODE_SAS, os.urandom(8), bytes(15)),      # wants to pair
+             wire.MAGIC + bytes([wire.KIND_LINK]) + os.urandom(8) + os.urandom(16),                                 # another laptop
+             wire.MAGIC + bytes([wire.KIND_CONTROL]) + me + os.urandom(16),
+             wire.MAGIC + bytes([wire.KIND_LINK_BACK]) + me + os.urandom(16)]
+    for i, head in enumerate(heads):
+        c.send(linkmod.pack_json(wire.L_DIAL, {"t": "11" * 16, "a": ["127.0.0.9"], "p": stranger.getsockname()[1]}))
+        s, _ = stranger.accept()
+        s.settimeout(3)
+        assert wire.recv_exact(s, 29)[4] == wire.KIND_LINK_BACK
+        s.sendall(head)
+        try:
+            assert s.recv(1) == b"", i
+        except ConnectionError:
+            pass
+        s.close()
+    stranger.close()
+    assert not asked and not served
 
 
 # ---- what the page shows

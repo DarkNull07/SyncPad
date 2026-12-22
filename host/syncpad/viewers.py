@@ -46,6 +46,7 @@ class Watcher:
         self.name = crowd.config.devices.get(device_id, {}).get("name", "Laptop")
         self.since = time.time()
         self._told = 0.0
+        self._leaving = False
 
     def send(self, **m):
         try:
@@ -70,11 +71,20 @@ class Watcher:
             self.send(t="lost", locked=bool(self.crowd.target.desktop() & 1), picture=bool(picture))
 
     def bye(self, why):
-        self.send(t="bye", why=why)
-        try:
-            self.ch.close()
-        except OSError:
-            pass
+        """Says why and hangs up, without waiting: a line that takes nothing any more is cut after half a second."""
+        if self._leaving:
+            return
+        self._leaving = True
+        say = threading.Thread(target=self.send, kwargs={"t": "bye", "why": why}, daemon=True)
+
+        def close():
+            say.join(0.5)
+            try:
+                self.ch.close()
+            except OSError:
+                pass
+        say.start()
+        threading.Thread(target=close, daemon=True).start()
 
     def done(self):
         self.crowd.left(self)
@@ -120,6 +130,12 @@ class Crowd:
         with t._lock:
             if t.active is not None and t.active.device_id == device_id:
                 t._end(t.active, "view only")
+
+    def not_only(self, device_id):
+        with self._lock:
+            for w in self.watchers:
+                if w.device_id == device_id:
+                    w.only = False
 
     def stop(self, device_id=None) -> bool:
         """The person here wants it to end: everybody, or that laptop. True if anybody was looking."""
@@ -188,6 +204,13 @@ def begin(link, device_id, ch, addr, hello) -> Watcher:
 def only_looking(target, device_id) -> bool:
     c = getattr(target, "crowd", None)
     return c is not None and c.only_looking(device_id)
+
+
+def not_only(target, device_id):
+    """That laptop says its windows are not view only any more."""
+    c = getattr(target, "crowd", None)
+    if c is not None:
+        c.not_only(device_id)
 
 
 def stop_all(target) -> bool:

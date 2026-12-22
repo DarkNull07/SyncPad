@@ -195,7 +195,7 @@ def test_events_one_window_each_and_closing_ends_everything(two):
     assert wait(lambda: b.viewers == 1, 10)
     w.close()
     assert w.closed.wait(3) and wait(lambda: events[-1] == ("closed", {"why": "user"})) and events[0] == ("open", {})
-    assert wait(lambda: b.viewers == 0) and b.link.target.active is None
+    assert wait(lambda: b.viewers == 0, 3) and b.link.target.active is None
     assert open_window(a.link, b.config.host_id) is not w
     remotewin._open[(id(a.link), b.config.host_id)].close()
 
@@ -271,6 +271,68 @@ def test_view_only_here(window):
     assert not [e for e in ib.log if e[0] != "release"] and window.a.link.current is None
 
 
+def test_crossing_the_edge_ends_view_only(window):
+    w, a, b, c = window.w, window.a, window.b, window.c
+    notes = []
+    c.on_notice = notes.append
+    w.do("toggle_view", True)
+    assert wait(lambda: w.view_only and w.b_view.on)
+    there = viewers.begin(b.link, a.config.host_id, Picture(), None, {"only": True})        # B holds that laptop to it
+    try:
+        for cross in (lambda: a.link.connect(b.config.host_id), lambda: a.link.enter_at(b.config.host_id, wire.EDGE_LEFT, 5, 5)):
+            there.only = True
+            w.do("toggle_view", True)
+            assert wait(lambda: w.view_only and w.b_view.on)
+            assert cross() and wait(lambda: b.link.target.active is not None)
+            time.sleep(0.2)
+            assert c.entered and not c.flags & wire.ST_DENIED and not notes
+            assert wait(lambda: not w.view_only and not w.b_view.on and window.chans[0].said[-1].get("only") is False)
+            a.link.release()
+            assert wait(lambda: b.link.target.active is None)
+    finally:
+        there.done()
+
+
+def test_modifiers_whose_key_up_never_came_are_let_go(window):
+    w, ib = window.w, window.ib
+    x, y, _, _ = w.video
+    post(w, remotewin.WM_LBUTTONDOWN, 1, x + 50, y + 50)
+    for sc in (0x1D, 0x38, 0x1E):                                # Ctrl, Alt and the letter A
+        assert wait(lambda: w.control.key(sc, True))
+    assert wait(lambda: ib.keys == {0x1D, 0x38, 0x1E})
+    w.control.loose(lambda vk: vk == 0xA2)                       # Windows says only Ctrl is down
+    assert wait(lambda: ib.keys == {0x1D, 0x1E}) and w.control.active
+
+
+def test_closing_frees_the_pictures_and_the_decoder(window):
+    w, made = window.w, []
+
+    class Decoder:
+        closed = False
+
+        def __init__(self):
+            made.append(self)
+
+        def decode(self, data):
+            return None
+
+        def close(self):
+            self.closed = True
+    from syncpad import video
+    ch = Picture()
+    ch.q = [video.HEAD.pack(video.KIND, 1, 1, 0, 0, 2, 2, 1) + b"x"]
+    s = remotewin.ScreenStream(ch, {"video": 2}, decoder=Decoder).start()
+    assert wait(lambda: made)
+    s.close()
+    s.thread.join(3)
+    assert made[0].closed
+    w.do("toggle_fit")                                           # another size: both pictures have been made
+    assert wait(lambda: w._back is not None)
+    back, front = w._back, w._front
+    w.close()
+    assert w.closed.wait(3) and wait(lambda: back.dc is None and front.dc is None and w._front is None)
+
+
 def test_menu_keys(window):
     w, ib = window.w, window.ib
     w.do("press", 0)
@@ -295,6 +357,12 @@ def test_full_screen_takes_the_keyboard_only(window):
     f11 = linkinput.LinkEvent(linkinput.KEY, 0x57, 1, remotewin.VK_F11)
     assert linkinput._tapped([f11]) == []                        # taken before it goes to the other laptop
     assert wait(lambda: not w.full and took[-1:] == [linkinput.OFF])
+    up = linkinput.LinkEvent(linkinput.KEY, 0x57, 0, remotewin.VK_F11)
+    linkinput._tapped([up])                                      # after full screen has ended
+    w.do("toggle_full")
+    assert wait(lambda: w.full)
+    linkinput._tapped([f11])                                     # and the first press works the next time too
+    assert wait(lambda: not w.full)
     a.link.source = None
 
 
@@ -343,10 +411,24 @@ def test_stop_ends_looking_and_control_and_keeps_out():
     w = c.begin(b"a", ch, None, {"only": False})
     assert c.words() == "Desk sees and controls this laptop" and not c.only_looking(b"a")
     assert viewers.stop_all(c.target)
-    assert "panic" in log and said[-1] == {"t": "bye", "why": "stopped"} and not ch.open
+    assert "panic" in log and wait(lambda: said[-1] == {"t": "bye", "why": "stopped"} and not ch.open)
     assert viewers.refusal(c.config, b"a", None, c.link) == "stopped"
     w.done()
     assert c.words() == "" and not viewers.stop_all(c.target)
+
+
+def test_stop_does_not_wait_for_a_stalled_viewer():
+    c, _ = fake_crowd()
+    stuck, fine, go = Picture(), Picture(), threading.Event()
+    stuck.send = lambda d: go.wait(5)
+    ws = [c.begin(b"a", stuck, None, {}), c.begin(b"a", fine, None, {})]
+    t = time.monotonic()
+    assert viewers.stop_all(c.target) and time.monotonic() - t < 0.3
+    assert wait(lambda: not fine.open, 0.4) and fine.said[-1]["t"] == "bye"
+    assert wait(lambda: not stuck.open, 1.5)                    # cut off, though it never took the word
+    go.set()
+    for w in ws:
+        w.done()
 
 
 def test_view_only_ends_control_and_may_not_lock(monkeypatch):
