@@ -254,7 +254,7 @@ class UiTest {
             File(box, n).outputStream().use { o -> b.compress(if (n.endsWith("png")) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, o) }
         }
         File(cfg, "config.json").writeText(org.json.JSONObject().put("host_id", "0011223344556677").put("settings", org.json.JSONObject().put("save_dir", box.path)).toString())
-        val port = java.net.ServerSocket(0).use { it.localPort }
+        val port = freePort()
         val p = ProcessBuilder(python.path, "-u", "syncpad_host.py", "--console", "--dry-run", "--local-only", "--port", "$port", "--config", cfg.path).directory(host).redirectErrorStream(true).start()
         val link = p.inputStream.bufferedReader().readLine()
         fun await(what: String, ok: () -> Boolean) {

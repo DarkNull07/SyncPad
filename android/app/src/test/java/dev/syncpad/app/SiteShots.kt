@@ -135,7 +135,7 @@ class SiteShots {
         File(box, "route notes.pdf").writeBytes(ByteArray(2_400_000))
         File(box, "stream crossing.mp4").writeBytes(ByteArray(18_600_000))
         File(cfg, "config.json").writeText(org.json.JSONObject().put("host_id", "0011223344556677").put("settings", org.json.JSONObject().put("save_dir", box.path)).toString())
-        val port = java.net.ServerSocket(0).use { it.localPort }
+        val port = freePort()
         val p = ProcessBuilder(File(host, ".venv/Scripts/python.exe").path, "-u", "syncpad_host.py", "--console", "--dry-run", "--local-only", "--port", "$port", "--config", cfg.path).directory(host).redirectErrorStream(true).start()
         fun has(t: String) = rule.onAllNodes(hasText(t)).fetchSemanticsNodes().isNotEmpty()
         fun await(ok: () -> Boolean) { val end = System.currentTimeMillis() + 12_000; while (!ok()) { check(System.currentTimeMillis() < end); idle(30) } }

@@ -13,7 +13,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.io.File
-import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.zip.ZipInputStream
 
@@ -23,7 +22,7 @@ class FilesTest {
     private val python = File(host, ".venv/Scripts/python.exe")
     private val cfg = Files.createTempDirectory("syncpad").toFile()
     private val box = Files.createTempDirectory("box").toFile().canonicalFile
-    private val port = ServerSocket(0).use { it.localPort }
+    private val port = freePort()
     private lateinit var proc: Process
     private val link = Link("JUnit", discover = false)
     private val fs = FsClient { link.openChannel(Wire.FILE) }

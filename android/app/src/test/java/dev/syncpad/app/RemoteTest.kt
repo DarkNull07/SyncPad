@@ -10,7 +10,6 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
-import java.net.ServerSocket
 import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,7 +24,7 @@ class RemoteTest {
     private val host = File(System.getProperty("syncpad.host")!!)
     private val python = File(host, ".venv/Scripts/python.exe")
     private val cfg = Files.createTempDirectory("syncpad").toFile()
-    private val port = ServerSocket(0).use { it.localPort }
+    private val port = freePort()
     private val out = CopyOnWriteArrayList<String>()
     private var proc: Process? = null
     private val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -60,7 +59,7 @@ class RemoteTest {
         home.stop()
 
         // Away: nothing nearby answers (a port nobody listens on), so only the tunnel can reach it.
-        val dead = ServerSocket(0).use { it.localPort }
+        val dead = freePort()
         val away = link()
         away.start(home.laptop!!.copy(port = dead, ips = emptyList()))
         await("away") { away.status.phase == Phase.CONNECTED }
@@ -94,7 +93,7 @@ class RemoteTest {
         tunnel.start()
         await("phone id") { tunnel.id.isNotEmpty() }
         val away = link()
-        away.start(home.laptop!!.copy(port = ServerSocket(0).use { it.localPort }, ips = emptyList()))
+        away.start(home.laptop!!.copy(port = freePort(), ips = emptyList()))
         Thread.sleep(6000)
         assertNotEquals(Phase.CONNECTED, away.status.phase)
     }

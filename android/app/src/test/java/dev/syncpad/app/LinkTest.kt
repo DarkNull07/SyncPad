@@ -10,7 +10,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.io.File
-import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
@@ -20,7 +19,7 @@ class LinkTest {
     private val host = File(System.getProperty("syncpad.host")!!)
     private val python = File(host, ".venv/Scripts/python.exe")
     private val cfg = Files.createTempDirectory("syncpad").toFile()
-    private val port = ServerSocket(0).use { it.localPort }
+    private val port = freePort()
     private val out = CopyOnWriteArrayList<String>()
     private var proc: Process? = null
     private val link = Link("JUnit", discover = false)
