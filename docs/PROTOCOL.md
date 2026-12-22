@@ -34,7 +34,8 @@ trusts a host after the handshake proves the host has the key.
     phone -> host   "SPD1" | kind u8 | deviceId 8 | clientNonce 16
     host  -> phone  "SPD1" | hostNonce 16          (or closes the socket)
 
-kind: 1 control, 2 screen, 3 file, 4 and 5 laptop link, 6 the phone's screen on the laptop.
+kind: 1 control, 2 screen, 3 file, 4 and 5 laptop link, 6 the phone's screen on the laptop, 7 a laptop calling back
+(see Link, "Calling back").
 
 Keys: HKDF-SHA256(ikm = k, salt = clientNonce | hostNonce, info = label), 32
 bytes each, labels `syncpad1 c2s`, `syncpad1 s2c`, `syncpad1 udp c2s`,
@@ -263,6 +264,31 @@ Code: `host/syncpad/remotewin.py`.
 When Link is available the `SPD!` reply also carries `caps:["link"]`, `fp` (this laptop's
 pairing fingerprint, 16 hex) and `name`. Phones ignore the extra fields.
 
+A laptop asks from every real adapter at once: from a socket bound to each of its IPv4 addresses, to that network's
+broadcast address and 255.255.255.255. The answering side also listens on its own address on each direct cable, so
+the reply leaves through the network the question came from.
+
+### Cable
+
+Code: `host/syncpad/netif.py`. A cable is any wired adapter that is up and has no router: `USB4(TM) P2P Network
+Adapter` (USB-C to USB-C between two USB4 or Thunderbolt 3+ ports), Ethernet ports and USB-to-Ethernet adapters, and
+USB link cables whose driver is a network adapter. Both ends give themselves a 169.254.x.x address. A plain USB
+cable makes no network, because a PC's USB port is host only.
+
+**Routes.** All known ways are tried at once: cable addresses (only while a cable is up), LAN addresses and what
+discovery finds, being called back, and the internet 0.4 s later. The first half of the handshake (up to the host
+nonce) decides which work; the hello goes only to the best, cable before LAN before internet, with 0.3 s of patience
+for a better one. While connected, a laptop looks for a cable every second for a minute after one appeared, then every
+5 s, and moves (L_MOVE). When the network of a session disappears, or the session ends while in control, it has
+1.5 s to come back another way and goes on with a new L_ENTER that leaves the cursor in place; after that control returns.
+
+**Calling back.** Windows treats a cable as a public network, where one laptop's firewall may let nobody in. If a
+session in any direction is up and the other laptop's caps have `back`, A sends L_DIAL
+`{"t":token 32 hex,"a":[A's addresses],"p":A's port}`. B connects there and sends
+`"SPD1" | 7 | B's hostId 8 | token 16`; from then on the connection is used as if A had opened it to B, handshake
+included. A token works once and for 2 s; B only calls private, link-local and loopback addresses. Such a session
+has no UDP: pointer totals go over its TCP connection.
+
 ### Pairing (TCP 47800, before any session)
 
     A -> B   "SPDP" | version u8 (2) | mode u8 (0 = 6-digit code, 1 = typed code) | A hostId 8 | 15 zero
@@ -335,6 +361,8 @@ the session.
 | 0x4A | L_RELEASE_ALL | (none) | A→B |
 | 0x4B | L_PING | reply u8, sender ns u64, responder ns u64 | both |
 | 0x4C | L_DRAG | JSON, see Dragging files | both, control stream |
+| 0x4D | L_DIAL | JSON {"t","a","p"}, see Calling back; only with cap `back` | both, control stream |
+| 0x4E | L_MOVE | JSON {"sid","epoch","kseq","down":[["k",scancode],["b",button]]}; only with cap `move` | A→B |
 | 0x30 | M_LSTATE | epoch u32, dx i64, dy i64, wheel i64, hwheel i64, bq u32 | A→B, UDP or TCP |
 | 0x31 | M_LABS | epoch u32, x i32, y i32, buttons u32 | A→B, UDP; TCP before a button |
 | 0x20 | M_DATA | offer id 6 ASCII, index u16 (file, or 0xFF01 text, 0xFF02 html, 0xFF03 image), bytes | both, bulk stream |
@@ -346,6 +374,13 @@ B's cursor where it is; otherwise it is placed there (virtual desktop pixels) wi
 **Epochs.** Each L_ENTER carries a new epoch. B applies L_KEY, L_BTN, M_LSTATE and M_LABS only
 for the current epoch of the session in control, so nothing from an earlier crossing can land.
 A later L_ENTER from another laptop wins; the earlier one gets L_LEAVE.
+
+**L_MOVE.** Control goes over to a new session of the same laptop without letting go: A sends the last totals on the
+old session, then L_MOVE as the first frame on the new one, with the old sid, the epoch, the last key or button seq and
+what is held down. B waits up to 250 ms until the old session has delivered that seq, then carries on with the same
+epoch and totals and makes what it holds equal to `down`. If control ended meanwhile B answers L_LEAVE. A keeps
+reading the old session for 1 s and closes it. Laptops without the cap (0.8.3) are moved when control is over. Nothing
+moves while clipboard data or files are on their way.
 
 **M_LSTATE totals.** dx, dy are running totals in 1/256 px, wheel and hwheel in 1/120 notch,
 all starting at 0 with each epoch and never wrapping. B moves by

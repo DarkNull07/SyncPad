@@ -19,7 +19,7 @@ from .fsapi import FsSession
 from .recorder import Recorder
 from .system import tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
-from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_MIRROR, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME,
+from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BACK, KIND_LINK_BULK, KIND_MIRROR, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME,
                    M_STATE, M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
 
 IDLE_LIMIT = 4.0
@@ -307,6 +307,7 @@ class Server:
         self.clip = winclip.Watcher(self._clip_changed) if clipboard else None
         self._stop = False
         self._socks = []
+        self._cable_socks = {}               # our address on a direct cable -> its discovery socket
         self.remote = None                   # set by the app: reaching this laptop from other networks
         self.agent = None                    # set by the app: the lock-screen helper (agent.Client)
         self.agent_eye = None                # a second connection to it, for pictures, so they never delay typing
@@ -457,7 +458,7 @@ class Server:
             self.link.stop()
         if self.mirror:
             self.mirror.close()
-        for s in self._socks:
+        for s in [*self._socks, *self._cable_socks.values()]:
             s.close()
         for s in self.all_sessions():
             s.close()
@@ -489,6 +490,34 @@ class Server:
                 sock.close()
                 continue
             threading.Thread(target=self._client, args=(sock, addr), daemon=True).start()
+
+    def adopt(self, sock, addr):
+        """Serves a connection this laptop opened itself, for a paired laptop that asked to be called (L_DIAL)."""
+        with self._plock:
+            self._peers[addr[0]] = self._peers.get(addr[0], 0) + 1
+        self._client(sock, addr)
+
+    def cable_sockets(self, ips):
+        """Answers discovery from each of these addresses too: with two 169.254 networks, a reply from the
+        everywhere socket can leave through the wrong one."""
+        if self._stop or not self.discovery_port or self.bind != "0.0.0.0":
+            return
+        with self._plock:
+            gone = [self._cable_socks.pop(ip) for ip in list(self._cable_socks) if ip not in ips]
+            for ip in ips:
+                if ip in self._cable_socks:
+                    continue
+                d = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    d.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    d.bind((ip, self.discovery_port))
+                except OSError:
+                    d.close()
+                    continue
+                self._cable_socks[ip] = d
+                threading.Thread(target=self._discovery_loop, args=(d,), daemon=True).start()
+        for d in gone:
+            d.close()
 
     def _udp_loop(self):
         while not self._stop:
@@ -522,7 +551,7 @@ class Server:
             try:
                 data, addr = sock.recvfrom(512)
             except OSError:
-                if self._stop:
+                if self._stop or sock.fileno() < 0:
                     return
                 continue
             if data == b"SPD?" and local_peer(addr[0]):
@@ -545,6 +574,10 @@ class Server:
             kind, device_id, cn = head[4], head[5:13], head[13:]
             if self.link and head[:4] == b"SPDP":
                 self.link.pairing.serve(sock, head, addr)
+                return
+            if self.link and head[:4] == MAGIC and kind == KIND_LINK_BACK:
+                if self.config.is_host(device_id):
+                    self.link.called_back(device_id, cn, sock)      # takes the socket over if it was asked for
                 return
             key = self.config.key_for(device_id) if head[:4] == MAGIC else None
             if key is None or kind not in (KIND_CONTROL, KIND_SCREEN, KIND_FILE, KIND_LINK, KIND_LINK_BULK, KIND_MIRROR):
