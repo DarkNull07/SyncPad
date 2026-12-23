@@ -1954,8 +1954,10 @@ class Link:
             ctl = self.target.controlled_by()
             if ctl and ctl[0] == d:
                 with self.target._lock:
-                    if self.target.active:
-                        self.target._end(self.target.active, "permission")
+                    a = self.target.active
+                    if a and a.device_id == d:
+                        self.target._end(a, "permission")
+                        a.send(L_LEAVE_S.pack(L_LEAVE, a.epoch, wire.LEAVE_USER))     # or its mouse stays caught there
         return ok
 
     def set_enabled(self, on: bool):
