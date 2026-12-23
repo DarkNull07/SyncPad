@@ -53,6 +53,7 @@ First phone frame: `{"t":"hello","model":...,"uid":...}` (`uid`: 32 hex, a hash 
 app is installed again; a phone that pairs again replaces its old entry; older apps leave it out). Host answers
 `{"t":"welcome","sid":u32,"name":...,"udp":47800,"h":hostId,"ips":[...],"r":remoteId,"link":{"peer":name,"role":role}}`.
 `r` is the laptop's iroh endpoint id, or empty when it is not reachable from other networks.
+`"hist":1` in either says that side knows the clipboard history.
 `link` says whom this laptop is Linked with: `role` is `controller` (this laptop drives `peer`), `target`
 (`peer` drives this laptop) or `idle` (`peer` is connected, or empty when none). When it changes the host
 sends `{"t":"linkstate","peer":name,"role":role}`. Older hosts leave `link` out.
@@ -89,8 +90,9 @@ over a different transport. Totals and `q` start at zero for every control conne
 | zoom | d wheel units, sent as Ctrl+wheel |
 | open | v URL, file or program |
 | sys | a: lock, sleep, monitor_off |
-| clip | s text |
+| clip | s text; secret: true when the app it was copied in marked it as sensitive: it goes on the clipboard, marked so that nothing keeps it |
 | clipget | host answers with clip |
+| hist | clipboard history, only after `"hist":1` on both sides: see Clipboard history |
 | pad | gamepad: b bitmask, lx ly rx ry -1..1, lt rt 0..1 |
 | link | cable: true when this network is the USB cable (tethering) |
 | record | ask for one shortcut pressed on the laptop's keyboard; recordstop cancels |
@@ -196,6 +198,41 @@ reordered, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch 
 
 A page that falls behind is never sent a backlog: the laptop drops what waits, asks the phone for a key picture and
 goes on from there. A finger that is down when the page goes away is cancelled.
+
+## Clipboard history
+
+Code: `host/syncpad/cliphist.py`, `ClipHistory.kt`. The laptop remembers what was copied on it, sent by its phones and
+offered by its linked laptops. A phone that can show it says `"hist":1` in its control hello, a laptop that has it
+`"hist":1` in its welcome; without both, neither says `hist`. All of it is JSON on the control channel, `t` = `hist`.
+
+Phone to laptop:
+
+- `{"op":"list","r":n,"from":0,"n":30,"q":"words"}`: at most 30 entries from that place of the list, newest first, with
+  every word of `q` in them. `r` comes back in the answer, so that an older answer can be told from the newest.
+- `{"op":"get","id"}`: the whole text of one. `{"op":"thumb","id"}`: the small picture of a picture.
+- `{"op":"close"}`: the page is no longer open.
+
+Laptop to phone:
+
+- `{"op":"list","on":true,"r","from","total","items":[{"id":16 hex,"k":"text"|"link"|"picture","s":first 240 characters,
+  "n":length,"src":device name,"st":"this"|"phone"|"laptop","ago":seconds,"pin":bool}]}`; a picture has `w` and `h` in
+  place of `s` and `n`. `{"op":"list","on":false}`: the owner turned the history off; the answer to everything then.
+- `{"op":"text","id","i","of","s","cut","put"}`: part `i` of `of`, 8,000 characters each, 100,000 in all (`cut`: there was
+  more). `put` true: sent from the laptop's page, for the phone's clipboard; otherwise the answer to `get`.
+- `{"op":"thumb","id","d":base64 JPEG}`, `{"op":"gone","id"}`: no longer there.
+- `{"op":"changed","on":bool}`: only to a phone whose page is open, and never with what changed. The phone asks again.
+
+The laptop answers from a thread of its own, never the control channel's, and lets 24 questions of one phone wait. The
+phone takes an answer to `get` only for the entry that was tapped.
+
+What is kept: 200 entries, 200,000 characters each, 40 MB of pictures as PNG (12 MB each); the oldest that is not pinned
+goes first. In memory only. With "Keep after a restart" all of it, and otherwise only what is pinned, is also in the
+settings folder under `clips` (`list.bin`, and `<id>.bin` for each picture), each file encrypted with DPAPI for the
+Windows account. Turning the history off or clearing it removes the files before it returns.
+Never kept: text and pictures marked `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore` or
+`CanIncludeInClipboardHistory` = 0, `clip` with `secret`, and anything that has a `syncpad://` link or is a pairing code.
+A linked laptop's picture is fetched with L_CLIP_GET after its offer (over the bulk stream only, up to 36 MB, 6 MB over
+the internet), and an entry sent to a laptop is an ordinary L_CLIP offer to that one.
 
 ## File channel
 

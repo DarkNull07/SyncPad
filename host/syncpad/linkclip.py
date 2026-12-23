@@ -209,6 +209,12 @@ class LinkClip:
                 self._send(peer, data)
         return oid
 
+    def offer_to(self, peer, snap) -> bool:
+        """One entry of the clipboard history to one laptop, which puts it on its clipboard."""
+        if peer not in self.link.connected_peers() or not self._allowed(peer):
+            return False
+        return self._send(peer, bytes([L_CLIP]) + json.dumps(self.describe(self._remember("clip", snap), snap)).encode()) is not False
+
     def register_files(self, paths):
         """A drag: these files may be fetched by id (L_CLIP_GET fmt files) without a clipboard offer."""
         oid = self._remember("drag", {"files": [str(p) for p in paths]})
@@ -273,6 +279,9 @@ class LinkClip:
         if not fmts or not self._allowed(peer):
             return
         self.keep(peer, oid, m)
+        hist = getattr(getattr(self.link, "server", None), "hist", None)
+        if hist is not None:
+            hist.from_laptop(self, peer, oid, m)
         eager = {"text": str(m["text"])} if "text" in m else {}
         lazy = [f for f in fmts if f not in eager]
         delayed = getattr(self.board, "set_delayed", None)
@@ -312,18 +321,22 @@ class LinkClip:
     def fetch_blob(self, peer, oid, fmt, timeout=FETCH_WAIT):
         """The bytes of one format of that laptop's offer (text as UTF-8), or None. Blocks."""
         peer = bytes.fromhex(peer) if isinstance(peer, str) else peer
-        b = _Blob()
         with self._lock:
-            self._blobs[(peer, oid, fmt)] = b
+            b = self._blobs.get((peer, oid, fmt))
+            mine = b is None                # a paste and the history may want the same one: it crosses once
+            if mine:
+                b = self._blobs[(peer, oid, fmt)] = _Blob()
         try:
-            if not self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": fmt}).encode()):
+            if mine and not self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": fmt}).encode()):
+                b.ev.set()
                 return None
             if not b.ev.wait(timeout) or not b.ok:
                 return None
             return b.buf.getvalue()
         finally:
-            with self._lock:
-                self._blobs.pop((peer, oid, fmt), None)
+            if mine:
+                with self._lock:
+                    self._blobs.pop((peer, oid, fmt), None)
 
     def _blob_end(self, peer, oid, fmt, ok):
         b = self._blobs.get((peer, oid, fmt))
