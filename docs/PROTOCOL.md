@@ -188,16 +188,39 @@ The phone ignores all input unless its own switch for it is on, which each paire
 locked. The laptop ends the session when the phone's control
 session is gone for 10 s. Through iroh, kind 6 has the priority of the screen.
 
+### The phone's sound
+
+A phone whose app can send its sound says `"sound"` in its hello: 1, or 0 when its Android is too old (before 10). The
+laptop says `"sound":1` in the welcome of kind 6, and never asks a phone that did not say 1. All of it is on the same
+channel as the pictures:
+
+- laptop to phone: `{"t":"sound","v":bool}`: true asks for it, false ends it. A new channel starts without.
+- phone to laptop: `{"t":"sound","s"}` after every true, and whenever it changes: `on`, `ask` (the phone's person has not
+  allowed it yet and is being asked), `denied`, `partial` (only one app is shared), `old`, `error` or `off`.
+- phone to laptop, 20 ms each: `15 | flags u8 | number u32 | codec u8 | ms u32 | data`. Flags: 1 the first after silence,
+  2 silence from here on (no data). Codec: 1 Opus, 2 AAC-LC with an ADTS header, both 48 kHz stereo. `ms` counts from the
+  start of the capture.
+- laptop to phone: `{"t":"sound","n":number}` after every fifth packet: this one and all before it have come.
+
+Nothing is sent while nothing plays. With more than 15 packets unanswered (35 through the internet) the phone leaves new
+ones out instead of queueing them; they still take their number, so the laptop sees the gap. The phone sends only while the
+laptop asks, its person allows it (a switch for each laptop, and Android's permission), the whole screen is shared, it is
+not locked, and the laptop did not say `pause`. It ends with the session.
+
+The phone reads a copy of what apps hand to Android's mixer (AudioPlaybackCaptureConfiguration, usages media, game and
+unknown) and never opens the microphone, though Android's permission has that name. Apps can refuse to be heard. On
+Android 11 alone the sharing service must also be of the `microphone` type for this to go on in the background.
+
 ### To the window
 
 The SyncPad window decodes the pictures itself. It gets them from `ws://127.0.0.1:<port>/<key>`: loopback only, one client,
 a random 32-hex key that opens it once (a new one is made when the page leaves), and only from a local page (`Origin`
 absent, `null` or `file://`). Laptop to page: the picture messages unchanged, except that the SPS says pictures are never
-reordered, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch {a,x,y}`, `scroll {x,y,dx,dy}`, `nav`,
-`text`, `key`, `sync` and `pause` as above.
+reordered, the sound messages unchanged, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch {a,x,y}`, `scroll {x,y,dx,dy}`, `nav`,
+`text`, `key`, `sync`, `pause` and `sound {v}` as above.
 
 A page that falls behind is never sent a backlog: the laptop drops what waits, asks the phone for a key picture and
-goes on from there. A finger that is down when the page goes away is cancelled.
+goes on from there. Of the sound at most 10 packets wait, apart from the pictures; then the oldest go. A finger that is down when the page goes away is cancelled.
 
 ## Clipboard history
 

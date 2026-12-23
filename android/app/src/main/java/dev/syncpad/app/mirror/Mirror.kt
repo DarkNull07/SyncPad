@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -121,6 +122,51 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         if (yes) hub.mirrorControl = true else refusedAt = SystemClock.elapsedRealtime()
     }
 
+    // ---- sound
+    /** Android 10 and later let apps hear what others play. */
+    val soundPossible = Build.VERSION.SDK_INT >= 29
+    /** The laptop asks for the sound, or the switch here was turned on: SyncPad says what it is about before Android asks. */
+    var wantsSound by mutableStateOf(false); private set
+    /** Android's own permission, which it calls the microphone. */
+    var soundGranted by mutableStateOf(false); private set
+    private var desk: SoundDesk? = null
+
+    /** Whether the laptop in use may hear this phone, by the person's switch and by Android. */
+    fun maySound() = soundPossible && soundGranted && (if (sharing) host else hub.current) in hub.maySound
+
+    /** The switch or Android's permission may have changed. */
+    fun settleSound() {
+        soundGranted = ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val may = maySound()
+        if (may) service?.front(true)
+        desk?.allow(may)
+    }
+
+    private fun askSound() {
+        settleSound()
+        if (maySound()) return
+        wantsSound = true
+        if (!hub.inFront) Notes.sound(ctx, hub.laptopName)
+    }
+
+    /** The switch on this phone. */
+    fun switchSound(on: Boolean) {
+        if (!on) { desk?.refuse(); hub.mirrorSound = false } else if (soundGranted) hub.mirrorSound = true else wantsSound = true
+    }
+
+    /** The person's answer to SyncPad's own question. */
+    fun allowSound(yes: Boolean) {
+        if (!wantsSound) return
+        wantsSound = false
+        Notes.unsound(ctx)
+        if (!yes) { desk?.refuse(); return }
+        (if (sharing) host else hub.current)?.let { hub.maySound.put(it, true) }
+        if (!soundGranted) hub.shellForUpdate?.askSound() ?: desk?.refuse()
+    }
+
+    /** Android's question was answered. */
+    fun soundAnswered() { settleSound(); if (!soundGranted) desk?.refuse() }
+
     // ---- asking
     /** From the laptop, on the control channel. */
     fun told(m: JSONObject) {
@@ -164,7 +210,7 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     }
 
     /** SyncPad came to the front: a question may be waiting, and what the laptop may do may have changed in Settings. */
-    fun resumed() { settle(); if (stage == Stage.ASKING) show(); poke() }
+    fun resumed() { settle(); settleSound(); if (stage == Stage.ASKING) show(); poke() }
 
     /** Android's dialog was answered. */
     fun answered(code: Int, data: Intent?) {
@@ -198,17 +244,20 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
             override fun onStop() { if (projection === p) stop(if (locked()) "locked" else "user") }
             override fun onCapturedContentResize(width: Int, height: Int) {
                 from.content(width, height)
-                main.postDelayed({ if (projection === p) { partial = from.partial; poke() } }, 300)
+                main.postDelayed({ if (projection === p) { partial = from.partial; desk?.partial(partial); poke() } }, 300)
             }
         }, main)
         // Places in a single app's picture are not places on the screen, so nothing may be touched then.
         val laptop = host
         val hands = Hands({ laptop in hub.mayControl }, { if (from.partial) null else Controls.best() }, ::locked)
         asleep = false
+        val ears = SoundDesk(if (soundPossible) SoundCapture(p) else null) { main.post { if (projection === p) askSound() } }
+        desk = ears
+        settleSound()
         cast = Cast(line, from, hands, wish,
             onLive = { on -> main.post { if (projection === p) stage(if (on) Stage.LIVE else Stage.STARTING) } },
             onEnd = { why -> main.post { if (projection === p) stop(why) } },
-            onAsk = { main.post { if (projection === p) askControl() } }).also { it.start() }
+            onAsk = { main.post { if (projection === p) askControl() } }, sound = ears).also { it.start() }
         awake.run()
         ContextCompat.registerReceiver(ctx, lockWatch, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) },
             ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -272,7 +321,8 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
     fun stop(why: String) {
         if (!busy) return
         val c = cast; val p = projection; val from = source; val s = service
-        cast = null; projection = null; source = null; service = null
+        desk?.close()
+        cast = null; projection = null; source = null; service = null; desk = null
         partial = false
         ended = if (stage == Stage.ASKING) "" else why
         stage(Stage.OFF)
@@ -282,6 +332,7 @@ class Mirror(private val ctx: Context, private val hub: Hub) {
         wantsStart = false
         Notes.unask(ctx)
         wantsControl = false; Notes.uncontrol(ctx)
+        wantsSound = false; Notes.unsound(ctx)
         tell(if (why == "error") "error" else "stopped", why)
         runCatching { if (wake.isHeld) wake.release() }
         if (why == "error") hub.notice = "Screen sharing stopped"

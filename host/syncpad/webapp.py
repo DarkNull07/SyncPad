@@ -401,6 +401,9 @@ class Api(PhonesApi, cliphist.PageApi):
     def mirror_ask(self):
         self._app.mirror.ask()
 
+    def mirror_sound(self, choice):
+        self._app.mirror.set_sound(choice)
+
     def mirror_setup(self):
         self._app.mirror.setup()                   # returns at once; adb takes seconds
 

@@ -157,6 +157,9 @@ class Hub(private val ctx: Context) : Sink {
     val mayControl = Laptops("maycontrol") { mirror.poke() }
     /** The laptops whose Start is enough, without a question here each time. */
     val mayStart = Laptops("maystart") { mirror.settle() }
+    /** The laptops that may play this phone's sound while they see the screen. */
+    val maySound = Laptops("soundfor") { mirror.settleSound() }
+    var mirrorSound: Boolean by maySound
     /** The same two for the laptop in use. */
     var mirrorControl: Boolean by mayControl
     var mirrorFree: Boolean by mayStart
@@ -248,6 +251,7 @@ class Hub(private val ctx: Context) : Sink {
         cable.onChange = { main.post { mirror.settle() } }
         main.post { mirror.settle() }
         link.uid = phoneId()
+        link.sound = if (Build.VERSION.SDK_INT >= 29) 1 else 0
         link.mode = mode
         link.remote = remote
         tunnel?.onId = { link.tellRemote() }
@@ -436,7 +440,7 @@ class Hub(private val ctx: Context) : Sink {
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
         if (current == l.hostId) { mirror.stop("user"); current = null; p2p.moved(); io.execute { link.stop() } }
-        mayControl.put(l.hostId, false); mayStart.put(l.hostId, false)
+        mayControl.put(l.hostId, false); mayStart.put(l.hostId, false); maySound.put(l.hostId, false)
     }
 
     // ---- Sink: goes to whichever transport is in use

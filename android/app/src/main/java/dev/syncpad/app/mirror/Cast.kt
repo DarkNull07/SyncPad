@@ -54,6 +54,8 @@ class Cast(
     private val patience: Double = 30.0,
     /** The laptop would like to control this phone, but may only look. */
     private val onAsk: () -> Unit = {},
+    /** This phone's sound, when the laptop asks for it. */
+    private val sound: SoundDesk? = null,
 ) {
     @Volatile private var over = false
     @Volatile private var moving = false
@@ -124,6 +126,7 @@ class Cast(
         if (over) { ch.close(); return false }
         out.start()
         source.begin(out, wish)
+        sound?.open(out)
         if (locked) sayLocked(out, true)
         onLive(true)
         try {
@@ -133,7 +136,8 @@ class Cast(
                 is Order.Scroll -> { val s = source.fit; act { if (!locked) hands.scroll(s.x(o.x), s.y(o.y), o.dx, o.dy) } }
                 is Order.Json -> when (o.m.optString("t")) {
                     "sync" -> source.key()
-                    "pause" -> source.pause(o.m.optBoolean("v"))
+                    "pause" -> { source.pause(o.m.optBoolean("v")); sound?.pause(o.m.optBoolean("v")) }
+                    "sound" -> if (o.m.has("n")) sound?.got(o.m.optInt("n")) else sound?.asked(o.m.optBoolean("v"))
                     "stop" -> { end("user"); return true }
                     "ask" -> onAsk()
                     else -> act { if (!locked) hands.json(o.m) }
@@ -144,6 +148,7 @@ class Cast(
         } catch (_: IOException) {
         } finally {
             source.hush()
+            sound?.close()
             act { hands.release() }
             last = out
             box = null
@@ -164,6 +169,7 @@ class Cast(
     /** The phone was locked or unlocked. Nobody touches a locked phone from the laptop. */
     fun locked(on: Boolean) = act {
         locked = on
+        sound?.lock(on)
         if (on) hands.release()
         box?.let { sayLocked(it, on) }
         if (!on) source.key()
@@ -189,6 +195,7 @@ class Cast(
     /** Says goodbye and lets go of everything. Blocks for a moment. */
     fun close(why: String) {
         over = true
+        sound?.close()
         val b = box ?: last
         if (b != null) {
             b.json(JSONObject().put("t", "bye").put("why", why))
@@ -203,7 +210,7 @@ class Cast(
     }
 
     /** Sends in order on its own thread, so a slow network never holds up the encoder. [Flow] keeps it short. */
-    private inner class Outbox(val ch: Channel, val via: String) : Source.Out {
+    private inner class Outbox(val ch: Channel, val via: String) : Source.Out, SoundDesk.Out {
         private val queue = LinkedBlockingQueue<ByteArray>()
         private var tx: Thread? = null
         @Volatile var said = ""
@@ -211,6 +218,9 @@ class Cast(
 
         override fun geometry(w: Int, h: Int) = json(JSONObject().put("t", "geom").put("w", w).put("h", h))
         override fun send(message: ByteArray) { lastAt = now(); queue.add(message) }
+        override val far get() = via == "Internet"
+        override fun sound(message: ByteArray) { queue.add(message) }
+        override fun say(m: JSONObject) = json(m)
         fun json(m: JSONObject) { queue.add(m.toString().toByteArray()) }
         fun finish() { queue.add(END) }
         fun join(ms: Long) { tx?.join(ms) }

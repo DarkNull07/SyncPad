@@ -44,3 +44,15 @@
 .mir.exp .mframe{box-shadow:0 0 0 1px var(--heroline)}.mir.exp .mframe.typing{box-shadow:0 0 0 2px var(--acc)}
 
 @media (prefers-reduced-motion:reduce){.mmsg,.mctl.nudge{animation:none}.mscreen canvas,.mover,.mbar,.mframe{transition:none}}
+
+/* the phone's sound (sound.js) */
+.msnd:empty{display:none}.msnd.first{order:-1}.msnd .btn{margin-top:12px}.msnd .m b{color:var(--ink);font-weight:600}
+.mbtn.msound.on{background:var(--acc);color:var(--accink)}.mbtn.msound.on:hover:not(:disabled){background:var(--acc);filter:brightness(1.05)}
+.mvol{display:flex;align-items:center;gap:8px;width:0;opacity:0;overflow:hidden;transition:width .3s cubic-bezier(.23,1,.32,1),opacity .2s}.mvol.open{width:152px;opacity:1}
+.mvol input{appearance:none;width:78px;height:24px;margin:0 0 0 10px;background:none;flex:none;cursor:pointer;border-radius:8px}
+.mvol input::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--ink) var(--v,100%),var(--line) var(--v,100%))}
+.mvol input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--ink);transition:transform .15s}.mvol input:active::-webkit-slider-thumb{transform:scale(1.2)}
+.mvol.muted input{opacity:.45}
+.mmute{font-size:12px;font-weight:600;color:var(--dim);padding:5px 4px;border-radius:8px;transition:color .15s}.mmute:hover{color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.mvol{transition:none}}
+@media (max-width:860px){.mir:not(.exp):not(.below) .mvol.open{width:98px}.mir:not(.exp):not(.below) .mmute{display:none}}

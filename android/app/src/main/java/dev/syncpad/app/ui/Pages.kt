@@ -342,6 +342,16 @@ fun MirrorPage(shell: Shell) {
             Mirror.Free.FAILED -> "The cable helper tried, but this phone did not allow the change" + (if (m.freeWhy.isEmpty()) "" else " (${m.freeWhy})") + ". Android keeps asking. Some phones have \"Disable permission monitoring\" at the end of the developer options: turn it on and come back here. Afterwards you can turn it off again, if control over the cable still works then."
             else -> "Changing the setting on this phone."
         }, Ink, Modifier.padding(horizontal = 4.dp))
+        Section("Sound")
+        Card {
+            if (!m.soundPossible) RowItem("Not on this phone", "Sound needs Android 10 or newer.", Icons.Rounded.VolumeOff)
+            else Toggle("Play this phone's sound on my laptop", "While the screen is shared, and only when the speaker is on at the laptop. " + SoundWhy,
+                hub.mirrorSound) { m.switchSound(it) }
+            if (hub.mirrorSound && !m.soundGranted) Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                Action("Allow it in Android", Modifier.fillMaxWidth(), primary = true) { shell.askSound() }
+            }
+        }
+        if (m.soundPossible) Body("Calls and some music and video apps do not allow this and stay silent on the laptop.", modifier = Modifier.padding(horizontal = 4.dp))
         Section("Control from the laptop")
         Card {
             Toggle("Let my laptop control this phone", "While the screen is shared, ${hub.laptopName} can tap, type and open anything here, as if it held the phone. When off, it can only look. Each laptop has its own switch.",
@@ -375,6 +385,8 @@ fun MirrorPage(shell: Shell) {
             if (m.free) "While the phone is locked the laptop shows no picture. After ten minutes sharing ends." else "On newer Android versions sharing stops when the phone locks. The screen stays on while you share.").forEach { Body(it, modifier = Modifier.padding(horizontal = 4.dp)) }
     }
 }
+
+internal const val SoundWhy = "Android calls this the microphone. SyncPad uses it only for the sound apps play, never the microphone."
 
 @Composable
 private fun Way(title: String, ready: Boolean, how: String, icon: ImageVector) =

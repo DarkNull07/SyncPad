@@ -24,6 +24,7 @@ window.MirrorPage = (() => {
   let geo = { w: 9, h: 20 };        // the picture's shape
   let noVideo = typeof VideoDecoder === 'undefined';
   let expanded = false;
+  const sound = window.PhoneSound.ui({ save: c => H && H.api('mirror_sound', c), send: m => send(m), toast: t => H && H.toast(t) });
 
   /* ================================================================ the picture: socket, decoder, canvas */
   const HEAD = 15, PREFS = ['prefer-hardware', 'no-preference', 'prefer-software'];
@@ -37,14 +38,14 @@ window.MirrorPage = (() => {
       outs: 0, errs: [], syncAt: 0, syncTimer: 0, frame: null, drawn: 0, counted: 0, fps: 0, ended: false, paused: null, tick: 0 };
     const s = p.sock = new WebSocket(`ws://127.0.0.1:${ws.port}/${ws.key}`);
     s.binaryType = 'arraybuffer';
-    s.onopen = () => { if (p === P) { p.paused = null; watchPause(); } };
-    s.onmessage = e => { if (p !== P) return; if (typeof e.data === 'string') told(e.data); else picture(p, e.data); };
-    s.onclose = () => { if (p !== P) return; p.ended = true; clearTimeout(p.syncTimer); setTimeout(() => { if (p === P) render(); }, 1200); };
+    s.onopen = () => { if (p === P) { p.paused = null; watchPause(); sound.joined(); } };
+    s.onmessage = e => { if (p !== P) return; if (typeof e.data === 'string') told(e.data); else if (new Uint8Array(e.data, 0, 1)[0] === 0x15) sound.packet(e.data); else picture(p, e.data); };
+    s.onclose = () => { if (p !== P) return; p.ended = true; sound.left(); clearTimeout(p.syncTimer); setTimeout(() => { if (p === P) render(); }, 1200); };
     p.tick = setInterval(() => everySecond(p), 1000);
   }
   function leave() {
     const p = P; if (!p) return;
-    P = null; release(); clearInterval(p.tick); clearTimeout(p.syncTimer);
+    P = null; sound.left(); release(); clearInterval(p.tick); clearTimeout(p.syncTimer);
     p.frame?.close(); p.frame = null;
     if (p.dec && p.dec.state !== 'closed') p.dec.close();
     try { p.sock.close(); } catch (e) {}
@@ -60,7 +61,7 @@ window.MirrorPage = (() => {
     p.fps = p.drawn - p.counted; p.counted = p.drawn;
     const oldest = p.inflight.values().next().value, now = performance.now();
     if (oldest && ((p.inflight.size > 2 && now - oldest > 1500) || (!p.outs && now - oldest > 2500))) failed(p);     // a decoder that went silent
-    line();
+    sound.second(); line();
   }
 
   /* asks for a whole picture, at most once a second and for as long as one is needed */
@@ -177,6 +178,7 @@ window.MirrorPage = (() => {
   function watchPause() {
     const p = P, v = !seen();
     if (v) release();
+    sound.seen(!v);
     if (!p || p.paused === v || p.sock.readyState !== 1) return;
     const first = p.paused === null; p.paused = v;
     if (!first || v) send({ t: 'pause', v });
@@ -393,7 +395,7 @@ window.MirrorPage = (() => {
   function line() {
     if (!U || D.state !== 'live') return;
     const bits = [D.via, P && U.pic ? (P.fps ? `${P.fps} fps` : 'still') : ''].filter(Boolean).join(' · ');
-    U.root.querySelectorAll('[data-line]').forEach(e => { if (e.textContent !== bits) e.textContent = bits; e.title = ST.ms != null ? `Decoding takes ${Math.round(ST.ms)} ms` : ''; });
+    U.root.querySelectorAll('[data-line]').forEach(e => { if (e.textContent !== bits) e.textContent = bits; e.title = [ST.ms != null ? `Decoding takes ${Math.round(ST.ms)} ms` : '', sound.line()].filter(Boolean).join('\n'); });
   }
 
   const barButton = (attr, ic, label, cls = '') => `<button class="mbtn ${cls}" ${attr} aria-label="${label}" title="${label}">${icon(ic)}</button>`;
@@ -406,20 +408,20 @@ window.MirrorPage = (() => {
         <div class="mview"><div class="mframe"><div class="mscreen"><canvas width="2" height="2" role="img"></canvas><div class="mover" role="status"></div>
           <textarea class="mtype" aria-label="Phone screen. What you type goes to the phone. Shift Tab leaves." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" disabled></textarea></div></div></div>
         <div class="mbar" role="toolbar" aria-label="Phone buttons">${barButton('data-nav="back"', 'back', 'Back')}${barButton('data-nav="home"', 'home', 'Home')}${barButton('data-nav="recents"', 'recents', 'Recent apps')}${barButton('data-nav="notifications"', 'bell', 'Notifications')}
-          <span class="msep"></span>${barButton('data-expand', 'expand', 'Expand')}${barButton('data-do="stop"', 'stop', 'Stop', 'mstop')}<span class="mlive" data-line></span></div>
+          <span class="msep"></span>${sound.bar}${barButton('data-expand', 'expand', 'Expand')}${barButton('data-do="stop"', 'stop', 'Stop', 'mstop')}<span class="mlive" data-line></span></div>
       </div>
-      <div class="mside"><div class="mcards"></div><p class="mother">${icon('laptop')}<span id="s-now">Your phone is not viewing this laptop</span></p></div>
+      <div class="mside"><div class="mcards"></div><div class="mcards msnd" role="status"></div><p class="mother">${icon('laptop')}<span id="s-now">Your phone is not viewing this laptop</span></p></div>
     </div>`;
     const q = s => el.querySelector(s), root = q('.mir');
     U = { el, root, page: el.closest('.page'), sub: q('[data-sub]'), view: q('.mview'), frame: q('.mframe'), screen: q('.mscreen'), canvas: q('canvas'), over: q('.mover'), type: q('.mtype'),
       bar: q('.mbar'), cards: q('.mcards'), ctx: null, pic: false, raf: 0, sw: 0, vw: 0, vh: 0, drawnAt: 0, byHover: false, busy: false, off: [] };
     U.ctx = U.canvas.getContext('2d', { alpha: false, desynchronized: true });
     U.page?.classList.add('mirpage');
-    pointers(U.screen); keyboard(U.type);
-    U.bar.addEventListener('mousedown', e => { if (U.frame.classList.contains('typing')) e.preventDefault(); });      // the keys stay with the phone
+    pointers(U.screen); keyboard(U.type); sound.mount(root);
+    U.bar.addEventListener('mousedown', e => { if (e.target.tagName !== 'INPUT' && U.frame.classList.contains('typing')) e.preventDefault(); });      // the keys stay with the phone
     root.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b || b.disabled) return;
-      if (b.dataset.nav) nav(b.dataset.nav); else if ('expand' in b.dataset) expand(!expanded);
+      if (b.dataset.nav) nav(b.dataset.nav); else if (b.dataset.sound) sound.click(b.dataset.sound); else if ('expand' in b.dataset) expand(!expanded);
       else if (b.dataset.do === 'pair') window.SP && window.SP.go && window.SP.go('phones');
       else if (b.dataset.do === 'start') start(); else if (b.dataset.do === 'stop') stop(); else if (b.dataset.do === 'setup') call('mirror_setup');
       else if (b.dataset.do === 'ask') { H.api('mirror_ask'); b.textContent = 'Ask again'; b.parentElement.querySelector('.masked').hidden = false; }
@@ -438,7 +440,7 @@ window.MirrorPage = (() => {
     if (!U) return;
     release(); const u = U; expanded = false;
     cancelAnimationFrame(u.raf); clearTimeout(u.again); clearTimeout(u.busyTimer); u.off.forEach(f => f()); u.anim?.cancel(); u.page?.classList.remove('mirpage');
-    U = null; watchPause(); u.el.innerHTML = '';
+    U = null; sound.unmount(); watchPause(); u.el.innerHTML = '';
   }
   function state(d) {
     D = { ...D, why: '', ws: null, ...d };
@@ -447,6 +449,7 @@ window.MirrorPage = (() => {
       if (D.ws && D.ws.port && !noVideo) join(D.ws);
       if (!drives()) release();
     } else { leave(); ST = {}; }
+    sound.state(D);
     render();
   }
   function stats(d) { ST = d || {}; line(); }
