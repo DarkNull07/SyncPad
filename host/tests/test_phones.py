@@ -621,3 +621,56 @@ def test_the_page_gets_plain_data(srv, two, monkeypatch):
     monkeypatch.setattr(srv, "phone_list", lambda path, device: {"name": "DCIM", "parent": "", "items": [{"n": "b.txt", "s": 3}, {"n": "Z", "d": True}, 5]})
     v = api.p2p_browse(a.id.hex(), "/sd/DCIM/")
     assert [i["n"] for i in v["items"]] == ["Z", "b.txt"] and v["items"][1]["p"] == "/sd/DCIM/b.txt"
+
+
+def test_sensitive_text_stays_marked(srv, two):
+    a, b = two
+    for key, more in (("c1", {"secret": True}), ("c2", {})):
+        a.ask(a="clip", to=a.others["Second phone"]["h"], key=key, s=key, **more)
+        i = until(lambda: next((i for i in b.items.values() if i["state"] == "asking"), None))
+        b.answer(i)
+        until(lambda: b.items[i["id"]]["state"] == "accepted")
+        g, m = b.ask(a="get", id=i["id"])
+        assert m == {"t": "text", "s": key, **more}
+        g.send(t="saved")
+        until(lambda: b.items[i["id"]]["state"] == "done")
+
+
+def test_a_refusal_is_said_once_for_all_files(srv, two, monkeypatch):
+    from syncpad.server import PhoneError
+    a, b = two
+    said = []
+    srv.phones.on_note = lambda text, tone="info": said.append(text)
+
+    def no(*args, **kw):
+        raise PhoneError("Turn on Phone files on your phone")
+    monkeypatch.setattr(srv, "ask", no)
+    srv.phones.send(a.id, b.id, [{"path": f"/x/{n}", "name": f"{n}.jpg", "size": 5} for n in range(20)])
+    until(lambda: all(i.over for i in srv.phones.items))
+    assert said == ["Turn on Phone files on your phone"]
+
+
+def test_a_night_asleep_is_not_the_phones_fault(srv, two):
+    a, b = two
+    blob = os.urandom(300_000)
+    f, ok = a.announce("Second phone", ("x.bin", len(blob)))
+    a.put(f, ok["ids"][0], blob, upto=120_000)
+    f.close()
+    i = srv.phones.items[0]
+    until(lambda: not srv.phones.lines[a.id] and i.got == 120_000)
+    with srv.phones.lock:                       # the clock went on while the laptop slept
+        i.touched -= 9000
+        srv.phones.heard[a.id] -= 9000
+        srv.phones.watched = time.monotonic() - 9000
+    time.sleep(phones.TICK * 2)
+    assert not i.over
+    assert a.put(a.file(), i.id, blob)["t"] == "done"
+
+
+def test_nothing_stays_on_the_disk_when_syncpad_ends_mid_file(srv, two):
+    a, b = two
+    f, ok = a.announce("Second phone", ("x.bin", 300_000))
+    a.put(f, ok["ids"][0], b"x" * 300_000, upto=120_000)          # and then the phone is silent, its line still open
+    until(lambda: srv.phones.items[0].got == 120_000)
+    srv.stop()
+    assert not srv.phones.folder.exists()

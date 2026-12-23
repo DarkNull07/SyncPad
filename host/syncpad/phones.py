@@ -71,9 +71,10 @@ def free_space(folder):
 class Item:
     """One file, or one piece of clipboard text, on its way from src to dst (device ids)."""
 
-    def __init__(self, lock, batch, src, dst, kind, name, size, text=None, path=None, file=None):
+    def __init__(self, lock, batch, src, dst, kind, name, size, text=None, path=None, file=None, secret=False):
         self.id, self.batch, self.src, self.dst, self.kind = secrets.token_hex(8), batch, src, dst, kind
         self.name, self.size, self.text, self.path, self.file = name, size, text, path, file      # path: on the sending phone, when the laptop fetches it
+        self.secret = secret                            # text its app marked as sensitive: the other phone marks it too
         self.state, self.why = ASKING, ""
         self.got = self.given = self.said = 0           # bytes that arrived here, went out, and were reported to the sender
         self.full = kind == "clip"
@@ -100,8 +101,10 @@ class Phones:
         self.handles, self.tags = {}, {}                # viewer -> {handle: phone}, (viewer, phone) -> handle
         self.keys = OrderedDict()                       # (device, key) -> ids: a repeated announcement is the same one
         self.changed, self.sent, self.trash = set(), {}, []
+        self.watched = 0.0                              # when what waits was last looked after
+        self.lanes = set()                              # the file connections themselves
         self.lines, self.heard = Counter(), {}          # file connections of each phone, and when the last one ended
-        self.pulling = set()
+        self.pulling, self.noted = set(), None
         self.news = self.saving = self.stopped = False
         self.thread = None
         self.on_note = lambda text, tone="info": None   # set by the window
@@ -117,6 +120,9 @@ class Phones:
                 if not i.over:
                     self._end(i, CANCELLED, "laptop")
             self.wake.notify_all()
+            lanes = list(self.lanes)
+        for ch in lanes:                                        # a phone that is silent in the middle of a file would keep it open
+            ch.close()
         for _ in range(20):                                     # until the connections let go of their files
             shutil.rmtree(self.folder, ignore_errors=True)
             if not self.folder.exists():
@@ -219,7 +225,7 @@ class Phones:
                 "who": phones.get(i.dst if out else i.src, "Phone"), "state": i.state, "why": i.why, "full": i.full, "given": i.given}
 
     # ---- a new send
-    def _add(self, src, dst, things):
+    def _add(self, src, dst, things, secret=False):
         """things: [(kind, name, size, text, path)]. Called with the lock held."""
         phones = self._phones()
         if not self.on:
@@ -239,7 +245,7 @@ class Phones:
             raise Refused("Too much is waiting already. Let some of it finish first")
         batch, new = secrets.token_hex(8), []
         for kind, name, size, text, path in things:
-            i = Item(self.lock, batch, src, dst, kind, name, size, text, path)
+            i = Item(self.lock, batch, src, dst, kind, name, size, text, path, secret=secret)
             i.file = self.folder / f"{i.id}.part"
             new.append(i)
             if self._trusted(dst, src):
@@ -275,7 +281,7 @@ class Phones:
                 if len(files) > MAX_FILES:
                     raise Refused(f"Up to {MAX_FILES} files at once")
                 things = [("file", file_name(f.get("name", "")), number(f.get("size", -1), -1, MAX_SIZE), None, None) for f in files]
-            ids = [i.id for i in self._add(device, dst, things)]
+            ids = [i.id for i in self._add(device, dst, things, m.get("secret") is True)]
             if key:
                 self.keys[device, key] = ids
                 while len(self.keys) > 500:
@@ -349,6 +355,7 @@ class Phones:
     def serve(self, ch, device, m):
         with self.lock:
             self.lines[device] += 1
+            self.lanes.add(ch)
         try:
             while m.get("t") == "p2p":
                 a = m.get("a")
@@ -368,6 +375,7 @@ class Phones:
         finally:
             with self.lock:
                 self.lines[device] -= 1
+                self.lanes.discard(ch)
                 self.heard[device] = time.monotonic()
 
     def _mine(self, m, **who):
@@ -459,7 +467,7 @@ class Phones:
             text = i.text
         ch.sock.settimeout(30)
         if i.kind == "clip":
-            ch.send(json.dumps({"t": "text", "s": text}).encode())
+            ch.send(json.dumps({"t": "text", "s": text, **({"secret": True} if i.secret else {})}).encode())
         else:
             ch.send(json.dumps({"t": "go", "name": i.name, "size": i.size, "at": pos}).encode())
             f = None
@@ -542,7 +550,10 @@ class Phones:
             except PhoneSilent:
                 pass
             except PhoneError as e:
-                self.on_note(clean(e, 200), "warn")
+                note = i.batch, clean(e, 200)
+                if note != self.noted:                      # once, not for each of 50 files
+                    self.noted = note
+                    self.on_note(note[1], "warn")
                 return self.end(i, FAILED, "refused")
             except (OSError, WireError, *BAD):
                 pass
@@ -644,6 +655,7 @@ class Phones:
 
     def _watch(self):
         now, c = time.monotonic(), self.server.config
+        slept, self.watched = now - self.watched > 30, now          # the laptop did: the phones get their time to come back
         with c.lock:
             known = {d for d, v in c.devices.items() if v.get("kind") != "host"}
         always = c.settings.get("p2p_always", {})
@@ -654,6 +666,8 @@ class Phones:
         for i in self.items:
             if i.over:
                 continue
+            if slept:
+                i.touched = now
             if i.src not in known or i.dst not in known:
                 self._end(i, FAILED, "unpaired")
             elif self.able.get(i.dst) is False:

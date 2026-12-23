@@ -71,6 +71,11 @@ def clean_name(s, fallback="Phone") -> str:
     return " ".join(s.split())[:40] or fallback
 
 
+def units(s) -> int:
+    """Its length as Android and the page count it: UTF-16, where many emoji are two."""
+    return len(s.encode("utf-16-le")) // 2
+
+
 def text_key(text) -> str:
     return hashlib.sha256(b"t" + text.replace("\r\n", "\n").encode("utf-8", "replace")).hexdigest()
 
@@ -101,7 +106,8 @@ def open_picture(fmt, raw):
     else:
         im = im.convert("RGB")
     key = hashlib.sha256(b"p%dx%d" % (w, h))
-    key.update(im.tobytes())
+    for y in range(0, h, 128):           # in strips: one big copy would hold up every other thread
+        key.update(im.crop((0, y, w, min(h, y + 128))).tobytes())
     im.thumbnail(THUMB, reducing_gap=2.0)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=76)
@@ -136,6 +142,7 @@ class History:
         self._asks = queue.Queue(maxsize=400)
         self._threads = {}
         self._far, self._far_busy = None, False
+        self._era = self._job_era = 0   # Clear and off start a new one: what was still on its way then stays out
         self._disk = threading.Lock()
         self._dirty = threading.Event()
         self._closed = False
@@ -161,8 +168,9 @@ class History:
         if not on:
             with self.lock:
                 self.entries = []
+                self._era += 1
                 self._quiet.clear()
-            self._save()                 # nothing is left: removes the folder
+            self._save_now()             # nothing is left: removes the folder
         self._changed(save=False)
 
     def set_keep(self, on):
@@ -199,6 +207,15 @@ class History:
                 q.task_done()
                 job = None               # do not hold on to what may be a big text
 
+    def _take(self, job, era=None):
+        """Something that was copied, for the worker."""
+        era = self._era if era is None else era
+
+        def run():
+            self._job_era = era          # one worker, so it holds until the job has added its entry
+            job()
+        self._do(run)
+
     def flush(self):
         """Tests: everything recorded so far is in, every phone has its answers."""
         self._jobs.join()
@@ -212,6 +229,8 @@ class History:
             self._closed = True
         if self._dirty.is_set() and self._loaded.is_set():
             self._save()
+        with self._disk:                 # a save that was running is through: SyncPad may end now
+            pass
 
     def _changed(self, save=True):
         if save:
@@ -241,12 +260,12 @@ class History:
         """The clipboard here has new text (winclip.Watcher; secrets are already left out)."""
         if self.on and text:
             src = self._peer_src(self._last_peer) if self._linked() and self._last_peer else THIS
-            self._do(lambda: self._text(text, src, watcher=True))
+            self._take(lambda: self._text(text, src, watcher=True))
 
     def looked(self):
         """The clipboard changed and has no text: maybe a picture. Read on the worker, not here."""
         if self.on and self.board and not self._linked():
-            self._do(self._look)
+            self._take(self._look)
 
     def from_phone(self, text, session=None, secret=False):
         if not self.on or not text:
@@ -255,7 +274,7 @@ class History:
             return
         did = getattr(session, "device_id", b"")
         src = {"type": "phone", "id": did.hex() or "phone", "name": clean_name(getattr(session, "model", ""))}
-        self._do(lambda: self._text(text, src))
+        self._take(lambda: self._text(text, src))
 
     def from_laptop(self, clip, peer, oid, m):
         """An offer of a linked laptop that may use this clipboard (linkclip.LinkClip)."""
@@ -266,13 +285,14 @@ class History:
         if "text" in fmts:
             if isinstance(m.get("text"), str):        # a longer one is seen when it reaches the clipboard
                 text, src = m["text"], self._peer_src(peer)
-                self._do(lambda: self._text(text, src))
+                self._take(lambda: self._text(text, src))
         elif "image" in fmts:
-            size = (m.get("sizes") or {}).get("image", 0)
+            sizes = m.get("sizes")
+            size = sizes.get("image", 0) if isinstance(sizes, dict) else 0
             if not isinstance(size, int) or not 0 < size <= self._far_limit(peer):
                 return
             with self.lock:
-                self._far = (clip, peer, oid)
+                self._far = (clip, peer, oid, self._era)
                 if self._far_busy:
                     return                            # that thread takes the newest one next
                 self._far_busy = True
@@ -307,14 +327,14 @@ class History:
                 if want is None or not self.on:
                     self._far_busy = False
                     return
-            clip, peer, oid = want
+            clip, peer, oid, era = want
             try:
                 raw = clip.fetch_blob(peer, oid, "image", FAR_WAIT)
             except Exception:
                 raw = None
             if raw:
                 src = self._peer_src(peer)
-                self._do(lambda raw=raw, src=src: self._picture("png", raw, src))
+                self._take(lambda raw=raw, src=src: self._picture("png", raw, src), era)
 
     # ---------------------------------------------------------------- on the worker
     def _text(self, text, src, watcher=False):
@@ -326,6 +346,8 @@ class History:
         self._add(Entry(kind, text_key(text), src, self.clock(), text=text, cut=cut), watcher)
 
     def _look(self):
+        if self._linked():                            # since then: reading would fetch it from there
+            return
         got = self.board.get_picture()
         if got and not self._linked():
             self._picture(*got, THIS, watcher=True)
@@ -338,7 +360,7 @@ class History:
 
     def _add(self, e, watcher):
         with self.lock:
-            if not self.on:
+            if not self.on or self._job_era != self._era:
                 return
             now = time.monotonic()
             echo = watcher and self._quiet.pop(e.key, 0) > now       # put there by SyncPad a moment ago
@@ -435,7 +457,8 @@ class History:
         self._loaded.wait(10)
         with self.lock:
             self.entries = [] if pinned else [e for e in self.entries if e.pin]
-        self._save()                     # gone from the disk before this returns
+            self._era += 1
+        self._save_now()                 # gone from the disk before this returns
         self._changed(save=False)
 
     def targets(self):
@@ -467,13 +490,13 @@ class History:
             ok = self.server.link.clip.offer_to(bytes.fromhex(target), snap)
         elif e.kind == "picture":
             return False, "Pictures can only be sent to a laptop"
-        elif len(e.text) > to["max"]:
+        elif units(e.text) > to["max"]:
             return False, f"Too long for the phone: it takes up to {to['max']:,} characters"
         else:
             s = next((x for x in self.server.all_sessions() if x.device_id.hex() == target), None)
             if s is None:
                 return False, "That phone is not connected any more"
-            if len(e.text) <= OLD_PHONE_CHARS:
+            if units(e.text) <= OLD_PHONE_CHARS:
                 s.send(t="clip", s=e.text)
             else:
                 self._send_text(s, e, put=True)
@@ -550,11 +573,11 @@ class History:
         d = {"id": e.id, "k": e.kind, "src": e.src["name"], "st": e.src["type"], "ago": max(0, int(now - e.at)), "pin": e.pin}
         if e.kind == "picture":
             return {**d, "w": e.w, "h": e.h}
-        return {**d, "s": self._preview(e, PHONE_PREVIEW), "n": len(e.text)}
+        return {**d, "s": self._preview(e, PHONE_PREVIEW), "n": units(e.text)}
 
     @staticmethod
     def _send_text(session, e, put=False):
-        s = e.text[:PHONE_CHARS]
+        s = e.text.encode("utf-16-le")[:2 * PHONE_CHARS].decode("utf-16-le", "ignore")
         parts = [s[i:i + PHONE_CHUNK] for i in range(0, len(s), PHONE_CHUNK)]
         for i, part in enumerate(parts):
             if session.closed:
@@ -583,14 +606,28 @@ class History:
     def _wipe(self, but=()):
         if not self.folder.is_dir():
             return
+        stuck = None
         for f in self.folder.iterdir():
             if f.name not in but and re.fullmatch(r"(list|[0-9a-f]{16})\.bin(\.tmp)?", f.name):
-                f.unlink(missing_ok=True)
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError as e:     # another program has it open: the others still go
+                    stuck = e
+        if stuck:
+            raise stuck
         if not but:
             try:
                 self.folder.rmdir()
             except OSError:
                 pass                     # something in it is not ours
+
+    def _save_now(self):
+        """For what must be gone: a virus scanner or a backup may have a file open for a moment."""
+        for _ in range(10):
+            self._save()
+            if self.saved:
+                return
+            time.sleep(0.1)
 
     def _save(self):
         with self._disk:
@@ -617,7 +654,8 @@ class History:
                     for name, png in pics:
                         if not (self.folder / name).exists():
                             self._write(name, png)
-                    self._write("list.bin", json.dumps({"v": 1, "items": rows}).encode())
+                    # Row by row: in one go a big history would hold up every other thread, the pointer's too.
+                    self._write("list.bin", b'{"v": 1, "items": [' + b", ".join(json.dumps(r).encode() for r in rows) + b"]}")
                     self._wipe({"list.bin", *(n for n, _ in pics)})
             except OSError:
                 ok = False

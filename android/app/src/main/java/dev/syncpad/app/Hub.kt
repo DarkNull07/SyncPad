@@ -508,7 +508,7 @@ class Hub(private val ctx: Context) : Sink {
     // ---- messages from the laptop
     private fun message(m: JSONObject) {
         when (m.optString("t")) {
-            "clip" -> main.post { receiveClip(m.optString("s"), m.optBoolean("asked")) }
+            "clip" -> main.post { receiveClip(m.optString("s"), m.optBoolean("asked"), m.optBoolean("secret")) }
             "offer" -> main.post { download(m.getString("id"), m.getString("name"), m.getLong("size")) }
             "notice" -> main.post { notice = m.optString("s") }
             "locked" -> main.post { laptopLocked = m.optBoolean("v") }
@@ -518,7 +518,7 @@ class Hub(private val ctx: Context) : Sink {
                 cancelledRecording = false
             }
             "mirror" -> main.post { mirror.told(m) }
-            "phones", "p2p" -> main.post { p2p.told(m) }
+            "phones", "p2p" -> { val from = link.laptop?.hostId; main.post { if (from == current) p2p.told(m) } }       // not one that was left meanwhile
             "hist" -> main.post { clips.told(m) }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
@@ -534,14 +534,15 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     // ---- clipboard
+    private val SENSITIVE = "android.content.extra.IS_SENSITIVE"         // ClipDescription has it from Android 13 on
     private var lastClip: String? = null
     private var lastClipStamp = 0L
 
-    private fun receiveClip(s: String, asked: Boolean) {
+    private fun receiveClip(s: String, asked: Boolean, secret: Boolean = false) {
         if (s.isEmpty()) { if (asked) notice = "The laptop clipboard has no text"; return }
         lastClip = s
         clipText = s.take(400); clipFromLaptop = true
-        runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("SyncPad", s)) }
+        putClip(s, secret)
         if (asked) notice = "Copied from laptop"
     }
 
@@ -568,15 +569,23 @@ class Hub(private val ctx: Context) : Sink {
         lastClip = s
         clipText = s.take(400); clipFromLaptop = false
         // What an app marked as sensitive, such as a password, may be sent by hand, but the laptop does not remember it.
-        val secret = clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
-        link.json(JSONObject().put("t", "clip").put("s", s.take(12_000)).apply { if (secret) put("secret", true) })
+        link.json(JSONObject().put("t", "clip").put("s", s.take(12_000)).apply { if (clipSecret) put("secret", true) })
         if (!auto) notice = "Sent to laptop"
         return true
     }
 
     /** For another phone: the whole text, read while SyncPad is in front. */
     internal fun clipNow() = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull().orEmpty()
-    internal fun clipFromPhone(s: String) { runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("SyncPad", s)) } }
+    internal fun clipFromPhone(s: String, secret: Boolean) = putClip(s, secret)
+    /** The app it was copied in marked it as sensitive. */
+    internal val clipSecret get() = runCatching { clipboard.primaryClipDescription?.extras?.getBoolean(SENSITIVE) }.getOrNull() == true
+
+    /** A secret stays marked, or sending it on from here would make an ordinary copy of it. */
+    private fun putClip(s: String, secret: Boolean) {
+        val c = ClipData.newPlainText("SyncPad", s)
+        if (secret) c.description.extras = android.os.PersistableBundle().apply { putBoolean(SENSITIVE, true) }
+        runCatching { clipboard.setPrimaryClip(c) }
+    }
 
     fun fetchClip() = link.json(JSONObject().put("t", "clipget"))
 

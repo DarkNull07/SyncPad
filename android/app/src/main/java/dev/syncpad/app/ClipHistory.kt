@@ -118,6 +118,7 @@ class ClipHistory(private val hub: Hub) {
     private val pages = ClipPages()
     private val main = Handler(Looper.getMainLooper())
     private var shown = false
+    private var words = ""                // what the page searches for; outlives a dropout, as the search box does
     private var silent by mutableStateOf(false)
     private var loaded by mutableStateOf(false)
     private var off by mutableStateOf(false)
@@ -136,7 +137,7 @@ class ClipHistory(private val hub: Hub) {
         else -> Stage.READY
     }
 
-    fun open() { shown = true; pages.reset(); show(); refresh() }
+    fun open() { shown = true; words = ""; pages.reset(); show(); refresh() }
 
     fun close() {
         shown = false
@@ -155,8 +156,8 @@ class ClipHistory(private val hub: Hub) {
         main.postDelayed({ if (pages.giveUp(q) && shown) silent = true }, 8000)
     }
 
-    fun refresh() { if (shown && can) { ask(pages.first()); show() } }
-    fun find(words: String) { if (shown && can && words.trim() != pages.query) { ask(pages.first(words.trim())); show() } }
+    fun refresh() { if (shown && can) { ask(pages.first(words)); show() } }
+    fun find(what: String) { words = what.trim().take(100); if (shown && can && words != pages.query) { ask(pages.first(words)); show() } }
     fun more() { if (shown && can) pages.further()?.let(::ask) }
 
     /** Copies the entry to this phone's clipboard, asking for the rest of a longer one first. */
@@ -169,7 +170,11 @@ class ClipHistory(private val hub: Hub) {
         }
     }
 
-    fun thumb(id: String) { if (can && id !in thumbs && askedThumbs.add(id)) say("thumb", id) }
+    fun thumb(id: String) {
+        if (!can || id in thumbs || !askedThumbs.add(id)) return
+        say("thumb", id)
+        main.postDelayed({ if (id !in thumbs) askedThumbs -= id }, 8000)       // the laptop skips some when many are asked for at once
+    }
 
     /** The connection came or went. */
     fun linked(on: Boolean) {

@@ -41,8 +41,8 @@ fun PhonesPage(shell: Shell) {
     val others = p.others
     var picked by rememberSaveable { mutableStateOf("") }
     val to = others?.firstOrNull { it.handle == picked } ?: others?.singleOrNull()
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> to?.let { p.send(it, l) } }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { l -> to?.let { p.send(it, l) } }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { p.chosen(it) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { p.chosen(it) }
     // A laptop that knows this says so right after connecting. One that stays silent is too old.
     var silent by remember { mutableStateOf(false) }
     LaunchedEffect(hub.online, others == null) { silent = false; if (hub.online && others == null) { delay(2500); silent = true } }
@@ -54,7 +54,7 @@ fun PhonesPage(shell: Shell) {
             !p.on -> Say(Icons.Rounded.Block, "Turned off on the laptop", "To allow it, open SyncPad on the laptop, then More, Phone to phone.", true)
             others.isEmpty() -> Say(Icons.Rounded.AddCircleOutline, "No other phone yet", "Install SyncPad on the other phone and scan the code in the laptop's SyncPad window, as you did with this one.")
             else -> Ready(p, others, to, { picked = it.handle },
-                { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, { files.launch("*/*") })
+                { p.choosing = to; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, { p.choosing = to; files.launch("*/*") })
         }
         if (p.rows.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

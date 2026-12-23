@@ -192,6 +192,66 @@ class P2pTest {
         assertTrue(p.rows.isEmpty() && p.others == null)
     }
 
+    private val clip get() = app.getSystemService(ClipboardManager::class.java).primaryClip
+    private val marked get() = clip?.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+
+    /** A password sent on by hand stays marked on every device, so that no clipboard history keeps it. */
+    @Test fun aSecretStaysOne(): Unit = FakeLaptop().use { pc ->
+        connect(pc); front()
+        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("x", "hunter2").apply {
+            description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } })
+        p.sendClip(p.others!![0])
+        pc.channel().apply { said("p2p").let { assertEquals("hunter2", it.getString("s")); assertTrue(it.getBoolean("secret")) }; json("""{"t":"ok","ids":["1"]}""") }
+        items(pc, item("5", "in", "accepted", kind = "clip"))
+        pc.channel().apply { said("p2p"); json("""{"t":"text","s":"other one","secret":true}""") }
+        await("copied") { clip?.getItemAt(0)?.text == "other one" }
+        assertTrue(marked)
+        hub.sendClip()
+        await("sent on, marked") { val m = pc.told.poll(); m?.optString("t") == "clip" && m.getBoolean("secret") }
+        say(pc, """{"t":"clip","s":"from the laptop","asked":true,"secret":true}""")
+        await("fetched") { clip?.getItemAt(0)?.text == "from the laptop" }
+        assertTrue(marked)
+        say(pc, """{"t":"clip","s":"plain"}""")
+        await("plain") { clip?.getItemAt(0)?.text == "plain" }
+        assertFalse(marked)
+    }
+
+    @Test fun aNotificationComesOnce(): Unit = FakeLaptop().use { pc ->
+        connect(pc)
+        fun more(id: String) { items(pc, item(id, "out", "accepted")); await("progress") { p.rows.any { it.item.id == id } } }
+        say(pc, """{"t":"p2p","a":"wantclip","h":"0a0b0c0d"}""")
+        await("asked for the clipboard") { notes == 1 }
+        more("1"); assertEquals("something else on its way does not take it back", 1, notes)
+        items(pc, item("2", "in", "asking"))
+        await("question") { p.question != null }
+        app.getSystemService(android.app.NotificationManager::class.java).cancelAll()       // swiped away
+        more("3"); assertEquals("not again with every message", 0, notes)
+        items(pc, item("4", "in", "asking")); await("another") { p.questions.size == 2 }
+        p.answer(p.questions.first { it.batch == "b2" }, ok = true)
+        assertEquals("the next question", 1, notes)
+    }
+
+    /** The page can be drawn anew, or the connection drop, while files are being picked. */
+    @Test fun pickedFilesAreNeverLost(): Unit = FakeLaptop().use { pc ->
+        connect(pc); front()
+        p.choosing = p.others!![0]
+        p.linked(false)
+        assertNull(p.others)
+        p.chosen(listOf(content("a.txt", ByteArray(3))))
+        assertEquals("0a0b0c0d", pc.channel().said("p2p").getString("to"))
+        p.chosen(emptyList()); assertNull(p.pending)
+        p.chosen(listOf(content("b.txt", ByteArray(3))))                             // nobody knows for whom any more: asked again
+        assertEquals(1, p.pending!!.uris.size)
+    }
+
+    @Test fun whatALaptopThatWasLeftStillSaysIsIgnored(): Unit = FakeLaptop().use { pc ->
+        connect(pc); front()
+        items(pc, item("1", "out", "done")); Thread.sleep(400)                        // it is here, but not handled yet
+        hub.pair(Laptop("ff11223344556677", "8899aabbccddeeff", "cd".repeat(32), "OTHER-PC", 9, emptyList()))
+        repeat(5) { idle() }
+        assertTrue(p.rows.isEmpty() && p.others == null)
+    }
+
     @Test fun pages(): Unit = FakeLaptop().use { pc ->
         connect(pc)
         rule.setContent { Root(shell, Tab.MORE) }
