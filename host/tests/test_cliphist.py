@@ -12,7 +12,7 @@ from client import Phone
 from PIL import Image
 from test_link import laptop, pair, ready, wait
 
-from syncpad import cliphist, linkclip, webapp, winclip
+from syncpad import cliphist, clipnote, linkclip, webapp, winclip
 from syncpad.cliphist import History
 from syncpad.config import Config
 from syncpad.server import Server
@@ -205,7 +205,9 @@ def test_the_watcher_passes_on_no_secret(monkeypatch):
     w = winclip.Watcher(seen.append)
     w.on_other = other.set
     w.start()
+    time.sleep(0.1)
     seq[0] = 2
+    clipnote._tell()
     assert other.wait(3) and seen == []
 
 

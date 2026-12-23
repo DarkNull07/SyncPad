@@ -23,7 +23,9 @@ SOON = 0.5          # generous for a busy test computer; none of the slow fallba
 # ---- the window's pump
 @pytest.fixture
 def app(tmp_path, monkeypatch):
+    before = set(threading.enumerate())          # other tests leave pumps behind
     a, server = _app(tmp_path, monkeypatch)
+    a.pumps = [t for t in threading.enumerate() if t.name == "syncpad-pump" and t not in before]
     time.sleep(0.3)                     # its first round is over: from here on it sleeps
     yield a
     a.quitting = True
@@ -56,7 +58,7 @@ def test_a_link_event_is_handled_at_once(app):
 def test_quit_ends_the_wait_and_the_pump(app):
     app.q.put("quit")
     assert app.want_show.wait(SOON) and app.quitting
-    assert wait(lambda: not any(t.name == "syncpad-pump" and t.is_alive() for t in threading.enumerate()), SOON)
+    assert wait(lambda: app.pumps and not any(t.is_alive() for t in app.pumps), SOON)
 
 
 def test_the_page_gets_its_pace_when_the_window_opens(app):
@@ -82,7 +84,7 @@ class Clip:
         self.n, self.text = 1, ""
         monkeypatch.setattr(winclip, "sequence", lambda: self.n)
         monkeypatch.setattr(winclip, "get_text", lambda skip_secrets=False: self.text)
-        monkeypatch.setattr(winclip, "set_text", self.put)
+        monkeypatch.setattr(winclip, "set_text", lambda s, secret=False: self.put(s))
 
     def put(self, s, tell=True):
         self.text, self.n = s, self.n + 1
