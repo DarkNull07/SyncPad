@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0, 23 December 2026
+
+- Clipboard history, on the laptop and on the phone: text, links and pictures you copied, with search, pins and one press to copy again. Linked laptops add to it too
+- The history is forgotten when SyncPad closes, unless you turn on Keep after a restart. Pinned entries are saved encrypted, and what a password manager marks as secret is never kept. You can turn it off
+- Hear the phone on the laptop while its screen is shown: press the speaker and allow it on the phone. Android calls this the microphone, but SyncPad never opens the microphone. Android 10 or newer
+- Fixed: half of the phone screen on the laptop could turn black after a while
+- Fixed: after one late picture the phone screen could shrink and grow again for a while, seen as stutter
+- Phone to phone: send files and copied text from one phone to another through the laptop, which has to be on. The other phone is asked first, unless it chose to always accept
+- Send to another phone is in the phone's share menu, and the laptop can pick the files too
+- SyncPad now uses almost nothing while it waits in the tray: it sleeps until something happens
+- With several phones connected, a file sent from the laptop goes to one phone, no longer to all of them
+- Good to know: Phone to phone is not widely tested on two real phones yet, calls and some music and video apps do not share their sound, and the phone keeps playing too
+
 ## 0.9.0, 23 December 2026
 
 - Your phone's screen live on the laptop, used with mouse and keyboard: tap, swipe, scroll, Back, Home and typing, over a cable, Wi-Fi or the internet
