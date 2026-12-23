@@ -21,6 +21,9 @@ class Flow(rate: Int, private val fps: Int, private val top: Int = HIGH, private
     private var late = 0.0
     private var judged = clock()
     private var busy = 0L
+    private var restarted = false
+    private var calm = 0.0                                    // until then lateness says nothing about the network
+    private var good = 0.0                                    // what went through before the last drop
     val underWay get() = out.size
 
     fun sent(n: Int, size: Int) { out[n] = Sent(clock(), size); busy += size }
@@ -33,7 +36,8 @@ class Flow(rate: Int, private val fps: Int, private val top: Int = HIGH, private
             if (k > n) continue
             all.remove()
             got.addLast(now to s.size)
-            if (k == n) {
+            if (k == n && restarted) { restarted = false; calm = minOf(calm, now + .4) }
+            else if (k == n && now >= calm) {
                 val took = now - s.at
                 bases.addLast(now to took)
                 while (bases.first().first < now - 10) bases.removeFirst()
@@ -47,6 +51,12 @@ class Flow(rate: Int, private val fps: Int, private val top: Int = HIGH, private
 
     /** The laptop starts over, so nothing it was sent before will be acknowledged. */
     fun forget() = out.clear()
+
+    /**
+     * A new encoder here, and with it a new decoder there. Both take a moment, and that is not the network's fault:
+     * seen as such it made the picture smaller, which took a new encoder, and so on, over and over.
+     */
+    fun restart() { out.clear(); late = 0.0; restarted = true; calm = clock() + 1.5 }
 
     /** Whether another picture may go out now. */
     fun clear(): Boolean {
@@ -65,14 +75,16 @@ class Flow(rate: Int, private val fps: Int, private val top: Int = HIGH, private
         judged = now
         val used = busy * 8 / span
         busy = 0
+        if (now < calm) return null
         val stuck = (if (out.isEmpty()) 0.0 else oldest(now)) - (base ?: .1)
         val behind = maxOf(late, stuck)
         val old = rate
         if (behind > .07) {
+            good = rate
             val through = got.sumOf { it.second.toLong() } * 8.0
             rate = maxOf(LOW.toDouble(), minOf(rate * .75, maxOf(through * .9, rate * .4)))
             late *= .5                  // judged once; give the new rate a chance to show
-        } else if (behind < .045 && used > rate * .4) rate = minOf(top.toDouble(), rate * 1.1 + 50_000)
+        } else if (behind < .045 && used > rate * .4) rate = minOf(top.toDouble(), rate * (if (rate < good * .5) 1.3 else 1.1) + 50_000)
         return if (abs(rate - old) > old * .02) rate.toInt() else null
     }
 
@@ -90,6 +102,28 @@ class Flow(rate: Int, private val fps: Int, private val top: Int = HIGH, private
             if (now != null && minOf(best, want) > now) best = maxOf(STEPS.first { rate >= it.first * 1.5 }.second, now)
             return minOf(best, want)
         }
+    }
+}
+
+/**
+ * The long side of the picture for the rate there is now. Every change costs a new encoder, a new decoder and a whole
+ * picture, so a short dip changes nothing: smaller only after [down] seconds of it, larger again after [up].
+ */
+class Side(private val down: Double = 1.5, private val up: Double = 4.0, private val clock: () -> Double = { System.nanoTime() / 1e9 }) {
+    private var now = 0
+    private var want = 0
+    private var other = 0                    // -1: the rate asks for a smaller one, 1: for a larger one
+    private var since = 0.0
+
+    /** Ask as often as you like. */
+    fun pick(rate: Double, want: Int): Int {
+        if (now == 0 || want != this.want) { this.want = want; now = Flow.fitting(rate, want); other = 0 }
+        val best = Flow.fitting(rate, want, now)
+        val way = best.compareTo(now)
+        val t = clock()
+        if (way != other) { other = way; since = t }
+        if (way != 0 && t - since >= (if (way < 0) down else up)) { now = best; other = 0 }
+        return now
     }
 }
 

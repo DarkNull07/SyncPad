@@ -9,6 +9,7 @@ import dev.syncpad.app.mirror.Heat
 import dev.syncpad.app.mirror.Line
 import dev.syncpad.app.mirror.MirrorWire
 import dev.syncpad.app.mirror.Order
+import dev.syncpad.app.mirror.Side
 import dev.syncpad.app.mirror.Source
 import dev.syncpad.app.mirror.Wish
 import dev.syncpad.app.net.Channel
@@ -62,6 +63,60 @@ class MirrorTest {
     @Test fun rateGrowsWhileThereIsRoom() {
         val f = flow(2_000_000, top = 8_000_000)
         assertEquals(8_000_000.0, run(f, 100e6, .02, 12.0), 1.0)
+    }
+
+    /** Seen on a phone: one stall, then 1920, 1280, 960 and back for 17 seconds, since every new size makes pictures late again. */
+    @Test fun aStallDoesNotMakeTheSizeJumpAbout() {
+        val f = flow(10_000_000, top = 20_000_000)
+        val side = Side { t }
+        val sizes = mutableListOf(side.pick(f.rate, 1920))
+        val due = ArrayDeque<Pair<Double, Int>>()
+        var n = 0
+        var stall = 0.0
+        while (t < 40) {
+            if (t in 5.0..5.01 || t in 20.0..20.01) stall = t + .8                // the laptop is busy for a moment
+            while (due.isNotEmpty() && due.first().first <= t) f.acked(due.removeFirst().second)
+            f.judge()
+            val s = side.pick(f.rate, 1920)
+            if (s != sizes.last()) { sizes += s; f.restart(); due.clear(); stall = t + .3 }     // the new decoder over there
+            if (f.clear()) { f.sent(++n, (f.rate / 60 / 8 * .6).toInt()); due.addLast(maxOf(t + .02, stall) to n) }
+            t += 1 / 60.0
+        }
+        assertEquals("sizes $sizes", listOf(1920), sizes)
+        assertTrue("rate is ${f.rate}", f.rate > 5_000_000)
+    }
+
+    @Test fun aSlowLineStillGetsASmallerPicture() {
+        val f = flow(2_500_000)
+        val side = Side { t }
+        assertEquals(1920, side.pick(f.rate, 1920))
+        val end = t + 12
+        while (t < end) { run(f, 350e3, .05, .1); side.pick(f.rate, 1920) }
+        assertTrue("rate is ${f.rate}", side.pick(f.rate, 1920) <= 1280)
+    }
+
+    @Test fun aNewSizeIsTakenAtOnceWhenTheLaptopAsks() {
+        val side = Side { t }
+        assertEquals(1920, side.pick(5e6, 1920))
+        assertEquals(1280, side.pick(5e6, 1280))
+        assertEquals(1920, side.pick(5e6, 1920))
+        assertEquals("a dip", 1920, side.pick(5e5, 1920))
+        t += 1.0
+        assertEquals(1920, side.pick(5e5, 1920))
+        t += 1.0
+        assertEquals("not a dip", 1280, side.pick(5e5, 1920))
+    }
+
+    @Test fun aNewEncoderIsNotASlowLine() {
+        val f = flow(8_000_000)
+        run(f, 100e6, .02, 3.0)
+        val before = f.rate
+        f.restart()
+        f.sent(70_000, 60_000)
+        repeat(20) { t += .02; f.judge() }
+        f.acked(70_000)
+        repeat(20) { t += .02; f.judge() }
+        assertTrue("rate went from $before to ${f.rate}", f.rate >= before)
     }
 
     @Test fun rateFallsToWhatGetsThrough() {

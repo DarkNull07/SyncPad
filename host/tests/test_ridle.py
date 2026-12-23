@@ -65,6 +65,7 @@ def test_our_own_readers_take_turns(monkeypatch):
     """One piece of news wakes them all. Excel may take a second to hand over a picture of the cells, and while one
     of them has the clipboard open the others cannot read it."""
     clip, seen, offers, opened = Clip(monkeypatch), [], [], threading.Lock()
+    mine = []                                       # readers other tests left behind must not queue up here too
 
     def read(took, tries=20):
         for _ in range(tries):                      # as winclip and linkboard try
@@ -76,7 +77,7 @@ def test_our_own_readers_take_turns(monkeypatch):
                     opened.release()
             time.sleep(0.01)
         return None
-    monkeypatch.setattr(winclip, "get_text", lambda skip_secrets=False: read(0.6))
+    monkeypatch.setattr(winclip, "get_text", lambda skip_secrets=False: read(0.6) if threading.current_thread() in mine else None)
 
     class NewsBoard(Board):
         def changes(self):
@@ -97,7 +98,9 @@ def test_our_own_readers_take_turns(monkeypatch):
     c = LinkClip(Link(), NewsBoard(), "x")
     c.offer_snapshot = offers.append
     c.start()
-    winclip.Watcher(seen.append).start()
+    w = winclip.Watcher(seen.append)
+    mine.append(w)
+    w.start()
     time.sleep(0.1)
     try:
         clip.put("a table")
