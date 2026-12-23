@@ -82,7 +82,7 @@ class Pace:
 
 # ---- which relay
 # Without a direct path everything goes through the relay the reached laptop calls home, there and back. iroh picks that
-# home itself, and from India it took one in the USA in six starts of six, with one in Singapore five times nearer:
+# home itself, and took one on another continent in six starts of six, with one five times nearer:
 # 600 ms instead of 120. So the relays are timed here, and iroh gets only the nearest.
 def relay_urls() -> list:
     from iroh import iroh_ffi as f
