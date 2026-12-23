@@ -747,14 +747,7 @@ const put = (el, html) => { if (el._html !== html) { el._html = html; el.innerHT
 const R = {
   status() {
     const st = S.status; if (!$('#h-title')) return;
-    const paired = st.paired, on = st.connected;
-    $('#h-title').textContent = on ? 'Connected' : paired ? 'Waiting for your phone' : 'Pair a phone';
-    $('#h-sub').textContent = on ? `${st.phone} over ${st.via}${st.viewing ? ' · viewing your screen' : ''}` : paired ? 'Open SyncPad on the phone. It finds this laptop by itself.' : 'Scan the code in Phones with the SyncPad app to begin.';
-    $('#h-pulse').className = 'pulse ' + (on ? (st.viewing ? 'warn live' : 'live') : 'off');
-    $('#h-phone').textContent = on ? st.phone : paired ? 'Not connected' : 'No phone yet';
-    $('#h-via').textContent = on ? `${st.via}${st.viewing ? ' · viewing your screen' : ''}` : paired ? 'Waiting on this network and online' : 'Pairing takes a few seconds';
-    const act = $('#h-act'); act.textContent = on ? 'Send files' : paired ? 'Phones' : 'Pair a phone'; act.onclick = () => on ? api('choose_files') : go('phones');
-    $('#h-dropm').textContent = on ? `or click to choose · sends to ${st.phone}` : 'or click to choose · sends when your phone connects';
+    Desk.render();
     const usb = $('#usbbtn');
     if (usb) { usb.disabled = st.usb !== 'ready'; usb.textContent = { noadb: 'USB needs adb', waiting: 'Allow on phone', off: 'Plug in the phone', ready: 'Pair over USB' }[st.usb] || 'Pair over USB'; }
     const addr = `${st.address} · port ${st.port} · away ${st.away}`; $('#addr') && ($('#addr').textContent = addr); $('#set-addr') && ($('#set-addr').textContent = addr + ` · SyncPad ${S.version}`);
@@ -771,27 +764,11 @@ const R = {
   },
   qr() { const img = $('#qr'); if (img && S.qr && img.src !== S.qr) { img.classList.remove('on'); img.onload = () => img.classList.add('on'); img.src = S.qr; } },
   devices() {
-    const box = $('#devlist'); if (!box) return;
+    const box = $('#devlist'); if (!box) return; Desk.render();
     put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}</small></div><button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
       : '<div class="empty">No phone paired yet. Scan the code with SyncPad on the phone.</div>');
   },
-  transfers() {
-    const box = $('#translist'); const t0 = S.transfers[0];
-    if ($('#h-fname')) { $('#h-fname').textContent = t0 ? t0.name : 'Nothing yet'; $('#h-fmeta').textContent = t0 ? `${t0.ssize} · ${t0.to_phone ? 'to' : 'from'} phone · ${t0.state === 'done' ? 'done' : t0.state}` : 'Files you send and receive show up here'; }
-    if (!box) return;
-    if (!S.transfers.length) { box.innerHTML = '<div class="empty">Files you send and receive show up here.<br>Drop files on this window to send them.</div>'; return; }
-    const sig = S.transfers.map(t => t.id + t.state).join();
-    if (box.dataset.sig !== sig) {
-      box.dataset.sig = sig;
-      box.innerHTML = S.transfers.map((t, i) => `<div class="li enter" style="--i:${Math.min(i, 8)}" data-t="${t.id}"><span class="fi ${t.state === 'failed' ? 'bad' : t.state === 'waiting' ? 'muted' : ''}">${svg(t.to_phone ? 'up' : 'down')}</span><div><b>${esc(t.name)}</b><small data-note></small><i class="bar"><i data-bar></i></i></div>${t.state === 'waiting' ? '<button class="btn sm" data-rm>Remove</button>' : t.state === 'done' && t.has_path ? '<button class="btn sm" data-open>Open</button>' : ''}</div>`).join('');
-    }
-    for (const t of S.transfers) {
-      const row = box.querySelector(`[data-t="${t.id}"]`); if (!row) continue; const way = t.to_phone ? 'to phone' : 'from phone';
-      const pct = t.state === 'active' && t.size > 0 ? Math.min(100, t.done / t.size * 100) : t.state === 'done' ? 100 : 0;
-      row.querySelector('[data-note]').textContent = t.state === 'active' ? `${t.sdone} of ${t.ssize}, ${way}` : { waiting: 'Waiting for the phone', failed: 'Failed', done: `${t.ssize}, ${way}` }[t.state] || way;
-      const bar = row.querySelector('[data-bar]'); bar.style.width = pct + '%'; bar.classList.toggle('live', t.state === 'active');
-    }
-  },
+  transfers() { Desk.transfers(); },
   update() {
     const u = S.update; if (!$('#ver-line')) return;
     $('#ver-name').textContent = `SyncPad ${S.version}`; $('#ver-line').textContent = u.text || ''; $('#set-sub').textContent = `SyncPad ${S.version} · ${u.text || ''}`;
@@ -832,8 +809,7 @@ const R = {
     if (map) { Arr.render(); if (cur === 'laptops' && !Arr.drag) Arr.fit(!Arr.shown); Arr.shown = cur === 'laptops'; } else Arr.shown = false;
     const ctl = P.find(p => p.status === 'control');
     $('#pill').classList.toggle('show', !!ctl); if (ctl) $('#pilltext').textContent = `Using ${ctl.name}`;
-    const first = P[0];
-    if ($('#h-lname')) { $('#h-lname').textContent = first ? first.name : 'Not set up'; $('#h-lstate').textContent = first ? (STATUS[first.status] || first.status) + (P.length > 1 ? ` · +${P.length - 1} more` : '') : 'Use another laptop from this one'; }
+    Desk.render();
   },
   phone(d) {
     S.phone = d; S.picked.clear(); const box = $('#plist'); if (!box) return;
@@ -868,7 +844,7 @@ function peerCard(el, p, edge) {
 /* ================================================================ wiring the pages */
 function wire() {
   // overview
-  $('#h-drop').addEventListener('click', () => api('choose_files'));
+  Desk.wire();
   $('#h-event').addEventListener('click', () => api('event_click'));
   $$('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
   // phones
@@ -915,14 +891,6 @@ function wire() {
     const s = await api('set_setting', key, val); if (s) { S.settings = s; R.settings(); } }));
   $('#ver-btn').addEventListener('click', () => api('version_click'));
   $('#speed-btn').addEventListener('click', () => api('speed_test'));
-
-  // drag and drop from Explorer: Python receives the paths; the page says where they landed
-  let over = null;
-  const target = e => e.target.closest && e.target.closest('[data-drop]');
-  document.addEventListener('dragover', e => { e.preventDefault(); const t = target(e); const zone = t ? t.dataset.drop : cur === 'files' ? 'send' : 'send';
-    if (t !== over) { over?.classList.remove('over'); over = t; t?.classList.add('over'); api('set_drop_target', zone); } });
-  document.addEventListener('dragleave', e => { if (!e.relatedTarget) { over?.classList.remove('over'); over = null; } });
-  document.addEventListener('drop', e => { e.preventDefault(); over?.classList.remove('over'); over = null; });
 
   // window controls
   $('#wmin').addEventListener('click', () => api('minimize'));

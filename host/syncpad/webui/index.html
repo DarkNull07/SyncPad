@@ -15,6 +15,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <link rel="stylesheet" href="mirror.css">
 <link rel="stylesheet" href="phones2.css">
 <link rel="stylesheet" href="clips.css">
+<link rel="stylesheet" href="desk.css">
 </head>
 <body>
 <div class="win" id="win">
@@ -32,6 +33,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  <main class="stage" id="stage"></main>
  <div class="pill" id="pill" role="status"><span class="pd"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/></svg></span><span id="pilltext">Controlling</span><kbd>Scroll Lock</kbd><button class="btn sm primary" id="pillrel">Return</button></div>
  <div class="toasts" id="toasts" aria-live="polite"></div>
+ <div class="dock" id="dock" aria-hidden="true"></div>
  <div class="scrim" id="scrim"></div>
  <div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Search SyncPad"><div class="palbox">
   <div class="palin"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="palin" type="text" role="combobox" aria-expanded="true" aria-controls="pallist" aria-autocomplete="list" aria-label="Search pages, devices and settings" placeholder="Search pages, devices and settings" autocomplete="off" spellcheck="false"></div>
@@ -45,13 +47,9 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <!-- ================= pages (one <template> per section id; sections without one get a "soon" page) -->
 <template id="p-home">
  <header class="ph"><h1 id="h-title">SyncPad</h1><p class="sub" id="h-sub"></p></header>
- <div class="grid">
-  <div class="card hero" id="h-hero"><div class="pulse" id="h-pulse"></div><div class="grow"><div class="k">Phone</div><div class="v" id="h-phone">No phone yet</div><div class="m" id="h-via"></div></div><button class="btn" id="h-act">Pair a phone</button></div>
-  <button class="card tile" id="h-link" data-go="laptops"><div class="k">Laptops</div><div class="v" id="h-lname">Not set up</div><div class="m" id="h-lstate">Use another laptop from this one</div></button>
-  <button class="card tile" id="h-last" data-go="files"><div class="k">Last file</div><div class="v" id="h-fname">Nothing yet</div><div class="m" id="h-fmeta">Files you send and receive show up here</div></button>
-  <button class="card drop" data-drop="send" id="h-drop"><svg class="dropic" viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><div class="v">Drop files here</div><div class="m" id="h-dropm">or click to choose · sends to your phone</div></button>
- </div>
+ <div class="desk" id="desk"></div>
  <button class="event" id="h-event" hidden></button>
+ <div class="recent" id="h-recwrap"><div class="rhead"><span class="k">Recent files</span><button class="lnk" id="h-all" data-go="files" hidden>See all</button></div><div class="list" id="h-recent"></div></div>
 </template>
 
 <template id="p-phones">
@@ -165,6 +163,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <script src="mirror.js"></script>
 <script src="phones2.js"></script>
 <script src="clips.js"></script>
+<script src="desk.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

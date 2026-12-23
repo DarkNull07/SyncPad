@@ -560,3 +560,15 @@ there (its visible tab, found with IShellWindows), else the Desktop. Progress sh
   away after 2 minutes or when control returns first.
 - Each side checks its own "files" permission for the other: `false` refuses, `"ask"` and `true`
   allow a drag (letting go is the person's answer).
+
+
+**Sending without a drag** (capability `resume`). The offer also says `"inbox":true`: the files go to the folder
+for received files, after the "files" permission or its person allows them. A file may carry `"dir":"Trip/day 1"`;
+each name in it is made safe and the top folder is always a new one. The receiver ends with
+`L_DRAG {"id","ended":"ok"|"no"|"stopped"|"failed"}`; the sender stops with `{"id","cancel":true}`.
+
+**Going on after a break** (capability `resume`). The receiver asks with
+`L_CLIP_GET {"id","fmt":"files","run":"6 hex","from":{"0":bytes it has, ...}}`, naming only unfinished files. M_DATA and
+`end` then carry the run id instead of the offer id, all on one stream, so a file is always a beginning without holes.
+When the connection comes back within 2 minutes it asks again with a new run id; data of older runs is dropped. A file
+that changed since its first part went is refused. `{"id","fmt":"files","stop":true}` ends it.

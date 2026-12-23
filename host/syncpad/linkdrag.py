@@ -16,6 +16,10 @@ Both ways work:
           low-level mouse hook while the ghost is up.
 
 L_DRAG JSON: {"id","files":[{"name","size"}],"size","count"} | {"id","drop":true} | {"id","cancel":true}
+
+send() is the same without a drag: the window's "Send files". The offer then says "inbox": true, and the
+files go to the other laptop's folder for received files; a file may name its folders ("dir"). That laptop
+answers {"id","ended": "ok" | "no" | "failed"}. Laptops without the "resume" capability get a drag that was let go.
 """
 import json
 import os
@@ -23,10 +27,32 @@ import threading
 import time
 from pathlib import Path
 
+from .linkclip import MAX_FILES, RESUME, Cancelled
 from .wire import L_DRAG
 
 FRESH = 1.5            # a file list seen on a strip this recently still goes along with a crossing
 GHOST_WAIT = 120.0     # an undropped ghost goes away after this long
+ANSWER_WAIT = 90.0     # nobody answered "may these files come in?"
+
+
+def spread(paths) -> tuple:
+    """Files and folders as (files, for each the folders it goes in)."""
+    files, dirs = [], []
+    for p in map(os.path.abspath, paths):
+        if os.path.isfile(p):
+            files.append(p)
+            dirs.append("")
+        elif os.path.isdir(p):
+            base = os.path.dirname(p.rstrip("\\/"))
+            for folder, subs, names in os.walk(p):
+                # A junction could lead out of the folder, or round in circles.
+                subs[:] = [d for d in subs if not os.path.islink(os.path.join(folder, d)) and not os.path.isjunction(os.path.join(folder, d))]
+                for n in names:
+                    files.append(os.path.join(folder, n))
+                    dirs.append(os.path.relpath(folder, base).replace("\\", "/"))
+                if len(files) > MAX_FILES:
+                    raise ValueError(f"More than {MAX_FILES} files. Zip the folder first")
+    return files, dirs
 
 
 def human_size(n: int) -> str:
@@ -93,6 +119,7 @@ class DragManager:
         self.over = None            # (files, time) of an Explorer drag on our edge strip, here
         self.out = None             # (peer, offer id): our drag went across
         self.inc = None             # {peer, id, offer, dropped, t}: a drag that came here
+        self.inbox = {}             # (peer, offer id) -> Transfer coming in from send() over there
         self.on_event = lambda s: None
         self._stop = threading.Event()
         self._came = threading.Event()      # self.inc was set, or stop()
@@ -185,6 +212,103 @@ class DragManager:
     def _send(self, peer, m):
         self.link.send_to(peer, bytes([L_DRAG]) + json.dumps(m).encode(), bulk=False)
 
+    # ---- sending without a drag
+    def send(self, peer, paths):
+        """Files and folders to that laptop's folder for received files. The Transfer; ValueError says why not."""
+        from .server import Transfer
+        clip = getattr(self.link, "clip", None)
+        if clip is None or not self.link.config.settings.get("link_files", True):
+            raise ValueError("Sending files is off, under Laptops")
+        if peer not in self.link.connected_peers():
+            raise ValueError("That laptop is not connected")
+        new = "resume" in self.link.caps_of(peer)
+        files, dirs = spread(paths)
+        if not files:
+            raise ValueError("There is nothing in it to send")
+        if not new and (any(dirs) or len(files) > 200):
+            raise ValueError("Update SyncPad on the other laptop to send folders")
+        oid, offer = clip.register_files(files, dirs, kind="send")
+        name = os.path.basename(os.path.abspath(paths[0])) if len(paths) == 1 else f"{len(paths)} items" if any(dirs) else f"{len(files)} files"
+        t = Transfer(name, offer["size"], True, "waiting")
+        t.peer, t.count = peer, len(files)
+        clip.sending[(peer, oid)] = t
+        self.link.server.transfers.appendleft(t)
+        self._send(peer, {"id": oid, "files": offer["files"], "size": offer["size"], "count": len(files), "inbox": True})
+        if not new:
+            self._send(peer, {"id": oid, "drop": True})
+        threading.Thread(target=self._see_off, args=(peer, oid, t), daemon=True, name="syncpad-link-seeoff").start()
+        return t
+
+    def _see_off(self, peer, oid, t):
+        """Until the transfer is over, however it ends."""
+        clip, began, gone = self.link.clip, time.monotonic(), None
+        while t.state in ("waiting", "active"):
+            if self._stop.wait(0.25):
+                break
+            now = time.monotonic()
+            gone = (gone or now) if peer not in self.link.connected_peers() else None
+            t.stalled = gone is not None
+            if t.cancelled:
+                t.state, t.note = "failed", "Cancelled"
+                self._send(peer, {"id": oid, "cancel": True})
+            elif gone and now - gone > RESUME + 10 or t.state == "waiting" and now - began > ANSWER_WAIT:
+                t.state, t.note = "failed", "Connection lost" if gone else "Nobody answered"
+        t.stalled = False
+        clip.sending.pop((peer, oid), None)
+        clip.forget_offer(oid)
+        with clip._lock:
+            clip._runs.pop((peer, oid), None)
+
+    def _ended(self, peer, oid, how):
+        t = self.link.clip.sending.get((peer, oid)) if getattr(self.link, "clip", None) else None
+        if t is None or t.state not in ("waiting", "active"):
+            return
+        if how == "ok":
+            t.done, t.state = t.size, "done"
+        else:
+            t.note, t.state = {"no": "Declined", "stopped": "Stopped there"}.get(how, "Not saved there"), "failed"
+
+    def _inbox(self, peer, offer):
+        """Files another laptop sends from its window: into the folder for received files."""
+        from .server import Transfer, safe_name
+        clip, oid, files = self.link.clip, offer["id"], offer["files"]
+        if self.link.config.host_perms(peer).get("files") is not True and not clip.on_ask(peer.hex(), offer):
+            self._send(peer, {"id": oid, "ended": "no"})
+            return
+        tops = {str(f.get("dir", "")).split("/")[0] or f["name"] for f in files}
+        t = Transfer(safe_name(tops.pop()) if len(tops) == 1 else f"{len(files)} files", offer["size"], False, "active")
+        t.peer, t.count = peer, len(files)
+        with self._lock:
+            self.inbox[(peer, oid)] = t
+        self.link.server.transfers.appendleft(t)
+
+        def progress(done, total):
+            t.done = done
+        how = "failed"
+        try:
+            folder = self.link.server.save_dir()
+            paths = clip.fetch(peer, oid, folder=folder, clipboard=False, on_progress=progress, cancelled=lambda: t.cancelled)
+            if paths:
+                t.done, how = t.size, "ok"
+                t.path = paths[0] if len(paths) == 1 and not files[0].get("dir") else self._top(folder, paths)
+        except Cancelled:
+            how, t.note = "stopped", "Cancelled"
+        except (OSError, ValueError, TypeError):
+            pass
+        with self._lock:
+            self.inbox.pop((peer, oid), None)
+        t.state = "done" if how == "ok" else "failed"
+        self._send(peer, {"id": oid, "ended": how})
+        if how == "ok":
+            self.on_event(f"Received {t.name}")
+
+    @staticmethod
+    def _top(folder, paths):
+        """What to open afterwards: the one folder that came, else the folder it is all in."""
+        tops = {Path(p).relative_to(folder).parts[0] for p in paths}
+        one = folder / tops.pop() if len(tops) == 1 else folder
+        return one if one.is_dir() else folder
+
     # ---- a drag from the other laptop
     def on_message(self, peer, data):
         try:
@@ -194,17 +318,27 @@ class DragManager:
         if not isinstance(m, dict):
             return
         oid = str(m.get("id", ""))[:6]
+        if "ended" in m:
+            self._ended(peer, oid, str(m["ended"]))
+            return
+        if m.get("cancel") and (coming := self.inbox.get((peer, oid))) is not None:
+            coming.cancelled = True
+            return
         if isinstance(m.get("files"), list):
-            files = [{"name": str(f.get("name", "file"))[:255], "size": int(f.get("size", 0))}
-                     for f in m["files"][:200] if isinstance(f, dict)]
+            files = [{"name": str(f.get("name", "file"))[:255], "size": max(0, int(f.get("size", 0))), **({"dir": str(f["dir"])[:1000]} if f.get("dir") else {})}
+                     for f in m["files"][:MAX_FILES] if isinstance(f, dict)]
             if not files:
                 return
             clip = getattr(self.link, "clip", None)
             if clip is None or not self._allowed(peer):
+                if m.get("inbox"):
+                    self._send(peer, {"id": oid, "ended": "no"})
                 return
             offer = {"id": oid, "formats": ["files"], "files": files, "size": sum(f["size"] for f in files)}
-            with clip._lock:
-                clip._pending[(peer, oid)] = offer
+            clip.keep(peer, oid, offer)
+            if m.get("inbox"):
+                threading.Thread(target=self._inbox, args=(peer, offer), daemon=True, name="syncpad-link-inbox").start()
+                return
             with self._lock:
                 self.inc = {"peer": peer, "id": oid, "offer": offer, "dropped": False, "t": time.monotonic(),
                             "ours": self._we_control(peer)}

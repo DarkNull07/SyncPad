@@ -229,8 +229,8 @@ def trash(path):
 class _ZipOut(io.RawIOBase):
     """Turns a zip being written into data frames."""
 
-    def __init__(self, ch):
-        self.ch, self.buf, self.n = ch, bytearray(), 0
+    def __init__(self, ch, on_bytes=lambda n: None):
+        self.ch, self.buf, self.n, self.on_bytes = ch, bytearray(), 0, on_bytes
 
     def writable(self):
         return True
@@ -244,12 +244,44 @@ class _ZipOut(io.RawIOBase):
         while len(self.buf) >= CHUNK:
             self.ch.send(bytes([M_DATA]) + bytes(self.buf[:CHUNK]))
             del self.buf[:CHUNK]
+            self.on_bytes(CHUNK)
         return len(b)
 
     def finish(self):
         if self.buf:
             self.ch.send(bytes([M_DATA]) + bytes(self.buf))
+            self.on_bytes(len(self.buf))
             self.buf.clear()
+
+
+def zip_to(ch, p, on_bytes=lambda n: None) -> tuple:
+    """A folder as a zip, in data frames as it is made. (its size, files that could not be read)"""
+    p = str(p)
+    out = _ZipOut(ch, on_bytes)
+    base, skipped = os.path.dirname(p), 0
+    try:
+        # Lightly compressed, not stored: many unzip apps reject a streamed archive with stored entries.
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=1) as z:
+            for folder, dirs, files in os.walk(p):
+                # A junction could lead out of the folder, or round in circles.
+                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))
+                           and not os.path.isjunction(os.path.join(folder, d))]
+                if not files and not dirs:
+                    z.writestr(os.path.relpath(folder, base).replace("\\", "/") + "/", b"")
+                for n in files:
+                    full = os.path.join(folder, n)
+                    try:
+                        with open(full, "rb"):
+                            pass
+                    except OSError:
+                        skipped += 1          # in use or not ours; the rest is still wanted
+                        continue
+                    z.write(full, os.path.relpath(full, base))
+    except (OSError, ValueError) as e:
+        # The archive has started, so an error reply would land inside it.
+        raise WireError(str(e)) from None
+    out.finish()
+    return out.n, skipped
 
 
 class FsSession:
@@ -361,28 +393,5 @@ class FsSession:
         if os.path.dirname(p) == p:
             raise FsError("Choose a folder, not a whole drive")
         self.reply(t="go", name=os.path.basename(p) + ".zip", size=-1)
-        out = _ZipOut(self.ch)
-        base, skipped = os.path.dirname(p), 0
-        try:
-            # Lightly compressed, not stored: many unzip apps reject a streamed archive with stored entries.
-            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=1) as z:
-                for folder, dirs, files in os.walk(p):
-                    # A junction could lead out of the folder, or round in circles.
-                    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))
-                               and not os.path.isjunction(os.path.join(folder, d))]
-                    if not files and not dirs:
-                        z.writestr(os.path.relpath(folder, base).replace("\\", "/") + "/", b"")
-                    for n in files:
-                        full = os.path.join(folder, n)
-                        try:
-                            with open(full, "rb"):
-                                pass
-                        except OSError:
-                            skipped += 1          # in use or not ours; the rest is still wanted
-                            continue
-                        z.write(full, os.path.relpath(full, base))
-        except (OSError, ValueError) as e:
-            # The archive has started, so an error reply would land inside it.
-            raise WireError(str(e)) from None
-        out.finish()
-        self.reply(t="done", size=out.n, skipped=skipped)
+        n, skipped = zip_to(self.ch, p)
+        self.reply(t="done", size=n, skipped=skipped)
