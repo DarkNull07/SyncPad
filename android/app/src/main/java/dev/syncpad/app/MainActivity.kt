@@ -162,6 +162,18 @@ class MainActivity : FragmentActivity(), Shell {
         runCatching { screenAnswer.launch(ask) }.onFailure { hub.mirror.answered(RESULT_CANCELED, null) }
     }
 
+    private var soundAsked = 0L
+    private val soundAnswer = registerForActivityResult(ActivityResultContracts.RequestPermission()) { yes ->
+        hub.mirror.soundAnswered()
+        // Answered before anyone could: Android does not ask any more, and only its own page can change that.
+        if (!yes && android.os.SystemClock.elapsedRealtime() - soundAsked < 400) {
+            hub.notice = "In Permissions, Microphone, choose Allow only while using the app"
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        }
+    }
+
+    override fun askSound() { soundAsked = android.os.SystemClock.elapsedRealtime(); soundAnswer.launch(Manifest.permission.RECORD_AUDIO) }
+
     override fun installAddon() {
         if (!hub.addon.mayInstall) { hub.notice = "Allow SyncPad to install apps, then tap Get it again"; return allowInstalls() }
         hub.addon.install { why -> hub.notice = why ?: "SyncPad Control is installed. Now switch it on" }

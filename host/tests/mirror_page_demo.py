@@ -8,7 +8,9 @@ page sends is kept, and shown on the drawn phone. By hand or from a script:
 
     /do?state=ready|none|away|old|denied|stopped&why=locked&control=shell|addon|off|none
     /do?live=1  /do?turn=1  /do?still=1  /do?drop=1 (a gap)  /do?break=1 (a spoilt picture)  /do?bye=1  /do?clear=1
+    /do?sound=on|ask|denied|partial|error|old|app      what the phone says about its sound
     /log        what the page sent
+The sound is a tone the browser makes and posts to /tone. It goes the whole way, but is played with no volume.
 """
 import base64
 import ctypes
@@ -75,7 +77,9 @@ class Phone:
 
     def __init__(self, emit):
         self.emit = emit
-        self.state = {"state": "ready", "name": "Test phone", "via": "Wi-Fi", "why": "", "w": 0, "h": 0, "control": "", "ws": None}
+        self.state = {"state": "ready", "name": "Test phone", "via": "Wi-Fi", "why": "", "w": 0, "h": 0, "control": "", "ws": None,
+                      "sound": "off", "sound_set": {"on": False, "volume": 80, "mute": False}}
+        self.tone, self.sounding, self.lock = [], False, threading.Lock()
         self.size = self.TALL
         self.log, self.dots, self.text = [], [], ""
         self.still = self.skip = self.spoil = False
@@ -142,6 +146,7 @@ class Phone:
                 self.conn, self.sync, self.paused, self.sent = c, True, False, {}
                 threading.Thread(target=self._read, args=(c,), daemon=True).start()
                 threading.Thread(target=self._film, args=(c,), daemon=True).start()
+                threading.Thread(target=self._sing, args=(c,), daemon=True).start()
             except (OSError, KeyError, IndexError):
                 c.close()
 
@@ -184,6 +189,28 @@ class Phone:
             self.sync = True
         elif t == "pause":
             self.paused, self.sync = m["v"], True
+        elif t == "sound":
+            self.sounding = m["v"]
+            if m["v"] and self.state["sound"] not in ("app", "old"):
+                self.tell(sound="on" if self.state["sound"] == "on" else "ask")
+
+    def _sing(self, c):
+        """The tone in packets of 20 ms, for as long as the page wants it."""
+        n, first, at = 0, True, time.perf_counter()
+        try:
+            while self.conn is c:
+                if self.sounding and not self.paused and self.tone and self.state["sound"] == "on":
+                    n += 1
+                    d = struct.pack(">BBIBI", 0x15, int(first), n, 1, n * 20) + self.tone[n % len(self.tone)]
+                    with self.lock:
+                        c.sendall(self._frame(2, d))
+                    first = False
+                else:
+                    first = True
+                at = max(at + .02, time.perf_counter() - .1)
+                time.sleep(max(0, at - time.perf_counter()))
+        except OSError:
+            pass
 
     def draw(self, base, t):
         w, h = base.size
@@ -231,7 +258,8 @@ class Phone:
                     size = self.size
                     canvas, base = Canvas(*size), self._base(*size)
                     enc = video.Encoder(canvas, size[0], 60, 12_000_000)
-                    c.sendall(self._frame(1, json.dumps({"t": "geom", "w": size[0], "h": size[1]}).encode()))
+                    with self.lock:
+                        c.sendall(self._frame(1, json.dumps({"t": "geom", "w": size[0], "h": size[1]}).encode()))
                     self.sync = True
                 if self.paused or (self.still and not self.sync) or len(self.sent) > 8:
                     time.sleep(.01)
@@ -248,7 +276,8 @@ class Phone:
                 if self.spoil:
                     data, self.spoil = data[:40] + os.urandom(max(0, len(data) - 40)), False
                 self.sent[n] = time.perf_counter()
-                c.sendall(self._frame(2, video.HEAD.pack(video.KIND, 1 if is_key else 0, n, 0xFFFF, 0xFFFF, *size, 1) + data))
+                with self.lock:
+                    c.sendall(self._frame(2, video.HEAD.pack(video.KIND, 1 if is_key else 0, n, 0xFFFF, 0xFFFF, *size, 1) + data))
                 if now - said > 1:
                     said = now
                     self.emit("mirror_stats", {"ms": round(self.delay), "kbps": 9000})
@@ -264,6 +293,12 @@ class Phone:
 
 
 SHIM = """<script>
+{const c=AudioNode.prototype.connect;AudioNode.prototype.connect=function(t,...a){if(t instanceof AudioDestinationNode&&!this._off){const g=this.context.createGain();g.gain.value=0;g._off=true;c.call(g,t);c.call(this,g);return t}return c.call(this,t,...a)}}
+(async()=>{const o=[],e=new AudioEncoder({output:c=>{const d=new Uint8Array(c.byteLength);c.copyTo(d);o.push([...d])},error:console.error});
+ e.configure({codec:'opus',sampleRate:48000,numberOfChannels:2,bitrate:128000,opus:{frameDuration:20000}});
+ for(let k=0;k<100;k++){const d=new Float32Array(1920);for(let i=0;i<960;i++)d[i]=d[960+i]=.3*Math.sin(2*Math.PI*440*(k*960+i)/48000);
+  const a=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:960,numberOfChannels:2,timestamp:k*20000,data:d});e.encode(a);a.close()}
+ await e.flush();fetch('/tone',{method:'POST',body:JSON.stringify(o)})})();
 window.pywebview={api:new Proxy({},{get:(_,n)=>n==='then'?undefined:(...a)=>n==='init'?Promise.resolve({version:'demo',settings:{},
  status:{paired:true,connected:true,phone:'Test phone',via:'Wi-Fi',address:'127.0.0.1',port:0,away:'off'},devices:[],transfers:[],update:{},link:{peers:[],arrangement:[],options:{}},qr:''})
  :fetch('/api/'+n,{method:'POST',body:JSON.stringify(a)}).then(()=>null)})};
@@ -302,8 +337,14 @@ def serve(port=8791):
             self.wfile.write(body)
 
         def do_POST(self):
-            self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            phone.api(self.path.rsplit("/", 1)[-1])
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path == "/tone":
+                phone.tone = [bytes(d) for d in json.loads(body)]
+            elif self.path == "/api/mirror_sound":
+                phone.state["sound_set"].update(json.loads(body)[0])
+                phone.log.append({"t": "sound_set", **phone.state["sound_set"]})
+            else:
+                phone.api(self.path.rsplit("/", 1)[-1])
             self.reply(b"null")
 
         def do_GET(self):
@@ -353,6 +394,10 @@ def serve(port=8791):
                     phone.tell(state=q["state"], why=q.get("why", ""), ws=None)
                 if "live" in q:
                     phone.live()
+                if "sound" in q:
+                    phone.tell(sound=q["sound"])
+                if "locked" in q:
+                    phone.tell(locked=q["locked"] == "1")
                 if "turn" in q:
                     phone.size = phone.size[::-1]
                 if "still" in q:

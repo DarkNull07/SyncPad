@@ -101,6 +101,7 @@ class Session:
         self.clipsync = True
         self.cable = False
         self.mirror = False         # this phone's app can show its screen here
+        self.sound = None           # 1: it can send its sound too, 0: its Android cannot, None: its app is older
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -634,10 +635,10 @@ class Server:
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True))
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("sound"))
             elif kind == KIND_MIRROR:
                 ch.max_recv = wire.MAX_FRAME
-                ch.send(b'{"t":"welcome","mirror":1}')
+                ch.send(b'{"t":"welcome","mirror":1,"sound":1}')
                 self.mirror.serve(ch, device_id, model, addr)
             else:
                 if kind == KIND_FILE:
@@ -666,9 +667,10 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr, mirror=False):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False, sound=None):
         s = Session(self, ch, keys, device_id, model, addr)
         s.mirror = mirror
+        s.sound = int(sound) if sound in (0, 1) else None
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s

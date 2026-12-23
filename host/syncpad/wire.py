@@ -21,6 +21,8 @@ TAG = 16
 
 M_STATE, M_BUTTON, M_UPING, M_FRAME, M_ACK, M_DATA = 0x01, 0x02, 0x09, 0x10, 0x12, 0x20
 M_TOUCH, M_SCROLL = 0x13, 0x14                # laptop to phone, on KIND_MIRROR
+M_SOUND = 0x15                                # phone to laptop, on KIND_MIRROR
+MIRROR_SOUND = struct.Struct(">BBIBI")        # type, flags, number, codec, ms; then the data
 
 STATE = struct.Struct(">BIiiii")
 UDP_HEAD = struct.Struct(">IQ")

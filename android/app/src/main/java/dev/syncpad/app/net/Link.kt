@@ -79,6 +79,8 @@ class Link(
     @Volatile var onIps: (Laptop) -> Unit = {}
     /** Tells this phone from another of the same model, also after a reinstall, so pairing again replaces the old entry. */
     @Volatile var uid = ""
+    /** 1: this phone can send its sound with its screen. 0: its Android is too old for that. */
+    @Volatile var sound = 1
     /** Every laptop that answered discovery, paired or not; tells which can Link. */
     @Volatile var onBeacon: (Beacon) -> Unit = {}
     /** Whom the laptop is Linked with: (host id, state). */
@@ -245,7 +247,7 @@ class Link(
     private fun channel(r: Raw, to: Laptop): Pair<Channel, SessionKeys> {
         val keys = SessionKeys(Wire.unhex(to.key), r.clientNonce, r.hostNonce)
         val ch = Channel(r.socket, keys.c2s, keys.s2c)
-        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).toString().toByteArray())
+        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).put("sound", sound).toString().toByteArray())
         return ch to keys
     }
 

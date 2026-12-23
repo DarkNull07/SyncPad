@@ -83,6 +83,8 @@ interface Shell {
     fun allowInstalls() {}
     /** Shows Android's own question about sharing the screen. The answer goes to hub.mirror. */
     fun askScreen() {}
+    /** Shows Android's own question for hearing other apps. Ends in hub.mirror.soundAnswered. */
+    fun askSound() {}
     /** Gets the add-on app that lets the laptop control this phone. */
     fun installAddon() {}
     /** Opens the place where Android lets the person switch the add-on on. */
@@ -185,6 +187,11 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
         text = { Body("While the screen is shared, it can tap, type and open anything here, as if it held the phone. You can turn this off under More, Share screen.") },
         confirmButton = { TextButton({ hub.mirror.allowControl(true) }) { Text("Allow") } },
         dismissButton = { TextButton({ hub.mirror.allowControl(false) }) { Text("Not now", color = Dim) } })
+    if (hub.mirror.wantsSound) AlertDialog(onDismissRequest = { hub.mirror.allowSound(false) }, shape = R24,
+        title = { Text("Play this phone's sound on ${hub.laptopName}?") },
+        text = { Body(SoundWhy) },
+        confirmButton = { TextButton({ hub.mirror.allowSound(true) }) { Text("Allow") } },
+        dismissButton = { TextButton({ hub.mirror.allowSound(false) }) { Text("Not now", color = Dim) } })
     hub.pendingPair?.let { l ->
         AlertDialog(onDismissRequest = { hub.pendingPair = null }, shape = R24,
             title = { Text("Pair with ${l.name}?") },

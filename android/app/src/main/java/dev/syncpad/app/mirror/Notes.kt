@@ -18,6 +18,7 @@ object Notes {
     const val LIVE = 1
     const val ASK = 2
     const val CONTROL = 3
+    const val SOUND = 4
 
     private fun channel(ctx: Context, id: String, name: String, importance: Int) =
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(id, name, importance).apply { setShowBadge(false) })
@@ -58,6 +59,18 @@ object Notes {
         b.addAction(0, "Not now", answer(3, MirrorService.REFUSE))
         runCatching { NotificationManagerCompat.from(ctx).notify(CONTROL, b.build()) }
     }
+
+    /** The laptop would like to hear this phone. Opening SyncPad asks. */
+    @SuppressLint("MissingPermission")
+    fun sound(ctx: Context, laptop: String) {
+        channel(ctx, "asking", "Laptop asks to see the screen", NotificationManager.IMPORTANCE_HIGH)
+        val n = NotificationCompat.Builder(ctx, "asking").setSmallIcon(R.drawable.ic_note)
+            .setContentTitle("Play this phone's sound on $laptop?").setContentText("Tap to choose")
+            .setContentIntent(open(ctx)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build()
+        runCatching { NotificationManagerCompat.from(ctx).notify(SOUND, n) }
+    }
+
+    fun unsound(ctx: Context) { runCatching { NotificationManagerCompat.from(ctx).cancel(SOUND) } }
 
     fun uncontrol(ctx: Context) { runCatching { NotificationManagerCompat.from(ctx).cancel(CONTROL) } }
 

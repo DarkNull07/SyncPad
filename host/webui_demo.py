@@ -40,7 +40,7 @@ class StubConfig:
 
 
 class StubSession:
-    device_id, model, via, mirror, cable = b"\x01" * 16, "Pixel 8", "Wi-Fi", 1, False
+    device_id, model, via, mirror, sound, cable = b"\x01" * 16, "Pixel 8", "Wi-Fi", 1, 1, False
 
     def close(self):
         pass

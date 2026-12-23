@@ -82,7 +82,7 @@ class Screen(Phone):
 
     def __init__(self, home, rid, port, control="shell", w=1080, h=2400):
         super().__init__(home.link, port, kind=wire.KIND_MIRROR, key=home.key, device=home.id)
-        assert self.welcome == {"t": "welcome", "mirror": 1}
+        assert self.welcome == {"t": "welcome", "mirror": 1, "sound": 1}
         self.sock.settimeout(5)
         self.n, self.w, self.h = 0, w, h
         self.send(t="mirror", rid=rid, w=w, h=h, control=control)
@@ -111,13 +111,15 @@ def ack(n):
 
 
 class Home(Phone):
-    def __init__(self, srv, mirror=1):
-        self.link, self.has = srv.config.pair_link(srv.port), mirror
+    def __init__(self, srv, mirror=1, sound=None):
+        self.link, self.has, self.sound = srv.config.pair_link(srv.port), mirror, sound
         super().__init__(self.link, srv.port)
 
     def send(self, **m):
         if m["t"] == "hello" and self.has:
             m["mirror"] = self.has
+        if m["t"] == "hello" and self.sound is not None:
+            m["sound"] = self.sound
         super().send(**m)
 
     def told(self):
@@ -210,7 +212,7 @@ def test_both_directions(srv):
     assert "".join(p.next()["s"] for _ in range(3)) == "\U0001f600" * 9000
 
     stats = until(lambda: [d for k, d in srv.events if k == "mirror_stats" and d["kbps"] >= 0], 3)
-    assert set(stats[0]) == {"ms", "kbps"}
+    assert set(stats[0]) == {"ms", "kbps", "sound", "sound_left"}
     p.send(t="bye", why="locked")
     assert is_(srv, "stopped")["why"] == "locked"
     until(lambda: any(k == "mirror" and d["state"] == "stopped" for k, d in srv.events))
