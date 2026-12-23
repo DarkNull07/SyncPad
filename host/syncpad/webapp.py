@@ -455,7 +455,8 @@ class Api(PhonesApi, cliphist.PageApi):
 
     def link_copy_code(self, code):
         from . import winclip
-        return bool(winclip.set_text(str(code)[:20]))
+        code, clip = str(code)[:20], self._app.server.clip
+        return bool(clip.put(code, secret=True) if clip else winclip.set_text(code, True))
 
     def link_connect(self, peer_id):
         self._app.link.connect(str(peer_id))
