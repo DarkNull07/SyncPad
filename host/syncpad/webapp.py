@@ -330,7 +330,7 @@ class Api(PhonesApi, cliphist.PageApi):
     def copy_link(self):
         a = self._app
         from . import winclip
-        if winclip.set_text(a.config.pair_link(a.server.port)):
+        if winclip.set_text(a.config.pair_link(a.server.port), secret=True):
             if a.server.clip:
                 a.server.clip.seq = winclip.sequence()       # our own link must not be synced to the phone
             a.say("Link copied. Treat it like a password.")

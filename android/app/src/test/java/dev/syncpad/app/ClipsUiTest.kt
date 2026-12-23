@@ -130,6 +130,16 @@ class ClipsUiTest {
         save("clips_off")
     }
 
+    @Test fun theSearchOutlivesADropout() = FakeLaptop().use { pc ->
+        pc.knowsHist = true
+        open(pc)
+        pc.say(list(pc.asked("list"), five)); await("list") { has("Meeting moved") }
+        rule.onNodeWithContentDescription("Search the clipboard history").performTextInput("moved")
+        val q = pc.asked("list"); assertEquals("moved", q.getString("q")); pc.say(list(q, five.take(1)))
+        pc.control!!.close()
+        assertEquals("the box still says it, so the list has to follow", "moved", pc.asked("list").getString("q"))
+    }
+
     @Test fun anOlderLaptopIsNotAsked() = FakeLaptop().use { pc ->
         open(pc)
         await("words") { has("Update SyncPad on the laptop") }

@@ -91,7 +91,7 @@ over a different transport. Totals and `q` start at zero for every control conne
 | open | v URL, file or program |
 | sys | a: lock, sleep, monitor_off |
 | clip | s text; secret: true when the app it was copied in marked it as sensitive: it goes on the clipboard, marked so that nothing keeps it |
-| clipget | host answers with clip |
+| clipget | host answers with clip, `secret` true when it is marked like that on the laptop: the phone marks it too |
 | hist | clipboard history, only after `"hist":1` on both sides: see Clipboard history |
 | pad | gamepad: b bitmask, lx ly rx ry -1..1, lt rt 0..1 |
 | link | cable: true when this network is the USB cable (tethering) |
@@ -215,7 +215,7 @@ Phone to laptop:
 Laptop to phone:
 
 - `{"op":"list","on":true,"r","from","total","items":[{"id":16 hex,"k":"text"|"link"|"picture","s":first 240 characters,
-  "n":length,"src":device name,"st":"this"|"phone"|"laptop","ago":seconds,"pin":bool}]}`; a picture has `w` and `h` in
+  "n":length in UTF-16 units,"src":device name,"st":"this"|"phone"|"laptop","ago":seconds,"pin":bool}]}`; a picture has `w` and `h` in
   place of `s` and `n`. `{"op":"list","on":false}`: the owner turned the history off; the answer to everything then.
 - `{"op":"text","id","i","of","s","cut","put"}`: part `i` of `of`, 8,000 characters each, 100,000 in all (`cut`: there was
   more). `put` true: sent from the laptop's page, for the phone's clipboard; otherwise the answer to `get`.
@@ -299,12 +299,13 @@ Phone to laptop: `{"t":"p2p","a":"answer","b","ok","always"}`, `{"a":"cancel","i
 
 On a file channel, any number of these one after the other. The laptop answers `{"t":"err","s"}` when it refuses:
 
-- `{"t":"p2p","a":"send","key","to":h,"files":[{"name","size"}]}` or `{"a":"clip","key","to","s"}`, answer `{"t":"ok","ids"}`. The
+- `{"t":"p2p","a":"send","key","to":h,"files":[{"name","size"}]}` or `{"a":"clip","key","to","s","secret"}`, answer `{"t":"ok","ids"}`. The
   same `key` again gives the same ids. The other phone is asked from here on.
 - `{"a":"put","id"}`, answer `{"t":"go","at","full"}`: data frames `20 | bytes` from byte `at` on, then `{}` if the size was -1,
   then the laptop says `{"t":"done"}`. With `full` nothing is left to send.
 - `{"a":"get","id","at"}` once accepted, answer `{"t":"go","name","size","at"}`, data frames, `{"t":"done","size"}`, then the phone
-  says `{"t":"saved"}`. An empty data frame only keeps the line open. Text is answered with `{"t":"text","s"}`.
+  says `{"t":"saved"}`. An empty data frame only keeps the line open. Text is answered with `{"t":"text","s"}`,
+  and `secret` true when its app marked it as sensitive: the receiving phone marks it too.
 
 After a dropout either side opens a new channel and goes on at `at`; the newest channel for a file is the one that counts. A
 sender that stays away for 2 minutes in the middle of a file has failed. Bounds: 50 files a time, 200 waiting in all, 200,000

@@ -781,3 +781,111 @@ def test_searching_a_full_history_is_quick(h):
     assert len(h.find("199 ipsum")) == 1
     assert time.perf_counter() - t < 1.5
     assert len(json.dumps(h.state())) < 200_000
+
+
+# ======================================================================== found when it was joined with the rest
+def test_what_was_on_its_way_does_not_come_back_after_clear(h):
+    """A linked laptop's picture takes a while to arrive. Clear, or off and on again, in the meantime: it stays out."""
+    go, asked = threading.Event(), threading.Event()
+
+    class Clip:
+        def fetch_blob(self, *a):
+            asked.set()
+            go.wait(5)
+            return png()
+    for forget in (h.clear, lambda: (h.set_on(False), h.set_on(True))):
+        go.clear(), asked.clear()
+        h.from_laptop(Clip(), b"\x02" * 8, "aa", {"formats": ["image"], "sizes": {"image": 900}})
+        assert asked.wait(3)
+        forget()
+        go.set()
+        assert wait(lambda: not h._far_busy)
+        assert texts(h) == []
+    h._take(lambda: (h.clear(), h._text("read before, added after", cliphist.THIS)))
+    assert texts(h) == []
+    h.copied("a new one")
+    assert texts(h) == ["a new one"]
+
+
+def test_clear_removes_what_another_program_has_open(h):
+    h.set_keep(True)
+    h.copied("hello")
+    h.board.picture = ("png", png())
+    h.looked()
+    h.flush()
+    h._save()
+    files = sorted(h.folder.iterdir())
+    assert len(files) == 2
+    f = open(files[0], "rb")                    # Windows: cannot be deleted now
+    threading.Timer(0.3, f.close).start()
+    h.clear(pinned=True)
+    assert not h.folder.exists() and h.saved
+
+
+def test_closing_waits_for_a_save_that_runs(h, monkeypatch):
+    h.set_keep(True)
+    h.copied("last words")
+    h.flush()
+    slow, inside, write = threading.Event(), threading.Event(), h._write
+    monkeypatch.setattr(h, "_write", lambda *a: (inside.set(), slow.wait(3), write(*a)))
+    threading.Thread(target=h._save, daemon=True).start()
+    assert inside.wait(3)
+    threading.Timer(0.3, slow.set).start()
+    h.close()
+    assert [e.text for e in History(h.config, board=None)._read()] == ["last words"]
+
+
+def test_a_promise_that_came_while_the_worker_was_busy_is_not_read(h, monkeypatch):
+    h.looked()
+    h.flush()
+    assert h.board.reads == 1
+    monkeypatch.setattr(h, "_linked", iter([False, True, True]).__next__)       # the other laptop's copy came right after
+    h.looked()
+    h.flush()
+    assert h.board.reads == 1
+
+
+def test_sizes_that_are_no_table_are_ignored(h):
+    h.from_laptop(None, b"\x02" * 8, "aa", {"formats": ["image"], "sizes": [1]})
+    assert texts(h) == []
+
+
+def test_lengths_for_the_phone_are_as_android_counts(srv):
+    """An emoji is two there. Counted as one, a cut text looked whole and was copied cut."""
+    p = NewPhone(srv.config.pair_link(), srv.port)
+    s = "\U0001F600" * 200
+    srv.hist.copied(s)
+    srv.hist.flush()
+    i = p.ask(op="list")["items"][0]
+    assert i["n"] == 400
+    big = "\U0001F600" * 60_000                  # more than Android takes, in fewer characters than the limit
+    srv.hist.copied(big)
+    srv.hist.flush()
+    eid = srv.hist.entries[0].id
+    p.send(t="hist", op="get", id=eid)
+    got, m = "", {"i": 0, "of": 2}
+    while m["i"] < m["of"] - 1:
+        if (new := p.hist())["op"] == "text":
+            m, got = new, got + new["s"]
+    assert m["cut"] and cliphist.units(got) == cliphist.PHONE_CHARS and big.startswith(got)
+    assert not srv.hist.send(eid, p.id.hex())[0]
+
+
+def test_a_secret_of_the_laptop_stays_one_on_the_phone(srv, monkeypatch):
+    """The phone may fetch it by hand, but must know, or it comes back as an ordinary copy."""
+    p = NewPhone(srv.config.pair_link(), srv.port)
+    srv.clip = type("W", (), {"put": lambda *a: None})()
+    now = ["hunter2", True]
+    monkeypatch.setattr(winclip, "get_text", lambda skip_secrets=False: None if skip_secrets and now[1] else now[0])
+
+    def fetch():
+        p.send(t="clipget")
+        while (m := p.recv())["t"] != "clip":
+            pass
+        return m
+    try:
+        assert fetch() == {"t": "clip", "s": "hunter2", "asked": True, "secret": True}
+        now[:] = ["hello", False]
+        assert fetch() == {"t": "clip", "s": "hello", "asked": True}
+    finally:
+        srv.clip = None

@@ -235,7 +235,8 @@ class Session:
         elif t == "clip":
             self.server.put_clip(str(m.get("s", "")), self, m.get("secret") is True)
         elif t == "clipget":
-            self.send(t="clip", s=self.server.get_clip() or "", asked=True)
+            s, secret = self.server.get_clip()
+            self.send(t="clip", s=s, asked=True, **({"secret": True} if secret else {}))
         elif t == "hist":
             self.server.hist.told(self, m)
         elif t == "open":
@@ -1132,7 +1133,9 @@ class Server:
             self.clip.put(s, secret)
 
     def get_clip(self):
-        return (winclip.get_text() or "")[:15000] if self.clip else ""
+        """(text, whether whoever copied it asked that nothing keeps it)."""
+        s = (winclip.get_text() or "")[:15000] if self.clip else ""
+        return s, bool(s) and winclip.get_text(skip_secrets=True) is None
 
     def open(self, value, session=None):
         value = value.strip()

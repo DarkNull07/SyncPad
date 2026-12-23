@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class P2p(private val ctx: Context, private val hub: Hub) {
     /** One line in the list. */
-    class Row(item: Item, val src: Uri? = null, val text: String? = null, val to: Other? = null) {
+    class Row(item: Item, val src: Uri? = null, val text: String? = null, val to: Other? = null, val secret: Boolean = false) {
         var item by mutableStateOf(item)
         var moved by mutableStateOf(0L)
         var uri by mutableStateOf<Uri?>(null)       // received, and can be opened
@@ -55,6 +55,9 @@ class P2p(private val ctx: Context, private val hub: Hub) {
     var pending by mutableStateOf<Pending?>(null)
     /** The laptop's window asks for this phone's clipboard for that phone. */
     var wantsClip by mutableStateOf<Other?>(null); private set
+    /** Whom the files are for that are being picked right now. The page may be drawn anew, or the connection gone, before they are. */
+    var choosing: Other? = null
+    private var noted: String? = null                               // the question the notification was about
     private val later = mutableStateMapOf<String, Boolean>()        // questions put off or already answered
 
     private val main = Handler(Looper.getMainLooper())
@@ -106,18 +109,18 @@ class P2p(private val ctx: Context, private val hub: Hub) {
     }
 
     /** The connection came or went. */
-    fun linked(online: Boolean) { if (!online) { others = null; wantsClip = null } }
+    fun linked(online: Boolean) { if (!online) { others = null; if (wantsClip != null) { wantsClip = null; resumed() } } }
 
     /** SyncPad is in front: the dialog asks now. */
-    fun resumed() = P2pNotes.unask(ctx)
+    fun resumed() { noted = null; P2pNotes.unask(ctx) }
 
     /** Another laptop is in use now. It knows nothing of these. */
     fun moved() {
         if (laptop == hub.current && laptop != null) return
         rows.forEach { halt(it) }
         rows.clear(); later.clear(); done.clear()
-        others = null; on = true; wantsClip = null
-        P2pNotes.unask(ctx)
+        others = null; on = true; wantsClip = null; choosing = null
+        resumed()
         laptop = hub.current
     }
 
@@ -147,7 +150,8 @@ class P2p(private val ctx: Context, private val hub: Hub) {
 
     private fun ask() {
         val q = question
-        if (q == null) P2pNotes.unask(ctx) else if (!hub.inFront) P2pNotes.ask(ctx, title(q))
+        if (q == null) { if (noted != null) resumed() }
+        else if (!hub.inFront && noted != q.batch) { noted = q.batch; P2pNotes.ask(ctx, title(q)) }        // once, not with every bit of progress
     }
 
     fun title(q: Question) = when {
@@ -183,22 +187,30 @@ class P2p(private val ctx: Context, private val hub: Hub) {
         val to = others?.firstOrNull { it.handle == old.to?.handle } ?: others?.firstOrNull { it.name == old.item.who }
         if (to == null) { hub.notice = "${old.item.who} is not in the list any more"; return }
         rows.removeAll(list.filter { it.item.over })
-        if (old.text != null) sendText(to, old.text) else send(to, list.mapNotNull { it.src })
+        if (old.text != null) sendText(to, old.text, old.secret) else send(to, list.mapNotNull { it.src })
     }
 
     fun sendClip(to: Other) {
-        val s = hub.clipNow()
+        val s = hub.clipNow(); val secret = hub.clipSecret
         wantsClip = null
         if (s.isEmpty()) { hub.notice = "Nothing to send: the clipboard has no text"; return }
-        sendText(to, s)
+        sendText(to, s, secret)
     }
 
-    fun sendText(to: Other, s: String) {
+    fun sendText(to: Other, s: String, secret: Boolean = false) {
         if (s.length > P2pWire.MAX_TEXT) { hub.notice = "That is too much text. Send it as a file"; return }
-        val r = Row(Item("", "", out = true, clip = true, name = "", size = s.length.toLong(), who = to.name), text = s, to = to)
+        val r = Row(Item("", "", out = true, clip = true, name = "", size = s.length.toLong(), who = to.name), text = s, to = to, secret = secret)
         rows.add(0, r)
         val key = UUID.randomUUID().toString().take(32)
-        announce(listOf(r)) { P2pWire.clip(key, to.handle, s) }
+        announce(listOf(r)) { P2pWire.clip(key, to.handle, s, secret) }
+    }
+
+    /** What was picked: to the phone it was picked for, or, when that is not known any more, the page asks. */
+    fun chosen(uris: List<Uri>) {
+        val to = choosing
+        choosing = null
+        if (uris.isEmpty()) return
+        if (to != null) send(to, uris) else pending = Pending(uris, null)
     }
 
     fun send(to: Other, uris: List<Uri>) {
@@ -277,7 +289,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
         if (r.working || r.stop) return
         r.working = true; r.moved = 0
         val host = laptop
-        job(down) {
+        job(if (r.item.clip) talk else down) {                      // text does not wait behind a big file
             val i = r.item
             val result = runCatching { if (i.clip) pullText(r, host) else pull(r, host) }
             main.post {
@@ -393,8 +405,9 @@ class P2p(private val ctx: Context, private val hub: Hub) {
     private fun pullText(r: Row, host: String?) = keepTrying({ r.stop }) {
         onLine(r, host) { ch ->
             ch.send(P2pWire.get(r.item.id, 0).toString().toByteArray())
-            val s = json(ch.recv()).optString("s").take(P2pWire.MAX_TEXT)
-            main.post { if (host == laptop) { hub.clipFromPhone(s); hub.notice = "Copied from ${r.item.who}" } }
+            val m = json(ch.recv())
+            val s = m.optString("s").take(P2pWire.MAX_TEXT)
+            main.post { if (host == laptop) { hub.clipFromPhone(s, m.optBoolean("secret")); hub.notice = "Copied from ${r.item.who}" } }
             null
         }
     }

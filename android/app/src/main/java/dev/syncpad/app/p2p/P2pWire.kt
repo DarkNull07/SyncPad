@@ -83,7 +83,8 @@ object P2pWire {
     fun send(key: String, to: String, files: List<Pair<String, Long>>): JSONObject = JSONObject().put("t", "p2p").put("a", "send").put("key", key).put("to", to)
         .put("files", JSONArray().apply { files.forEach { (n, s) -> put(JSONObject().put("name", n).put("size", s)) } })
 
-    fun clip(key: String, to: String, text: String): JSONObject = JSONObject().put("t", "p2p").put("a", "clip").put("key", key).put("to", to).put("s", text)
+    fun clip(key: String, to: String, text: String, secret: Boolean = false): JSONObject = JSONObject().put("t", "p2p").put("a", "clip").put("key", key).put("to", to).put("s", text)
+        .apply { if (secret) put("secret", true) }
     fun put(id: String): JSONObject = JSONObject().put("t", "p2p").put("a", "put").put("id", id)
     fun get(id: String, at: Long): JSONObject = JSONObject().put("t", "p2p").put("a", "get").put("id", id).put("at", at)
     fun saved(id: String): JSONObject = JSONObject().put("t", "p2p").put("a", "saved").put("id", id)
