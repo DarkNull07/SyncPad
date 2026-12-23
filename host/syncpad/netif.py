@@ -344,8 +344,11 @@ def run_elevated(params: str) -> int:
 
 # ---- keeping an eye on it
 class Watcher:
-    """The adapters now, looked at again every couple of seconds and at once when an address changes.
+    """The adapters now, looked at again at once when Windows says that an address or an adapter changed, and
+    every couple of seconds for a while after that or while somebody looks at the cable's state (look()).
     source: () -> [Adapter]; the tests give their own."""
+
+    QUIET = 30.0                             # seconds between looks when nothing is going on
 
     def __init__(self, source=None, every=2.0):
         self.source, self.every = source, every
@@ -357,24 +360,59 @@ class Watcher:
         self.on_tick = lambda: None
         self._wake = threading.Event()
         self._run = False
+        self._keen = 0.0                     # until then (monotonic) every couple of seconds
+        self._page = 0.0                     # until then somebody looks at the page
+        self._ask_peer = 0.0                 # when to ask for peer_seen again
+        self._cb = self._handle = None
 
     def start(self):
         if not self._run:
             self._run = True
+            self._keen = time.monotonic() + 30
             threading.Thread(target=self._loop, daemon=True, name="syncpad-net").start()
             if self.source is None:
                 threading.Thread(target=self._listen, daemon=True, name="syncpad-net-change").start()
+                self._listen_adapters()
         return self
 
     def stop(self):
         self._run = False
+        self._wake.set()
+        h, self._handle = self._handle, None
+        if h:
+            ctypes.WinDLL("iphlpapi").CancelMibChangeNotify2(h)
+
+    def look(self):
+        """Somebody wants to know: quick looks for the next seconds."""
+        now = time.monotonic()
+        slow, self._keen, self._page = self._keen < now, max(self._keen, now + 10), now + 10
+        if slow:
+            self._wake.set()                 # the first of them now
+
+    def _listen_adapters(self):
+        """A cable that is in but has no address yet: Windows calls when an adapter comes, goes or changes."""
+        def changed(ctx, row, kind):
+            self._news()
+        try:
+            lib = ctypes.WinDLL("iphlpapi")
+            kind = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)
+            lib.NotifyIpInterfaceChange.argtypes = (ctypes.c_ushort, kind, ctypes.c_void_p, ctypes.c_ubyte, ctypes.POINTER(wintypes.HANDLE))
+            lib.CancelMibChangeNotify2.argtypes = (wintypes.HANDLE,)
+            self._cb, h = kind(changed), wintypes.HANDLE()
+            if lib.NotifyIpInterfaceChange(socket.AF_INET, self._cb, None, 0, ctypes.byref(h)) == 0:
+                self._handle = h
+        except (OSError, AttributeError):
+            pass
+
+    def _news(self):
+        self._keen = max(self._keen, time.monotonic() + 10)     # the rest of it follows in a moment
         self._wake.set()
 
     def _listen(self):
         try:
             wait = ctypes.WinDLL("iphlpapi").NotifyAddrChange
             while self._run and wait(None, None) == 0:      # sleeps until an IPv4 address comes or goes
-                self._wake.set()
+                self._news()
                 time.sleep(0.05)
         except OSError:
             pass
@@ -386,7 +424,8 @@ class Watcher:
                 self.on_tick()
             except Exception:                               # the next look may go better
                 pass
-            self._wake.wait(self.every)
+            quick = self.source is not None or time.monotonic() < self._keen
+            self._wake.wait(self.every if quick else self.QUIET)
             self._wake.clear()
 
     def refresh(self):
@@ -395,13 +434,20 @@ class Watcher:
             if not new:                      # unplugged adapters are listed too: Windows did not answer
                 return False
             self.usb4 = has_usb4()
-            self.peer_seen = self.usb4 and not any(a.type == "usb4" and a.up for a in new) and usb4_peer()
         had, state = bool(self.cables()), lambda l: [(a.name, a.type, a.up, a.ipv4, a.gateway) for a in l if a.real]
         changed = state(new) != state(self.adapters)
+        if self.source is None:
+            # Most of a look's time goes into this question, and only the page shows the answer.
+            now = time.monotonic()
+            if not self.usb4 or any(a.type == "usb4" and a.up for a in new):
+                self.peer_seen = False
+            elif changed or now < self._page or now >= self._ask_peer:
+                self.peer_seen, self._ask_peer = usb4_peer(), now + 10
         self.adapters = new
         if self.cables() and not had:
             self.since = time.monotonic()
         if changed:
+            self._keen = time.monotonic() + 30
             self.on_change()
         return changed
 

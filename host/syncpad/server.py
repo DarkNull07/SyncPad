@@ -331,6 +331,7 @@ class Server:
         if self.clip:
             self.clip.on_other = self.hist.looked
         self._stop = False
+        self._came = threading.Event()       # a phone connected, or stop(): see watch_lock()
         self._socks = []
         self._cable_socks = {}               # our address on a direct cable -> its discovery socket
         self.remote = None                   # set by the app: reaching this laptop from other networks
@@ -349,11 +350,16 @@ class Server:
         """Tells phones when the laptop locks or unlocks, so they can offer to unlock it."""
         def loop():
             while not self._stop:
-                time.sleep(1)
+                if not self.all_sessions():
+                    self._came.wait()              # no phone to tell
+                    self._came.clear()
+                else:
+                    time.sleep(1)
                 if self.agent is None or not self.all_sessions():
                     continue
                 now = self.session_locked()
-                if now is None or not self._helper_there():
+                if now is None or all(getattr(s, "told_locked", False) == now for s in self.all_sessions()) \
+                        or not self._helper_there():
                     continue
                 for s in self.all_sessions():
                     if getattr(s, "told_locked", False) != now:      # also a phone that connects while it is locked
@@ -480,6 +486,7 @@ class Server:
 
     def stop(self):
         self._stop = True
+        self._came.set()
         if getattr(self, "link_backend", None):
             self.link_backend.stop()
         if self.link:
@@ -695,6 +702,7 @@ class Server:
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
+        self._came.set()
         for x in old:          # the phone moved to another transport
             x.close()
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,

@@ -107,6 +107,8 @@ u32.TranslateMessage.argtypes = (ctypes.POINTER(wintypes.MSG),)
 u32.PostThreadMessageW.argtypes = (wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 u32.SetTimer.argtypes = (wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p)
 u32.SetTimer.restype = ctypes.c_size_t
+u32.PeekMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT)
+u32.KillTimer.argtypes = (wintypes.HWND, ctypes.c_size_t)
 u32.GetAsyncKeyState.restype = ctypes.c_short
 u32.WindowFromPoint.argtypes = (wintypes.POINT,)
 u32.WindowFromPoint.restype = wintypes.HWND
@@ -297,6 +299,10 @@ class EdgeStrips:
         self._tid = None
         self._run = False
         self.target = None
+        self._at, self._moved = None, 0.0   # where the pointer was, and since when
+        self._down = False                  # the button, as _watch() saw it last
+        self._news = threading.Event()
+        self.wanted = lambda: True          # False: no laptop is there to drag to, so nothing is looked at
 
     def start(self, on_enter, on_leave, on_drop):
         self.target = _DropTarget(on_enter, on_leave, on_drop)
@@ -305,8 +311,35 @@ class EdgeStrips:
 
     def stop(self):
         self._run = False
+        self.wake()
         if self._tid:
             u32.PostThreadMessageW(self._tid, WM_APP_WAKE, 0, 0)
+
+    def wake(self):
+        """wanted() may say something else now."""
+        self._news.set()
+
+    def _watch(self):
+        """Looks at the button. The windows' thread, for which every turn costs much more, only hears of changes."""
+        told = 0.0
+        while self._run:
+            now, wanted = time.monotonic(), self.wanted()
+            vk = VK_RBUTTON if u32.GetSystemMetrics(SM_SWAPBUTTON) else VK_LBUTTON
+            down = wanted and bool(u32.GetAsyncKeyState(vk) & 0x8000)
+            if down != self._down or wanted and now - told > 5:         # the monitors, now and then
+                self._down, told = down, now
+                u32.PostThreadMessageW(self._tid, WM_APP_WAKE, 0, 0)
+            self._news.wait(self._pace(now) if wanted else 10)          # wake() says when that changes
+            self._news.clear()
+
+    def _pace(self, now):
+        """Seconds until the next look at the button: quick while the pointer moves, as it does in a drag."""
+        pt = wintypes.POINT()
+        u32.GetCursorPos(ctypes.byref(pt))
+        if (pt.x, pt.y) != self._at:
+            self._at, self._moved = (pt.x, pt.y), now
+        still = now - self._moved
+        return 0.033 if still < 1 else 0.1 if still < 5 else 0.25
 
     def _rects(self):
         if self._monitors is not None:
@@ -326,13 +359,14 @@ class EdgeStrips:
         u32.RegisterClassW(ctypes.byref(wc))
         wins, rects, shown = [], [], False
         last_layout = 0.0
-        u32.SetTimer(None, 0, 33, None)
         msg = wintypes.MSG()
+        u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)              # from here on this thread can be told things
+        threading.Thread(target=self._watch, daemon=True, name="syncpad-link-button").start()
         try:
             while self._run and u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == WM_TIMER and not msg.hWnd:
+                if msg.message == WM_APP_WAKE and not msg.hWnd:
                     now = time.monotonic()
-                    if now - last_layout > 5 and not shown:       # monitors change: rebuild now and then
+                    if now - last_layout > 4 and not shown:       # monitors change: rebuild now and then
                         last_layout = now
                         new = self._rects()
                         if new != rects:
@@ -347,8 +381,7 @@ class EdgeStrips:
                                 u32.SetLayeredWindowAttributes(hw, 0, 1, LWA_ALPHA)
                                 ole32.RegisterDragDrop(hw, self.target.ptr)
                                 wins.append(hw)
-                    vk = VK_RBUTTON if u32.GetSystemMetrics(SM_SWAPBUTTON) else VK_LBUTTON
-                    down = bool(u32.GetAsyncKeyState(vk) & 0x8000)
+                    down = self._down
                     if down != shown:
                         shown = down
                         flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | (SWP_SHOWWINDOW if down else SWP_HIDEWINDOW)
@@ -477,15 +510,22 @@ class Ghost:
         self._dirty = True
         self._k = 1.0
         self._ready.set()
-        u32.SetTimer(None, 0, 16, None)
+        timer = 0                               # runs only while the card is on screen
         msg = wintypes.MSG()
         while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             with self._lock:
                 q, self._q = self._q, []
             for fn in q:
                 _safe(fn)
-            if msg.message == WM_TIMER and not msg.hWnd:
+            frame = msg.message == WM_TIMER and not msg.hWnd
+            if frame:
                 _safe(self._frame)
+            if self.visible and not timer:
+                timer = u32.SetTimer(None, 0, 16, None)
+            elif not self.visible and timer:
+                u32.KillTimer(None, timer)
+                timer = 0
+            if frame:
                 continue
             u32.TranslateMessage(ctypes.byref(msg))
             u32.DispatchMessageW(ctypes.byref(msg))
@@ -711,8 +751,11 @@ class WinDragNative:
     def __init__(self):
         self.strips = EdgeStrips()
         self.ghost = Ghost()
+        self.wake = self.strips.wake
 
-    def start(self, on_enter, on_leave, on_drop):
+    def start(self, on_enter, on_leave, on_drop, wanted=None):
+        if wanted is not None:
+            self.strips.wanted = wanted
         self.strips.start(on_enter, on_leave, on_drop)
 
     def stop(self):
