@@ -20,7 +20,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-from . import winclip
+from . import clipnote, winclip
 from .config import _dpapi
 
 MAX_ENTRIES = 200
@@ -348,7 +348,8 @@ class History:
     def _look(self):
         if self._linked():                            # since then: reading would fetch it from there
             return
-        got = self.board.get_picture()
+        with clipnote.turn:
+            got = self.board.get_picture()
         if got and not self._linked():
             self._picture(*got, THIS, watcher=True)
 

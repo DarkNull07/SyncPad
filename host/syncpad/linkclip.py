@@ -161,7 +161,8 @@ class LinkClip:
             try:
                 if getattr(self.board, "owned", lambda: False)():
                     continue                        # our own delayed data, from the other laptop
-                got = snapshot_of(self.board.get())
+                with clipnote.turn:
+                    got = snapshot_of(self.board.get())
             except OSError:
                 got = None
             if got:

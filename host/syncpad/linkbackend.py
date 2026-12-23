@@ -952,6 +952,11 @@ class LinkBackend:
 
     # Link calls these (attach_source)
     def capture(self, on):
+        if not on:
+            self._glow_on.set()           # the pointer is back here: not only with the next status, a second later
+            if self._pill and self.link.current is None:
+                self._pill = False
+                self.ui(lambda o: o.released())
         src = self.source
         if src is None:
             return

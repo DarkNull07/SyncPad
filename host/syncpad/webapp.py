@@ -642,6 +642,9 @@ class WebApp:
         self.overlay.stop(wait=5)       # its hidden Tk root would own the classic window's pictures
         self.mirror.close()             # the classic window has no place for the phone's screen
         self.server.mirror = None
+        clip = getattr(self.link, "clip", None)
+        if clip is not None and hasattr(clip, "on_ask"):
+            clip.on_ask = None          # the classic window asks about files in its own way
         from .ui import App
         app = App(self.config, self.server, self.usb)
         self.q = app.q                  # a second start still asks here for the window
@@ -1261,7 +1264,7 @@ class WebApp:
         p = self.peers.get(peer_id)
         files = offer.get("files") if isinstance(offer, dict) else None
         files = [f for f in files or [] if isinstance(f, dict)]
-        self.link_q.put(LinkEvent("file_offer", p, {
+        self._link_in(LinkEvent("file_offer", p, {
             "id": ask_id, "from": p.name if p else "A laptop", "names": [str(f.get("name", "file")) for f in files][:6],
             "count": len(files), "size": size_text(sum(int(f.get("size", 0) or 0) for f in files))}))
         ev.wait(timeout)
