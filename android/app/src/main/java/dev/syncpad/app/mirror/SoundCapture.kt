@@ -45,14 +45,14 @@ class SoundCapture(private val projection: MediaProjection) : Capture {
         fun end() { over = true }
 
         fun go() {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             var record: AudioRecord? = null
             try {
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
                 encoder()
                 val frames = if (kind == SoundWire.OPUS) 960 else 1024
                 record = open(frames) ?: return
                 listen(record, frames)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {           // whatever it is: uncaught it would end the app, and the picture with it
                 if (!over) broke()
             } finally {
                 runCatching { record?.stop() }

@@ -8,39 +8,42 @@ window.PhoneSound = (() => {
   const FADE = ms(4);               // every end and every beginning is a ramp, so nothing ever clicks
   const NEAR = FADE + 256;          // closer than this to its turn is too late
   const SAFE = ms(30), SAFE_MOST = ms(140);      // what should be left over when the next packet comes
+  const WAKING = 800;               // ms the speaker gets to start before the page asks for a click
   const CODECS = { 1: 'opus', 2: 'mp4a.40.2' };  // AAC comes with ADTS headers and explains itself
 
   /* What waits is SAFE plus however unevenly packets come. The smallest reserve of the last three seconds is steered to SAFE:
      a little too much or too little is played 0.4 % faster or slower, which nobody hears and which also takes up the drift between
      the phone's clock and this one; much too much is cut out with a crossfade. Running dry makes SAFE larger for a while. */
   function player(changed = () => {}) {
-    let ctx = null, level = null, edge = null, dec = null, kind = 0, resting = false, errs = [];
+    let ctx = null, level = null, edge = null, dec = null, kind = 0, resting = false, errs = [], since = 0, deaf = false;
     let next = 0, safe = SAFE, spare = [], bend = 0, cutting = false, cut = null, line = [], inside = [], last = 0, placed = 0, lateAt = 0, heardAt = -1e9, volume = 1;
     const n = { packets: 0, lost: 0, late: 0, cut: 0, frames: 0, bad: 0 };
 
-    const state = () => !ctx ? 'off' : errs.length > 3 ? 'broken' : resting ? 'rest' : ctx.state === 'running' ? 'on' : 'blocked';
+    const state = () => !ctx ? 'off' : errs.length > 3 ? 'broken' : resting ? 'rest' : ctx.state === 'running' ? 'on' : deaf ? 'deaf' : performance.now() - since < WAKING ? 'waking' : 'blocked';
+    const waking = () => { since = performance.now(); setTimeout(changed, WAKING + 20); };
     function forget() {
       for (const s of line) try { s.node.stop(); } catch (e) {}
       line = []; next = 0; spare = []; bend = 0; cutting = false; cut = null;
     }
     /* Best from a click: a browser lets nothing sound before the first one. Safe to call again. */
     function start() {
-      resting = false;
+      const held = state() === 'blocked'; resting = deaf = false;
       if (!ctx) {
         errs = []; last = 0; safe = SAFE;
         ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
         level = ctx.createGain(); edge = ctx.createGain(); edge.connect(level).connect(ctx.destination);
         level.gain.value = volume;
-        ctx.onstatechange = () => { if (ctx && ctx.state !== 'running') forget(); changed(); };
+        ctx.onstatechange = () => { if (ctx && ctx.state !== 'running') { forget(); waking(); } changed(); };
+        ctx.onerror = () => { deaf = true; changed(); };       // Windows has nothing to play on
       }
-      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (ctx.state !== 'running') { if (!held) waking(); ctx.resume().catch(() => {}); }
       changed();
     }
     function rest() { if (!ctx || resting) return; resting = true; forget(); last = 0; ctx.suspend().catch(() => {}); changed(); }
     function stop() {
       const c = ctx, d = dec; forget(); ctx = dec = null; kind = 0;
       if (d && d.state !== 'closed') d.close();
-      if (c) { c.onstatechange = null; c.close().catch(() => {}); }
+      if (c) { c.onstatechange = c.onerror = null; c.close().catch(() => {}); }
       changed();
     }
     function set(v, mute) { volume = mute ? 0 : v * v; if (ctx) level.gain.setTargetAtTime(volume, ctx.currentTime, .015); }
@@ -143,6 +146,7 @@ window.PhoneSound = (() => {
     partial: ['Share the whole screen', 'Only one app is shared, so sound stays on the phone. Press Stop, start again and choose <b>Entire screen</b>.'],
     error: ['The sound stopped', 'The phone could not go on sending it.', 'Try again'],
     broken: ['The sound stopped', 'This laptop could not play it.', 'Try again'],
+    deaf: ['No sound from this laptop', 'Windows found no speaker or headphones that work.', 'Try again'],
     blocked: ['Click anywhere to hear it', 'Sound starts with your first click.'],
     wait: ['Starting', ''],
   };
@@ -157,7 +161,9 @@ window.PhoneSound = (() => {
     const on = () => !!set && set.on;
     const keep = c => { Object.assign(set, c); save(c); };
     const level = () => P.set(set.volume / 100, set.mute);
-    function ask() { if (!joined) return; phone = 'wait'; send({ t: 'sound', v: true }); level(); P.start(); if (!shown) P.rest(); }
+    const up = () => on() && joined && phone !== 'app' && phone !== 'old';       // what the button shows, and a click turns round
+    const go = () => { P.start(); if (!shown || !live) P.rest(); };
+    function ask() { if (!joined) return; phone = 'wait'; send({ t: 'sound', v: true }); level(); go(); }
     function turn(want) {
       if (!set) return;
       note = want ? phone === 'app' || phone === 'old' ? phone : can ? '' : 'none' : '';
@@ -168,12 +174,12 @@ window.PhoneSound = (() => {
     }
     /* what there is to say: a key of SAY, 'on', or nothing */
     function status() {
-      if (!live) return '';
+      if (!live || !joined) return '';
       if (note) return note;
       if (!on() || phone === 'app' || phone === 'old') return '';
       if (!can) return 'none';
       if (phone !== 'on') return SAY[phone] ? phone : 'wait';
-      const s = P.state(); return s === 'blocked' || s === 'broken' ? s : 'on';
+      const s = P.state(); return s === 'blocked' || s === 'broken' || s === 'deaf' ? s : 'on';
     }
     function card() {
       const s = status(); if (!s) return '';
@@ -182,17 +188,18 @@ window.PhoneSound = (() => {
     }
     function paint() {
       if (!el) return;
-      const c = card(), up = on() && live, b = el.button, label = up ? 'Turn the phone’s sound off here' : 'Hear the phone’s sound here';
+      const c = card(), lit = up(), b = el.button, label = lit ? 'Turn the phone’s sound off here' : 'Hear the phone’s sound here';
       if (el.card._html !== c) { el.card._html = c; el.card.innerHTML = c; }
       el.card.classList.toggle('first', !!c && status() !== 'on');          // something to do: above the rest
-      b.classList.toggle('on', up); b.setAttribute('aria-pressed', up); b.title = label; b.setAttribute('aria-label', label);
-      const i = icon(up); if (b._html !== i) { b._html = i; b.innerHTML = i; }
-      el.vol.classList.toggle('open', up); el.vol.inert = !up;
+      b.classList.toggle('on', lit); b.setAttribute('aria-pressed', lit); b.title = label; b.setAttribute('aria-label', label);
+      const i = icon(lit); if (b._html !== i) { b._html = i; b.innerHTML = i; }
+      el.vol.classList.toggle('open', lit); el.vol.inert = !lit;
       if (set) { el.range.value = set.volume; el.range.style.setProperty('--v', set.volume + '%'); el.vol.classList.toggle('muted', set.mute);
         el.mute.textContent = set.mute ? 'Unmute' : 'Mute'; el.mute.setAttribute('aria-pressed', set.mute); }
     }
-    const wake = () => { if (on() && live && shown && P.state() === 'blocked') P.start(); };
-    addEventListener('pointerdown', wake, true); addEventListener('keydown', wake, true);
+    const wake = () => { if (on() && live && shown && (P.state() === 'blocked' || P.state() === 'waking')) P.start(); };
+    addEventListener('pointerdown', wake, true); addEventListener('pointerup', wake, true);       // a finger counts only once it is lifted
+    addEventListener('keydown', wake, true);
 
     const bar = '<button class="mbtn msound" data-sound="turn"></button><div class="mvol"><input type="range" min="0" max="100" step="1" aria-label="Volume of the phone’s sound"><button class="mmute" data-sound="mute"></button></div>';
     function mount(root) {
@@ -204,7 +211,7 @@ window.PhoneSound = (() => {
     }
     function click(what) {
       if (what === 'mute') { keep({ mute: !set.mute }); level(); paint(); }
-      else if (what === 'again') { P.stop(); turn(true); } else turn(!on());
+      else if (what === 'again') { P.stop(); turn(true); } else turn(!up());
     }
     return {
       bar, mount, unmount() { el = null; }, click,
@@ -213,15 +220,16 @@ window.PhoneSound = (() => {
         const was = live; live = d.state === 'live' && !d.locked;
         if (d.state !== 'live') { note = ''; phone = 'off'; }
         else if (d.sound && !(phone === 'wait' && d.sound === 'off')) phone = d.sound;
+        if ((note === 'app' || note === 'old') && phone !== note) note = '';      // another phone took over
         // A no is remembered, so that the phone is not asked anew each time.
         if (phone === 'denied' && on()) { note = 'denied'; keep({ on: false }); P.stop(); }
-        else if (note === 'denied' && phone === 'on') { note = ''; keep({ on: true }); level(); P.start(); }
-        if (was !== live && !live && P.state() !== 'off') P.rest(); else if (was !== live && live && on() && joined) { P.start(); if (!shown) P.rest(); }
+        else if (note === 'denied' && phone === 'on') { note = ''; keep({ on: true }); level(); go(); }
+        if (was !== live && !live && P.state() !== 'off') P.rest(); else if (was !== live && live && on() && joined) go();
         paint();
       },
       joined() { joined = true; if (on() && can && phone !== 'app' && phone !== 'old') ask(); paint(); },
       left() { joined = false; P.stop(); paint(); },
-      seen(v) { if (shown === v) return; shown = v; if (P.state() !== 'off') { if (v) P.start(); else P.rest(); } },
+      seen(v) { if (shown === v) return; shown = v; if (P.state() !== 'off') go(); },
       packet(buf) { P.push(buf); },
       second() { const p = P.playing(); if (p !== wasPlaying) { wasPlaying = p; paint(); } },
       line() { if (P.state() === 'off') return ''; const s = P.stats(); return `Sound: ${s.packets} packets, ${s.ms} ms waiting (${s.out} ms more in Windows), ${s.lost} lost, ${s.late} late, ${s.cut} cut out`; },
