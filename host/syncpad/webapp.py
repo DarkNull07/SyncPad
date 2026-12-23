@@ -1313,15 +1313,23 @@ class WebApp:
         a[0].set()
         return True
 
+    def _told_in_tray(self, text):
+        """Something chosen in the tray menu happened. With the window closed only the popup can say so."""
+        fn = None if self.window else getattr(self.link, "notice", None)
+        if fn:
+            fn(text)
+        else:
+            self.say(text)
+
     def _link_menu(self, what):
         if what == "release":
             self.link.release()
-            self.say("Control released")
+            self._told_in_tray("Control released")
         elif what == "pause":
             on = not self.config.settings.get("link_paused")
             self.set_link_option("paused", on)
             self.dirty.add("link")
-            self.say("Link paused" if on else "Link resumed")
+            self._told_in_tray("Link paused" if on else "Link resumed")
         elif what == "open":
             self.show()
             self.emit("go", "laptops")
