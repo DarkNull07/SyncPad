@@ -14,6 +14,7 @@ LOOK = 10.0             # a look all the same, should Windows ever forget to say
 POLL = 0.3              # how often to look when Windows cannot say
 
 _lock = threading.Lock()
+turn = threading.Lock()         # held while reading: the news wakes all of SyncPad's readers at once, and only one can have it open
 _events = []
 _hwnd = None            # the window, once it listens; 0: it could not be made
 

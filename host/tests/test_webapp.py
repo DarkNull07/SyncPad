@@ -45,6 +45,7 @@ def test_file_offer_waits_for_the_answer():
         asks = {}
         waiting = {}
         link_q = __import__("queue").Queue()
+        _link_in = link_q.put
     a = A()
     ask = webapp.WebApp.ask_file.__get__(a)
     a.answer_file = webapp.WebApp.answer_file.__get__(a)

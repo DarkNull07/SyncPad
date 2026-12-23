@@ -478,8 +478,7 @@ def linked(tmp_path):
     for x in (a, b):
         x.config, x.port, x.hist, x.board = x.srv.config, x.srv.port, x.srv.hist, Board()
         x.hist.board = Clipboard()
-    pair(a, b)
-    ready(a, b)
+    ready(a, b)                                    # pairs them, once: a second time changes the key under a live link
     for x in (a, b):
         x.link.clip = linkclip.LinkClip(x.link, x.board, tmp_path / "drop", poll=0.02).start()
     yield a, b

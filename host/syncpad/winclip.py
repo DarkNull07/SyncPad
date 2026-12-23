@@ -145,12 +145,14 @@ class Watcher(threading.Thread):
         self.on_other = lambda: None     # the clipboard changed and has no text (or a secret)
         self.seq = sequence()
         self.lock = threading.Lock()
+        self.mine = None                 # what put() wrote since run() last looked
 
     def put(self, s: str, secret=False) -> bool:
         with self.lock:                  # Windows tells run() about it before set_text() is back
             if not set_text(s, secret):
                 return False
             self.seq = sequence()        # our own write must not echo back
+            self.mine = None if secret else s[:MAX_CHARS]
             return True
 
     def run(self):
@@ -161,8 +163,11 @@ class Watcher(threading.Thread):
                 n = sequence()
                 if n == self.seq:
                     continue
-                self.seq = n
-            s = get_text(skip_secrets=True)
+                self.seq, self.mine = n, None
+            with clipnote.turn:
+                s = get_text(skip_secrets=True)
+            if s and s == self.mine:     # put() was quicker than this look
+                continue
             if s:
                 self.on_text(s)
             else:
