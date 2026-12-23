@@ -7,7 +7,7 @@ const Desk = {
   devs() {
     const phones = S.devices.filter(d => d.live), rest = phones.length ? phones : S.devices.slice(0, 1);
     const out = rest.map(d => ({ key: 'phone:' + d.id, id: d.id, kind: 'phone', name: d.name, live: d.live,
-      status: d.live ? 'connected' : 'searching', meta: d.live ? d.via + (S.status.viewing ? ' · viewing your screen' : '') : 'Open SyncPad on the phone' }));
+      status: d.live ? 'connected' : 'searching', meta: d.live ? d.via + HubPage.delay(d.id) + (S.status.viewing ? ' · viewing your screen' : '') : 'Open SyncPad on the phone' }));
     const laps = [...S.link.peers].sort((a, b) => up(b) - up(a));
     return out.concat(laps.map(p => ({ key: 'laptop:' + p.id, id: p.id, kind: 'laptop', name: p.name, live: up(p), status: p.status, meta: connText(p) })));
   },
@@ -30,12 +30,13 @@ const Desk = {
       this.pane(el, d);
     });
     old.forEach(e => e.remove());
+    HubPage.render(ds);
     put($('#dock'), ds.map(d => `<div class="dtile ${this.takes(d) ? '' : 'off'}" data-drop="${esc(d.key)}">${svg(d.kind)}<div><b>${esc(d.name)}</b><small>${d.live ? 'Drop to send' : d.kind === 'phone' ? 'Goes when it connects' : 'Not connected'}</small></div></div>`).join(''));
   },
   pane(el, d) {
     el.classList.toggle('none', !!d.none); el.classList.toggle('off', !d.none && !d.live);
     const q = s => $(`[data-${s}]`, el), txt = (n, t) => { if (n.textContent !== t) n.textContent = t; };
-    txt(q('nm'), d.name); put(q('chip'), d.none ? '' : chip(d.status));
+    txt(q('nm'), d.name); put(q('bat'), d.live ? HubPage.battery(d.id) : ''); put(q('chip'), d.none ? '' : chip(d.status));
     const act = S.transfers.filter(t => t.state === 'active' && this.owner(t) === d.id), size = act.reduce((n, t) => n + Math.max(0, t.size), 0), done = act.reduce((n, t) => n + t.done, 0);
     const p = act.length && size ? Math.min(1, done / size) : 0, t = act[0], going = act.length > 0;
     el.classList.toggle('in', going && !t.to_phone);
@@ -46,7 +47,7 @@ const Desk = {
     const l = q('lab'); l.className = 'lab ' + lab[0]; put(l, lab[1]);
     const btn = (a, label, cls = '') => `<button class="btn sm ${cls}" data-act="${a}">${label}</button>`;
     put(q('acts'), d.none ? btn('pair', d.kind === 'phone' ? 'Pair a phone' : 'Add a laptop', 'go')
-      : d.live ? btn('open', d.kind === 'phone' ? 'Phone screen' : 'View and control') + btn('send', 'Send files', 'go') : d.status === 'offline' ? btn('connect', 'Connect', 'go') : btn('page', d.kind === 'phone' ? 'Phones' : 'Laptops'));
+      : d.live ? btn('open', d.kind === 'phone' ? 'Phone screen' : 'View and control') + btn('send', 'Send files', 'go') : d.status === 'offline' ? btn('connect', 'Connect', 'go') : btn('why', 'Why not?') + btn('page', d.kind === 'phone' ? 'Phones' : 'Laptops'));
   },
   owner(t) { return t.dev || (t.laptop ? '' : (S.devices.find(d => d.live) || S.devices[0] || {}).id); },
 
@@ -80,7 +81,7 @@ const Desk = {
     const b = e.target.closest('button'), id = e.target.closest('[data-t]')?.dataset.t; if (!b || !id) return;
     if ('rm' in b.dataset) api('remove_transfer', id); else if ('open' in b.dataset) api('open_transfer', id);
   },
-  el(id) { return $$('#desk .pane').find(p => p.dataset.key.endsWith(':' + id)); },
+  el(id) { return $$('#desk .pane, #dmap .mnode').find(p => p.dataset.key.endsWith(':' + id) && p.offsetParent); },
   finished(id) {
     const el = this.el(id); if (!el) return;
     el.dataset.ok = 1; this.burst(el); clearTimeout(el._ok);
@@ -98,6 +99,7 @@ const Desk = {
         case 'send': api('choose_files', `${kind}:${id}`); break;
         case 'open': if (phone) go('screen'); else api('link_view', id, false); break;
         case 'connect': api('link_connect', id); break;
+        case 'why': HubPage.why(id); break;
         case 'pair': go(phone ? 'phones' : 'laptops'); if (!phone) Pair.open(); break;
         case 'page': go(phone ? 'phones' : 'laptops'); break;
       }
@@ -106,7 +108,7 @@ const Desk = {
     Drag.wire();
   },
 };
-const PANE = d => `<div class="ptop"><span class="k">${d.kind === 'phone' ? 'Phone' : 'Laptop'}</span><span data-chip></span></div>
+const PANE = d => `<div class="ptop"><span class="k">${d.kind === 'phone' ? 'Phone' : 'Laptop'}</span><span class="grow"></span><span data-bat></span><span data-chip></span></div>
  <div class="art"><div class="dev ${d.kind === 'phone' ? 'dphone' : 'dlap'}" data-dev><div class="scr"><i class="fill"></i><span class="lab" data-lab></span></div><i class="burst"></i></div></div>
  <div class="pbot"><div><div class="v" data-nm></div><div class="m" data-mt></div></div><div class="pacts" data-acts></div></div>`;
 

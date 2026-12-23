@@ -26,7 +26,7 @@ from pathlib import Path
 
 import segno
 
-from . import __version__, cliphist, webframe
+from . import __version__, cliphist, hub, webframe
 from .config import local_ips
 from .fsapi import RUNNABLE
 from .layout import Arrangement, Laptop, Monitor
@@ -250,7 +250,7 @@ def intent_of(v):
     return v if v in ("share", "view") else None
 
 
-class Api(PhonesApi, cliphist.PageApi):
+class Api(PhonesApi, cliphist.PageApi, hub.PageApi):
     """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
 
     def __init__(self, app: "WebApp"):
@@ -576,6 +576,7 @@ class WebApp:
             self.overlay.call(lambda o: self.link.attach_ui(o.root, o.k))
         self.peers = {p.id: p for p in self.link.peers()}
         self.arr = self._load_layout()
+        self.hub = hub.Hub(self)                # battery, timeline, temporary permissions, diagnosis
         if self.peers:
             self.link.set_layout(self.arr)      # one arrangement for the page and the crossing edges
         self.window = None
@@ -911,6 +912,7 @@ class WebApp:
             "link": self.link_state(),
             "mirror": self.mirror.state(),
             "p2p": self.p2p_state(),
+            "hub": self.hub.state(),
             "maximized": self.maximized,
             "webview2": webview2_version(),
         }
@@ -1075,6 +1077,9 @@ class WebApp:
                 self._link_event(self.link_q.get_nowait())
         except queue.Empty:
             pass
+        news = self.hub.tick() if not self.window or tick % 8 == 0 else False      # about once a second
+        if news and self.window:
+            self.emit("hub", self.hub.state())
         link = self.config.pair_link(self.server.port) if self.window else self._link      # the page asks when it opens
         if link != self._link:
             self._link = link

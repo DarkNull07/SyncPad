@@ -472,7 +472,7 @@ the session.
 
 | Type | Name | Layout after the type byte | Way |
 |---|---|---|---|
-| 0x40 | L_HELLO | JSON (screen, monitors, caps) | both |
+| 0x40 | L_HELLO | JSON (screen, monitors, caps, power) | both |
 | 0x41 | L_LAYOUT | JSON arrangement | both |
 | 0x42 | L_ENTER | epoch u32, edge u8, x i32, y i32, mods u16 | A→B |
 | 0x43 | L_LEAVE | epoch u32, reason u8 | A→B; B→A when another laptop took over |
@@ -572,3 +572,11 @@ each name in it is made safe and the top folder is always a new one. The receive
 `end` then carry the run id instead of the offer id, all on one stream, so a file is always a beginning without holes.
 When the connection comes back within 2 minutes it asks again with a new run id; data of older runs is dropped. A file
 that changed since its first part went is refused. `{"id","fmt":"files","stop":true}` ends it.
+
+## Battery and delay
+
+Only for showing; nothing depends on it, and older versions ignore it.
+
+- Phone to laptop, control stream: `{"t":"health","battery":0..100,"charging":bool,"rtt":ms}`, each part optional. Sent on connecting, when the battery
+  changes, and when the delay changed clearly (at most every 5 s). The laptop drops values outside these ranges.
+- Laptop to laptop: `"power":{"battery","charging"}` in the first L_HELLO, and later an L_HELLO holding only `power` whenever it changes.

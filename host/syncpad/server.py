@@ -116,6 +116,7 @@ class Session:
         self.hist = self.hist_open = self.hist_ping = False     # it knows the clipboard history; looks at it now
         self.hist_asks = 0
         self.sound = None           # 1: it can send its sound too, 0: its Android cannot, None: its app is older
+        self.health = {}            # its battery and delay, as it last said (hub.health_of)
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -258,6 +259,9 @@ class Session:
             self.server.mirror.told(self, m)
         elif t == "p2p":
             self.server.phones.told(self, m)
+        elif t == "health":
+            from .hub import health_of
+            self.health = {**self.health, **health_of(m)}
 
     def _record(self):
         show = self.server.on_record

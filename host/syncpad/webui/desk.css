@@ -21,10 +21,10 @@
 .scr{position:absolute;inset:4px;border-radius:12px;overflow:hidden;display:grid;place-items:center;background:var(--deep)}.dev.dlap .scr{border-radius:7px 7px 2px 2px}
 .fill{position:absolute;inset:0;background:var(--acc);transform:scaleY(var(--p,0));transform-origin:bottom;transition:transform .5s cubic-bezier(.23,1,.32,1),opacity .4s}
 .in .fill{transform-origin:top}
-.lab{position:relative;display:grid;justify-items:center;gap:4px;font-weight:700;font-size:12px;text-align:center;color:var(--herofg);font-variant-numeric:tabular-nums}
-.lab span{padding:3px 10px;border-radius:99px;background:var(--deep);white-space:nowrap}
-.lab svg{width:22px;height:22px;color:var(--herodim);transition:color .2s}.lab b{padding:2px 8px;border-radius:99px;background:var(--deep);font-size:15px}
-.lab.ok svg{width:30px;height:30px;color:var(--accink);stroke-width:2.6;stroke-dasharray:26;animation:tick .5s cubic-bezier(.23,1,.32,1) both .1s}@keyframes tick{from{stroke-dashoffset:26}}
+.scr .lab{position:relative;display:grid;justify-items:center;gap:4px;font-weight:700;font-size:12px;text-align:center;color:var(--herofg);font-variant-numeric:tabular-nums}
+.scr .lab span{padding:3px 10px;border-radius:99px;background:var(--deep);white-space:nowrap}
+.scr .lab svg{width:22px;height:22px;color:var(--herodim);transition:color .2s}.scr .lab b{padding:2px 8px;border-radius:99px;background:var(--deep);font-size:15px}
+.scr .lab.ok svg{width:30px;height:30px;color:var(--accink);stroke-width:2.6;stroke-dasharray:26;animation:tick .5s cubic-bezier(.23,1,.32,1) both .1s}@keyframes tick{from{stroke-dashoffset:26}}
 .burst{position:absolute;inset:-8px;border-radius:26px;border:3px solid var(--acc);pointer-events:none;opacity:0}
 
 /* files are over the window */

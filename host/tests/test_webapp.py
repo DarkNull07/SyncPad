@@ -22,7 +22,7 @@ def test_frozen_looks_inside_the_bundle(monkeypatch, tmp_path):
 
 
 def test_page_uses_no_network():
-    for name in ("index.html", "app.css", "app.js", "desk.css", "desk.js"):
+    for name in ("index.html", "app.css", "app.js", "desk.css", "desk.js", "hub.css", "hub.js"):
         text = (webapp.WEBUI / name).read_text("utf-8")
         assert "http://" not in text and "https://" not in text, name
 

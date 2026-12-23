@@ -40,6 +40,7 @@ const SECTIONS = [
   { id: 'screen', label: 'Phone screen', icon: 'screen', group: 'Control', place: 'bar', isNew: true },
   { id: 'clip', label: 'Clipboard history', icon: 'clip', group: 'Transfer', place: 'more', isNew: true },
   { id: 'p2p', label: 'Phone to phone', icon: 'p2p', group: 'Transfer', place: 'more', isNew: true },
+  { id: 'activity', label: 'Activity', icon: 'clock', group: 'App', place: 'more', isNew: true },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'App', place: 'right' },
 ];
 const ORDER = SECTIONS.map(s => s.id);
@@ -175,6 +176,7 @@ function go(id, first) {
   if (id === 'screen') R.watching();
   if (id === 'p2p' && prev !== 'p2p') PhonesPage.mount($('.page[data-page="p2p"]'), { api, svg, esc, go });
   if (id !== 'p2p' && prev === 'p2p') PhonesPage.unmount();
+  if (id === 'activity') HubPage.load();
   if (id === 'clip' && prev !== 'clip') ClipsPage.mount($('.page[data-page="clip"]'), { api, toast, svg, esc, Sheet, closeX, switchHtml, seg });
   if (id !== 'clip' && prev === 'clip') ClipsPage.unmount();
 }
@@ -188,6 +190,7 @@ Object.assign(I, {
 const PAGE_WORDS = {
   home: 'home start dashboard status', phones: 'android mobile pair pairing qr code scan wifi', laptops: 'computer pc desktop kvm wifi cable pair arrange monitors',
   files: 'transfer send receive share drop downloads photos airdrop', screen: 'mirror mirroring cast scrcpy display android control', clip: 'copy paste copied clips pinned recent',
+  activity: 'history timeline log events recent when connected',
   p2p: 'transfer mobile send files clipboard text another second share between phones', settings: 'options preferences configure wifi version about',
 };
 const Pal = {
@@ -557,8 +560,9 @@ const Peer = {
     const p = S.link.peers.find(q => q.id === id); if (!p) return;
     const perms = p.perms || {}, n = esc(p.name);
     const box = Sheet.open(`${closeX}<div class="step"><h2>${n}</h2><p class="sub">${chip(p.status)} ${esc(connText(p))}</p>
-      <div class="perms"><p class="note">What ${n} may do</p>${switchHtml('control', 'Can control this laptop', 'It sees this screen, and its mouse and keyboard work here', !!perms.control)}${switchHtml('clipboard', 'Share the clipboard', '', perms.clipboard !== false)}${switchHtml('files', 'Ask before receiving files', '', perms.files !== 'yes')}${switchHtml('internet', 'Connect over the internet', 'For when it is in another place. Turn this on there too', !!perms.internet)}</div>
+      <div class="perms"><p class="note">What ${n} may do</p>${switchHtml('control', 'Can control this laptop', 'It sees this screen, and its mouse and keyboard work here', !!perms.control)}${switchHtml('clipboard', 'Share the clipboard', '', perms.clipboard !== false)}${switchHtml('files', 'Ask before receiving files', '', perms.files !== 'yes')}${switchHtml('internet', 'Connect over the internet', 'For when it is in another place. Turn this on there too', !!perms.internet)}${HubPage.leaseHtml(p)}</div>
       <div class="acts"><button class="btn danger" data-forget>Forget</button><button class="btn" data-look ${up(p) ? '' : 'disabled'} title="Its screen in a window, without controlling it">Only watch it</button><button class="btn" data-act>${actLabel(p)}</button></div></div>`);
+    HubPage.leaseWire(box, p);
     box.querySelector('.perms').addEventListener('change', () => { const v = k => box.querySelector(`[data-perm="${k}"]`).checked;
       api('link_set_perms', p.id, { control: v('control'), clipboard: v('clipboard'), files: v('files') ? 'ask' : 'yes', internet: v('internet') }); });
     const f = box.querySelector('[data-forget]');
@@ -823,13 +827,13 @@ const R = {
 };
 const Ctl = {};
 /* one paired laptop on the Laptops page */
-const PEER = `<div class="who"><span class="fi">${svg('laptop')}</span><div><b data-nm></b><div class="st"><span data-chip></span><span data-conn></span><button class="lnk" data-connect hidden>Connect</button></div></div></div>
+const PEER = `<div class="who"><span class="fi">${svg('laptop')}</span><div><b data-nm></b><div class="st"><span data-chip></span><span data-conn></span><button class="lnk" data-connect hidden>Connect</button><button class="lnk" data-why hidden>Why?</button></div></div></div>
   <button class="act share" role="switch" data-share>${svg('mouse')}<span><b>Share mouse and keyboard</b><small data-sh></small></span><span class="track"><span class="knob"></span></span></button>
   <button class="act view" data-view>${svg('view')}<span><b data-vb></b><small data-vs></small></span></button>
   <button class="btn ghost sm opt" data-peer>Options</button><p class="tip" data-tip hidden></p>`;
 function peerCard(el, p, edge) {
   const q = s => $(`[data-${s}]`, el), txt = (s, t) => { const e = q(s); if (e.textContent !== t) e.textContent = t; }, on = p.sharing !== false, live = up(p), side = Arr.side(p.id);
-  txt('nm', p.name); put(q('chip'), chip(p.status)); txt('conn', connText(p)); q('connect').hidden = p.status !== 'offline';
+  txt('nm', p.name); put(q('chip'), chip(p.status)); txt('conn', connText(p)); q('connect').hidden = p.status !== 'offline'; q('why').hidden = p.status !== 'searching';
   const sh = q('share'); sh.classList.toggle('on', on); sh.setAttribute('aria-checked', on);
   txt('sh', !on ? 'Off' : p.status === 'control' ? 'Your mouse is on that laptop now' : !live ? 'On, as soon as it connects' : edge ? `On: cross at the ${side || 'shared'} edge` : `On: press Ctrl+Alt+${side === 'left' ? '←' : '→'}`);
   const v = q('view'); v.classList.toggle('on', !!p.viewing); v.disabled = !live && !p.viewing; txt('vb', p.viewing ? 'Close its window' : 'View and control'); txt('vs', p.viewing ? 'Its screen is open' : live ? 'Its screen in a window here' : 'When it is connected');
@@ -844,7 +848,7 @@ function peerCard(el, p, edge) {
 /* ================================================================ wiring the pages */
 function wire() {
   // overview
-  Desk.wire();
+  Desk.wire(); HubPage.wire();
   $('#h-event').addEventListener('click', () => api('event_click'));
   $$('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
   // phones
@@ -860,6 +864,7 @@ function wire() {
     const b = e.target.closest('button'), id = e.target.closest('.peer')?.dataset.id, p = S.link.peers.find(q => q.id === id); if (!b || !p) return; const d = b.dataset;
     if ('share' in d) { p.sharing = p.sharing === false; R.link(); api('link_share', id, p.sharing); }
     else if ('view' in d) { if (p.viewing) api('link_view_close', id); else api('link_view', id, false); }
+    else if ('why' in d) HubPage.why(id);
     else if ('connect' in d) api('link_connect', id); else if ('resume' in d) api('link_set_option', 'paused', false); else if ('peer' in d) Peer.open(id);
   });
   $('#cableline').addEventListener('click', e => { if (e.target.closest('[data-allow]')) Cable.allow(); else if (e.target.closest('[data-cables]')) Cable.open(); });
@@ -931,6 +936,7 @@ window.SP = {
           case 'link_request_gone': askGone(d, 'The other laptop stopped pairing'); break;
           case 'file_offer_gone': askGone(d, 'Not received: nobody answered in time'); break;
           case 'clips': ClipsPage.state(d); break;
+          case 'hub': HubPage.state(d); break;
           case 'mirror': MirrorPage.state(d); break;
           case 'mirror_stats': MirrorPage.stats(d); break;
           case 'p2p': PhonesPage.state(d); break;
@@ -959,6 +965,7 @@ async function start() {
     if (snap.theme && snap.theme !== Theme.pref) { Theme.pref = snap.theme; document.documentElement.dataset.theme = Theme.resolve(snap.theme); Theme.paint(); }
     if (snap.mirror) MirrorPage.state(snap.mirror);
     if (snap.p2p) PhonesPage.state(snap.p2p);
+    if (snap.hub) HubPage.state(snap.hub);
     setMax(snap.maximized);
   }
   R.status(); R.devices(); R.transfers(); R.update(); R.speed(); R.settings(); R.qr(); R.link();
