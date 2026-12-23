@@ -38,6 +38,48 @@ def meeting_id(key: bytes) -> str:
 RELAY_RATE = 400_000
 
 
+class Pace:
+    """Files and clipboard on a relay: only as fast as nothing has to wait. A relay queues seconds of data, and what
+    is in that queue delays everything behind it, the pointer too, so priorities here alone do not help. On a direct
+    path it does nothing."""
+
+    PIECE, LOW = 4096, 80_000
+    LATE = 0.12                      # seconds over the best round trip
+
+    def __init__(self, conn, clock=time.monotonic):
+        self.conn, self.clock = conn, clock
+        self.rate, self.base = RELAY_RATE * 0.75, None
+        self.free = self.judged = 0.0
+
+    def due(self, n):
+        """Seconds to wait before the next piece, after one of n bytes. None: not on a relay."""
+        kind, rtt = route_of(self.conn)
+        if kind != "relay":
+            self.base = None
+            return None
+        now = self.clock()
+        if rtt > 0:
+            rtt /= 1000
+            self.base = rtt if self.base is None else min(self.base, rtt)
+            if now - self.judged > max(0.1, rtt):
+                late = rtt > self.base + self.LATE
+                self.rate = max(self.LOW, self.rate * 0.7) if late else self.rate * 1.05
+                self.judged = now + 0.5 * late          # what is queued has to drain before that shows
+        self.free = max(self.free, now) + n * 8 / self.rate
+        return self.free - now
+
+    async def send(self, stream, data):
+        at = 0
+        while at < len(data):
+            wait = self.due(min(self.PIECE, len(data) - at))
+            if wait is None:
+                await stream.write_all(data[at:] if at else data)
+                return
+            await stream.write_all(data[at:at + self.PIECE])
+            at += self.PIECE
+            await asyncio.sleep(wait)
+
+
 # ---- which relay
 # Without a direct path everything goes through the relay the reached laptop calls home, there and back. iroh picks that
 # home itself, and from India it took one in the USA in six starts of six, with one in Singapore five times nearer:
@@ -363,6 +405,7 @@ class Link:
 
     def __init__(self, remote, conn, peer):
         self.remote, self.conn, self.peer = remote, conn, peer
+        self.pace = Pace(conn)
         self.closed = False
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind((FROM, 0))
@@ -466,13 +509,14 @@ class Link:
             if not self.may_open(head):
                 return
             # The pointer and keys go first; the screen and files share what is left.
-            await send.set_priority(PRIORITY.get(head[4], 0))
+            level = PRIORITY.get(head[4], 0)
+            await send.set_priority(level)
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             s.bind((FROM, 0))
             s.setblocking(False)
             await loop.sock_connect(s, ("127.0.0.1", self.remote.port))
             await loop.sock_sendall(s, head)
-            back = loop.create_task(self._to_phone(s, send))
+            back = loop.create_task(self._to_phone(s, send, level < 0))
             try:
                 while True:
                     d = await recv.read(65536)
@@ -496,14 +540,17 @@ class Link:
             except Exception:
                 pass
 
-    async def _to_phone(self, s, send):
+    async def _to_phone(self, s, send, gives_way=False):
         loop = asyncio.get_running_loop()
         try:
             while True:
                 d = await loop.sock_recv(s, 65536)
                 if not d:
                     break
-                await send.write_all(d)
+                if gives_way:
+                    await self.pace.send(send, d)
+                else:
+                    await send.write_all(d)
         except Exception:
             pass
         try:
@@ -622,6 +669,7 @@ class Dial:
             try:
                 addr = f.EndpointAddr(f.EndpointId.from_string(self.rid), None, [])
                 self.conn = await self.remote._ep.connect(addr, self.alpn)
+                self.pace = Pace(self.conn)
             except Exception:
                 self.close()
                 return False
@@ -680,15 +728,18 @@ class Dial:
                     pass
             back = loop.create_task(down())
             try:
-                first = True
+                level = None
                 while True:
                     d = await loop.sock_recv(s, 65536)
                     if not d:
                         break
-                    if first:            # the greeting says what the stream carries: files wait for input
-                        first = False
-                        await send.set_priority(PRIORITY.get(d[4], 0) if len(d) > 4 else 0)
-                    await send.write_all(d)
+                    if level is None:    # the greeting says what the stream carries: files wait for input
+                        level = PRIORITY.get(d[4], 0) if len(d) > 4 else 0
+                        await send.set_priority(level)
+                    if level < 0:
+                        await self.pace.send(send, d)
+                    else:
+                        await send.write_all(d)
             except Exception:
                 pass
             try:

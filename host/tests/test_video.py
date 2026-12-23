@@ -314,6 +314,9 @@ def test_sharper_picture_keeps_every_pixel():
         assert w.enc.asked == 1920
         w.flow.rate = 5e5
         w.encoder()
+        assert w.enc.asked == 1920, "a short dip changes nothing"
+        w.side.since -= 2
+        w.encoder()
         assert w.enc.asked == 1280
         w.told(("view", {"sharp": True}))
         w.encoder()

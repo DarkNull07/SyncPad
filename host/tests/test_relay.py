@@ -147,3 +147,38 @@ def test_the_window_says_when_it_is_a_relay():
     from syncpad.remotewin import stats_line
     assert stats_line("internet", 20, 120, relay=True).startswith("Internet (relay)")
     assert stats_line("internet", 30, 40).startswith("Internet \u00b7")
+
+
+class Line:
+    """A relay connection whose queue shows in its round trip."""
+
+    def __init__(self, bps):
+        self.bps, self.now, self.free, self.relay = bps, 0.0, 0.0, True
+
+    def paths(self):
+        from types import SimpleNamespace as N
+        return [N(is_selected=True, is_relay=self.relay, rtt_ms=int(100 + 1000 * max(0, self.free - self.now)))]
+
+
+@pytest.mark.parametrize("bps", [400_000, 3_000_000])
+def test_a_file_keeps_the_relay_free_for_the_pointer(bps):
+    line = Line(bps)
+    p, moved, worst = remote.Pace(line, clock=lambda: line.now), 0, 0.0
+    while line.now < 60:
+        wait = p.due(p.PIECE)
+        line.free = max(line.free, line.now) + p.PIECE * 8 / bps
+        line.now += max(wait, .001)
+        moved += p.PIECE * 8
+        worst = max(worst, line.free - line.now)
+    assert worst < .5 and moved / 60 > bps * .5, (worst, moved / 60)
+
+
+def test_a_file_on_a_direct_path_is_not_held_back():
+    line, got = Line(1e6), []
+    line.relay = False
+
+    class Stream:
+        async def write_all(self, d):
+            got.append(len(d))
+    asyncio.run(remote.Pace(line).send(Stream(), bytes(60_000)))
+    assert got == [60_000]
