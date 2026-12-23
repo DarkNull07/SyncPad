@@ -271,7 +271,8 @@ def test_the_glow_follows_the_pointer_and_rests_during_control(two):  # noqa: F8
 
     def near():
         drain(ba, ov)
-        return [x[2] for x in ov.calls if x[0] == "near"]
+        said = [x[2] for x in ov.calls if x[0] == "near"]           # edges set up anew hear the same once more
+        return [d for i, d in enumerate(said) if not i or d != said[i - 1]]
     threading.Thread(target=ba._glow_loop, args=(ba.root,), daemon=True).start()
     try:
         assert wait(lambda: near() == [None], SOON)
