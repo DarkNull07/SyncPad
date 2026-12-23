@@ -98,7 +98,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DECK("Deck", Icons.Rounded.GridView), MORE("More", Icons.Rounded.MoreHoriz)
 }
 
-private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen")
+private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Another phone")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -149,6 +149,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     "settings" -> SettingsPage(shell)
                     "speed" -> SpeedPage(hub)
                     "mirror" -> MirrorPage(shell)
+                    "p2p" -> PhonesPage(shell)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)
                     Tab.SCREEN.name -> ScreenPage(shell, fullScreen, keep, transition.targetState == androidx.compose.animation.EnterExitState.PostExit) { if (sideways) fullWide = it else fullTall = it }
@@ -175,6 +176,8 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                 modifier = Modifier.clip(R18).background(Ink).padding(horizontal = 18.dp, vertical = 12.dp))
         }
     }
+    LaunchedEffect(hub.p2p.pending) { if (hub.p2p.pending != null) { tab = Tab.MORE; sub = "p2p" } }       // from the share sheet
+    PhoneQuestions(hub)
     if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,
         title = { Text("Show this screen on ${hub.laptopName}?") },
         text = { Body("The laptop sees everything on this screen until you stop it.") },

@@ -245,7 +245,7 @@ class Link(
     private fun channel(r: Raw, to: Laptop): Pair<Channel, SessionKeys> {
         val keys = SessionKeys(Wire.unhex(to.key), r.clientNonce, r.hostNonce)
         val ch = Channel(r.socket, keys.c2s, keys.s2c)
-        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).toString().toByteArray())
+        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).put("p2p", 1).toString().toByteArray())
         return ch to keys
     }
 

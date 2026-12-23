@@ -237,6 +237,8 @@ class Hub(private val ctx: Context) : Sink {
     /** This phone's screen on the laptop. */
     val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
     val addon = AddonControl(ctx)
+    /** Files and clipboard to and from the other phones of this laptop. */
+    val p2p = dev.syncpad.app.p2p.P2p(ctx, this)
 
     init {
         val cable = ShellControl(ctx)
@@ -252,6 +254,7 @@ class Hub(private val ctx: Context) : Sink {
             val joined = s.phase == Phase.CONNECTED && status.phase != Phase.CONNECTED
             status = s
             if (s.phase != Phase.CONNECTED) { recording = false; toldUnsteady = false; laptopLocked = false }
+            p2p.linked(s.phase == Phase.CONNECTED)
             if (joined) offerClip()
         } }
         link.onMessage = ::message
@@ -303,6 +306,7 @@ class Hub(private val ctx: Context) : Sink {
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
         link.nudge()
         mirror.resumed()
+        p2p.resumed()
         addon.refresh()                            // back from Android's settings or its installer
         addon.forgetInstall()
         if (hidOn || mode == Mode.BT) hidLink.start()
@@ -383,11 +387,11 @@ class Hub(private val ctx: Context) : Sink {
         rest()
     }
 
-    /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way, no shared screen. */
+    /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way here or to another phone, no shared screen. */
     private fun rest() {
         if (front || mirror.busy) return
         runCatching { wifiLock?.release() }
-        if (transfers.none { it.running }) io.execute { if (!front && !mirror.busy) { link.stop(); tunnel?.close() } }
+        if (transfers.none { it.running } && !p2p.busy) io.execute { if (!front && !mirror.busy && !p2p.busy) { link.stop(); tunnel?.close() } }
     }
 
     /** A moment later, so the laptop still hears that it ended. */
@@ -420,6 +424,7 @@ class Hub(private val ctx: Context) : Sink {
         current = l.hostId
         prefs.edit().putString("current", l.hostId).apply()
         mirror.settle()                                        // each laptop has its own permissions
+        p2p.moved()
         io.execute { link.stop(); link.start(l) }
     }
 
@@ -427,7 +432,7 @@ class Hub(private val ctx: Context) : Sink {
 
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
-        if (current == l.hostId) { mirror.stop("user"); current = null; io.execute { link.stop() } }
+        if (current == l.hostId) { mirror.stop("user"); current = null; p2p.moved(); io.execute { link.stop() } }
         mayControl.put(l.hostId, false); mayStart.put(l.hostId, false)
     }
 
@@ -506,6 +511,7 @@ class Hub(private val ctx: Context) : Sink {
                 cancelledRecording = false
             }
             "mirror" -> main.post { mirror.told(m) }
+            "phones", "p2p" -> main.post { p2p.told(m) }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
     }
@@ -552,6 +558,10 @@ class Hub(private val ctx: Context) : Sink {
         return true
     }
 
+    /** For another phone: the whole text, read while SyncPad is in front. */
+    internal fun clipNow() = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull().orEmpty()
+    internal fun clipFromPhone(s: String) { runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("SyncPad", s)) } }
+
     fun fetchClip() = link.json(JSONObject().put("t", "clipget"))
 
     // ---- files
@@ -588,8 +598,9 @@ class Hub(private val ctx: Context) : Sink {
 
     fun clearFinished() { transfers.removeAll { !it.running } }
 
-    fun open(t: Transfer) {
-        val u = t.uri ?: return
+    fun open(t: Transfer) = t.uri?.let { openFile(it) } ?: Unit
+
+    fun openFile(u: Uri) {
         runCatching {
             ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, ctx.contentResolver.getType(u) ?: "*/*")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -672,7 +683,7 @@ class Hub(private val ctx: Context) : Sink {
         }
     }
 
-    private fun saveTo(name: String, write: (OutputStream) -> Unit): Uri? {
+    internal fun saveTo(name: String, write: (OutputStream) -> Unit): Uri? {
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = ctx.contentResolver
             val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {

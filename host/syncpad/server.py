@@ -35,6 +35,7 @@ class Transfer:
     def __init__(self, name, size, to_phone, state):
         self.name, self.size, self.to_phone, self.state = name, size, to_phone, state
         self.done, self.path = 0, None      # state: waiting, active, done, failed
+        self.phone = None                   # the one phone it goes to (device id); None: the first that connects
 
 
 def safe_name(name: str) -> str:
@@ -65,6 +66,10 @@ def clamp(v, lo, hi):
 
 class PhoneError(Exception):
     """Shown to the person as is."""
+
+
+class PhoneSilent(PhoneError):
+    """Not there, or no answer: trying again may help."""
 
 
 class PhoneReply:
@@ -101,6 +106,7 @@ class Session:
         self.clipsync = True
         self.cable = False
         self.mirror = False         # this phone's app can show its screen here
+        self.p2p = False            # it can send to other phones and take from them
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -238,6 +244,8 @@ class Session:
             self.server.config.set_remote(self.device_id, m.get("id", ""))
         elif t == "mirror" and self.server.mirror:
             self.server.mirror.told(self, m)
+        elif t == "p2p":
+            self.server.phones.told(self, m)
 
     def _record(self):
         show = self.server.on_record
@@ -323,6 +331,8 @@ class Server:
         self.link_backend = None             # linkbackend.LinkBackend: what the Laptops tab and tray use
         self.link = None                     # link.Link, once enable_link() ran: laptops controlling laptops
         self.mirror = None                   # set by the app: mirror.Mirror, the phone's screen on this laptop
+        from .phones import Phones
+        self.phones = Phones(self)           # from one phone to another
         from .agent import session_locked
         self.session_locked = session_locked
 
@@ -457,6 +467,7 @@ class Server:
             threading.Thread(target=self._discovery_loop, args=(d,), daemon=True).start()
         if self.clip:
             self.clip.start()
+        self.phones.start()
         return self
 
     def stop(self):
@@ -467,6 +478,7 @@ class Server:
             self.link.stop()
         if self.mirror:
             self.mirror.close()
+        self.phones.stop()
         for s in [*self._socks, *self._cable_socks.values()]:
             s.close()
         for s in self.all_sessions():
@@ -634,7 +646,7 @@ class Server:
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True))
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("p2p") in (1, True))
             elif kind == KIND_MIRROR:
                 ch.max_recv = wire.MAX_FRAME
                 ch.send(b'{"t":"welcome","mirror":1}')
@@ -666,9 +678,10 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr, mirror=False):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False, p2p=False):
         s = Session(self, ch, keys, device_id, model, addr)
         s.mirror = mirror
+        s.p2p = p2p
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
@@ -677,9 +690,11 @@ class Server:
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,
                h=self.config.host_id.hex(), ips=local_ips(),
                r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "",
-               link=self.link_role())
-        for oid, (path, name, size, _) in list(self.offers.items()):
-            s.send(t="offer", id=oid, name=name, size=size)
+               link=self.link_role(), p2p=1)
+        for oid, (path, name, size, t) in list(self.offers.items()):
+            if self._offered_to(t, device_id):
+                s.send(t="offer", id=oid, name=name, size=size)
+        self.phones.joined(s)
         self.on_change()
         ch.sock.settimeout(IDLE_LIMIT)
         try:
@@ -698,6 +713,7 @@ class Server:
             s.close()
             with self.slock:
                 self.sessions.pop(s.sid, None)
+            self.phones.refresh()
             self.on_change()
 
     def _look(self, ch, on):
@@ -926,11 +942,21 @@ class Server:
                 r = PhoneReply(ch, m)
                 waiting[1].put(r)
                 r.finished.wait()
+        elif m.get("t") == "p2p":
+            self.phones.serve(ch, device_id, m)
         elif m.get("t") == "get":
-            self._send_offer(ch, str(m["id"]))
+            self._send_offer(ch, str(m["id"]), device_id)
 
-    def _send_offer(self, ch, oid):
+    def _offered_to(self, t, device_id):
+        """With several phones connected, a file goes to one of them: the one it was offered to first."""
+        if t.phone is None or t.phone not in self.config.devices:
+            t.phone = device_id
+        return t.phone == device_id
+
+    def _send_offer(self, ch, oid, device_id):
         path, name, size, t = self.offers[oid]
+        if not self._offered_to(t, device_id):
+            return
         t.state, t.done = "active", 0
         try:
             with open(path, "rb") as f:
@@ -956,17 +982,18 @@ class Server:
                 self.transfers.remove(t)
 
     # ---- asking the phone for its files
-    def ask(self, op, timeout=12.0, **args):
-        live = self.all_sessions()
+    def ask(self, op, timeout=12.0, device=None, **args):
+        """device: which phone; otherwise the one that has been connected the longest."""
+        live = [s for s in self.all_sessions() if device is None or s.device_id == device and not s.closed]
         if not live:
-            raise PhoneError("Your phone is not connected")
+            raise PhoneSilent("Your phone is not connected" if device is None else "That phone is not connected")
         s, rid, q = live[0], secrets.token_hex(8), queue.Queue(1)
         self.asks[rid] = (s.device_id, q)
         s.send(t="ask", rid=rid, op=op, **args)
         try:
             r = q.get(timeout=timeout)
         except queue.Empty:
-            raise PhoneError("Your phone did not answer") from None
+            raise PhoneSilent("Your phone did not answer" if device is None else "That phone did not answer") from None
         finally:
             self.asks.pop(rid, None)
         if r.head.get("err"):
@@ -974,8 +1001,8 @@ class Server:
             raise PhoneError(str(r.head["err"])[:200])
         return r
 
-    def phone_list(self, path=""):
-        with self.ask("list", path=path) as r:
+    def phone_list(self, path="", device=None):
+        with self.ask("list", path=path, device=device) as r:
             return r.head
 
     def phone_get(self, path, name, size, folder: Path) -> Path:
@@ -1069,7 +1096,8 @@ class Server:
         self.transfers.appendleft(t)
         live = self.all_sessions()
         for s in live:
-            s.send(t="offer", id=oid, name=p.name, size=p.stat().st_size)
+            if self._offered_to(t, s.device_id):         # the phone the window names, not every one that is here
+                s.send(t="offer", id=oid, name=p.name, size=p.stat().st_size)
         return bool(live)
 
     # ---- misc services
