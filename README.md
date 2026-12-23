@@ -2,7 +2,7 @@
 
 Your Android phone as a trackpad, keyboard, air mouse, presenter, gamepad, shortcut deck,
 file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or Bluetooth.
-The laptop can show and control the phone too.
+The laptop can show and control the phone too, remembers what you copied, and passes files from one phone to another.
 And with **Laptop Link**, two Windows laptops share one mouse and keyboard, or one shows and controls the other in a window.
 
 **Download: [syncpad-dark.vercel.app](https://syncpad-dark.vercel.app)**, or from [Releases](https://github.com/DarkNull07/SyncPad/releases).
@@ -62,18 +62,37 @@ Wi-Fi or the internet, and turns when the phone turns. The page has Back, Home, 
   accessibility service, has no internet access, and takes orders only from SyncPad. SyncPad itself never asks for accessibility.
 - **Limits set by Android:** it asks every time, and newer versions stop sharing when the phone locks. Both end if you turn on **Start without
   asking** on the phone's Share screen page and set it up over the cable once (some phones also need *Disable permission monitoring*). SyncPad must be
-  open on the phone, and the picture comes back if you unlock within ten minutes. Protected apps (banking, some video) stay black. The phone's sound is not sent.
+  open on the phone, and the picture comes back if you unlock within ten minutes. Protected apps (banking, some video) stay black.
+- **Sound (0.10):** off until you press the speaker on the Phone screen page and allow it on the phone. Needs Android 10 and the whole screen shared. The phone keeps playing too.
+  Android calls the permission *microphone*; SyncPad uses it only for what apps play and never opens the microphone. Calls and some music and video apps do not allow it and stay silent.
+
+## Clipboard history (0.10)
+
+On the laptop under *More*, on the phone under *More* while it is connected. Text, links and pictures copied on the laptop or a linked laptop, and text sent from
+your phones: up to 200 entries, with search, pins, copy again and send to a device. Pictures can be copied on the laptop only.
+
+- It is on from the start and kept in memory only, so it is gone when SyncPad closes. Pinned entries are saved, encrypted for your Windows account (DPAPI); *Keep after a restart* in Options
+  does that for all of them. Turning the history off deletes everything in it.
+- What a password manager or app marks as secret is never kept, nor are SyncPad's own pairing links and codes. A password copied from an ordinary text is kept like any text.
+- Every paired phone can look through the list while it is connected.
+
+## Phone to phone (0.10)
+
+Files and copied text from one paired phone to another. Both are paired with the laptop, which passes everything on and has to be on. On the phone: *Send to another phone* in the share menu or
+under More. On the laptop: More > *Phone to phone* (choosing files there needs *Phone files* on the sending phone). The other phone is asked first, unless it chose to always accept from that one; an
+unanswered file waits for up to a day. The laptop keeps a file in a temporary folder until it is passed on, and copied text in memory only. This is new and not yet widely tested on two real phones.
 
 ## The laptop window
 
 The window is drawn with WebView2 (part of Windows 11; Windows 10 may need the Evergreen runtime) in the
-website's style, light or dark: Overview, Phones, Laptops, Files, Phone screen and Settings, with `Ctrl+K` to find
-any page or setting. It resizes, snaps, keeps its size, and leaves a hidden taskbar reachable when maximised. It is created only when opened, so SyncPad in the tray runs no browser process. If WebView2 is missing or the
+website's style, light or dark: Overview, Phones, Laptops, Files, Phone screen and Settings, with Clipboard history and Phone to phone under More, and `Ctrl+K` to find
+any page or setting. It resizes, snaps, keeps its size, and leaves a hidden taskbar reachable when maximised. It is created only when opened, so SyncPad in the tray runs no browser process, and there it sleeps until something happens: in our test it used almost no processor time. If WebView2 is missing or the
 page does not load, the classic window opens instead; turn off *Use the new window* in Settings to keep the classic one.
 The design study is in [docs/design](docs/design/README.md).
 
 ## Files and shortcuts
 
+- **From the laptop to the phone**: with several phones connected, a file goes to one of them, not to all.
 - **Laptop files** (phone: More): browse, search, preview, rename, delete to the Recycle Bin, save to the phone (folders as
   zip), upload into a folder, open on the laptop. Programs are shown in their folder, never started from the list.
 - **Phone files** (laptop: Files): off until you turn on *Phone files* in More > Share and allow file access in Android.
@@ -123,6 +142,7 @@ keystrokes, is AES-256-GCM encrypted and authenticated with fresh keys per conne
 works for one phone and expires after 10 minutes. Laptop-side keys are protected with Windows DPAPI.
 There is no forward secrecy: someone who records traffic and later steals the key could read it.
 A paired phone has full control of the laptop, so press *Forget* if you lose it.
+What the clipboard history keeps, and what never, is under [Clipboard history](#clipboard-history-010).
 
 Away from home, iroh's free address and relay servers help the two find each other. A relay sees only
 encrypted traffic, plus addresses and amounts. Both apps ask GitHub for the newest version number now
