@@ -1449,10 +1449,13 @@ class WebApp:
             device = bytes.fromhex(did) if did else None
         except ValueError:
             device = None
+        if did and device not in self.config.devices:       # forgotten meanwhile: never to another phone instead
+            self.say("That phone is no longer paired", "warn")
+            return
         sent = 0
         for p in paths:
             try:
-                self.server.offer(p, device if device in self.config.devices else None)
+                self.server.offer(p, device)
                 sent += 1
             except OSError:
                 self.say(f"Cannot read {os.path.basename(p)}", "warn")
