@@ -580,3 +580,20 @@ Only for showing; nothing depends on it, and older versions ignore it.
 - Phone to laptop, control stream: `{"t":"health","battery":0..100,"charging":bool,"rtt":ms}`, each part optional. Sent on connecting, when the battery
   changes, and when the delay changed clearly (at most every 5 s). The laptop drops values outside these ranges.
 - Laptop to laptop: `"power":{"battery","charging"}` in the first L_HELLO, and later an L_HELLO holding only `power` whenever it changes.
+
+## Phone to phone, directly
+
+Two phones that paired with each other need no laptop. iroh carries everything: it proves who the other side is (the endpoint
+id is the public key), encrypts, and finds the way: the same Wi-Fi or a hotspot also without internet, a direct path through
+both routers, or a relay. The way through the laptop ("Phone to phone" above) stays for when none of these works.
+
+| ALPN | For |
+|---|---|
+| `syncpad-pair-phone/1` | Pairing, only while a code is shown |
+| `syncpad-phone/1` | Paired phones only; anyone else is refused before a stream is opened |
+
+A stream is a row of frames: length u32 big endian, then at most 1 MiB. The first frame of a stream is JSON and says what it is for.
+
+### Pairing and finding each other
+
+### Files and copied text
