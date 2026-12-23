@@ -95,7 +95,7 @@ class Config:
         if v.get("uid"):
             out["uid"] = v["uid"]
         if v.get("kind") == "host":
-            out.update(kind="host", perms=v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
+            out.update(kind="host", perms=v.get("base") or v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
                        addrs=v.get("addrs", []), cable=v.get("cable", []), port=v.get("port", wire.TCP_PORT))
         return out
 
@@ -151,7 +151,7 @@ class Config:
     def add_host(self, device_id: bytes, key: bytes, name: str, fp: str, addrs=(), port=wire.TCP_PORT, remote=""):
         with self.lock:
             old = self.devices.get(device_id, {})
-            perms = old.get("perms", dict(LINK_PERMS)) if old.get("kind") == "host" else dict(LINK_PERMS)
+            perms = dict(old.get("base") or old.get("perms", LINK_PERMS)) if old.get("kind") == "host" else dict(LINK_PERMS)
             addrs, cable = _split_addrs(addrs, old.get("cable", []))
             self.devices[device_id] = {"key": key, "name": str(name)[:60], "seen": time.time(), "remote": remote or old.get("remote", ""),
                                        "kind": "host", "perms": perms, "fp": fp, "addrs": addrs, "cable": cable, "port": int(port)}
@@ -171,6 +171,8 @@ class Config:
             for k, v in perms.items():
                 if k in LINK_PERMS:
                     d["perms"][k] = v
+                    if v is False and "base" in d:          # temporary permissions (hub.Leases): a no outlasts them
+                        d["base"][k] = v
             self.save()
             return True
 

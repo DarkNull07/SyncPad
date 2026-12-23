@@ -16,6 +16,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <link rel="stylesheet" href="phones2.css">
 <link rel="stylesheet" href="clips.css">
 <link rel="stylesheet" href="desk.css">
+<link rel="stylesheet" href="hub.css">
 </head>
 <body>
 <div class="win" id="win">
@@ -46,8 +47,10 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 
 <!-- ================= pages (one <template> per section id; sections without one get a "soon" page) -->
 <template id="p-home">
- <header class="ph"><h1 id="h-title">SyncPad</h1><p class="sub" id="h-sub"></p></header>
+ <header class="ph row-h"><div><h1 id="h-title">SyncPad</h1><p class="sub" id="h-sub"></p></div><div class="seg small" id="h-look" role="radiogroup" aria-label="Show devices as"><span class="thumb"></span><button role="radio" data-v="side">Side by side</button><button role="radio" data-v="map">Map</button></div></header>
  <div class="desk" id="desk"></div>
+ <div class="dmap" id="dmap" hidden></div>
+ <div class="quick" id="quick"></div>
  <button class="event" id="h-event" hidden></button>
  <div class="recent" id="h-recwrap"><div class="rhead"><span class="k">Recent files</span><button class="lnk" id="h-all" data-go="files" hidden>See all</button></div><div class="list" id="h-recent"></div></div>
 </template>
@@ -128,6 +131,11 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  <div class="cl-live" id="cl-live" role="status"></div>
 </template>
 
+<template id="p-activity">
+ <header class="ph row-h"><div><h1>Activity</h1><p class="sub">What happened between your devices. Kept on this laptop only.</p></div><div class="row nomt"><div class="cl-dev"><select id="ac-dev" aria-label="Device"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div><button class="btn ghost" id="ac-clear">Clear</button></div></header>
+ <div id="ac-list"></div>
+</template>
+
 <template id="p-settings">
  <header class="ph"><h1>Settings</h1><p class="sub" id="set-sub"></p></header>
  <div class="setcols">
@@ -164,6 +172,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <script src="phones2.js"></script>
 <script src="clips.js"></script>
 <script src="desk.js"></script>
+<script src="hub.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

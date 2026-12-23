@@ -155,8 +155,10 @@ class Audit:
     def __init__(self, path: Path):
         self.path = Path(path)
         self._lock = threading.Lock()
+        self.on_entry = lambda e: None       # hub.py's timeline
 
     def write(self, **entry):
+        self.on_entry(entry)
         entry.setdefault("at", time.strftime("%Y-%m-%d %H:%M:%S"))
         try:
             with self._lock:
@@ -201,6 +203,7 @@ class _TSession:
         self.started = 0.0
         self.spans = None          # return edges from the controller's layout: [side, coord, start, end]
         self.monitors = []         # the controller's monitors, from its L_HELLO
+        self.power = {}            # its battery, from there too
         self.elevated = False
         self.held = set()          # buttons the controller holds down here
         self.late = None           # a push that overtook the button's release: looked at again then
@@ -254,6 +257,7 @@ class LinkTarget:
         self._lock = threading.RLock()
         self._stop = False
         self._flags = 0
+        self.power = {}               # this laptop's battery, as hub.battery() has it
         self._told_locked = set()     # device ids that heard "locked" and not yet "unlocked"
         threading.Thread(target=self._watch, daemon=True, name="syncpad-link-watch").start()
 
@@ -287,7 +291,7 @@ class LinkTarget:
             ch.send(json.dumps({"t": "welcome", "v": wire.LINK_VERSION, "sid": s.sid, "udp": self.udp_port,
                                 "name": socket.gethostname(), "screen": list(vs),
                                 "monitors": self.monitors(), "remote": getattr(self.config, "remote_id", ""),
-                                "caps": CAPS}).encode())
+                                "caps": CAPS, "power": self.power}).encode())
             self.config.host_seen(device_id, addr[0] if addr else None, bool(addr) and self.is_cable(addr[0], s.local))
             self.on_status(self.status())
             ch.sock.settimeout(IDLE)
@@ -386,6 +390,10 @@ class LinkTarget:
                 return
             if isinstance(m.get("monitors"), list):
                 s.monitors = m["monitors"]
+            if isinstance(m.get("power"), dict):
+                s.power = m["power"]
+                if len(m) == 1:
+                    return
             if isinstance(m.get("remote"), str):
                 _set_remote(self.config, s.device_id, m["remote"])
             self.on_hello(s.device_id, m)
@@ -728,6 +736,19 @@ def connect(config, device_id: bytes, host: str, port: int, timeout=3.0, hello=N
         raise
 
 
+def why_not(e) -> str:
+    """One word for a failed try, for hub.py."""
+    if isinstance(e, ConnectionRefusedError):
+        return "refused"
+    if isinstance(e, TimeoutError):
+        return "silent"
+    if isinstance(e, WireError):
+        return "other" if "not SyncPad" in str(e) else "hungup"
+    if isinstance(e, ConnectionError):
+        return "hungup"
+    return "network"
+
+
 CABLE, LAN, INTERNET = 0, 1, 2                          # better routes first
 
 
@@ -874,6 +895,8 @@ class LinkController:
         self._ubound = ""              # the address it is bound to
         self._sendto = self._usock.sendto      # the tests drop packets here
         self.flags = 0
+        self.power = {}                # this laptop's battery
+        self.tried = {}                # way -> why the last try there failed: hub.diagnose_laptop() has the words
 
     # ---- lifecycle
     def start(self):
@@ -1017,7 +1040,7 @@ class LinkController:
             trying.append(me)
 
             def run():
-                r = None
+                r, bad = None, None
                 try:
                     with lock:
                         if delay:                       # no longer than the others need to fail
@@ -1027,9 +1050,12 @@ class LinkController:
                             idle[0] -= 1
                     if not over and self._run:
                         r = fn(worst) if fn in (self._find, self._called) else fn()
-                except (OSError, WireError, ValueError, KeyError, TypeError, IndexError):
-                    pass
+                        bad = "unseen" if r is None and fn != self._called else None
+                except (OSError, WireError, ValueError, KeyError, TypeError, IndexError) as e:
+                    bad = why_not(e)
                 finally:
+                    if bad and not over and worst == INTERNET:
+                        self.tried["found" if fn == self._find else ("cable", "lan", "internet")[rank]] = bad
                     with lock:
                         trying[:] = [t for t in trying if t is not me]
                         if r is not None and not over and r.rank <= worst:
@@ -1120,7 +1146,7 @@ class LinkController:
         if isinstance(welcome.get("remote"), str):
             _set_remote(self.config, self.device_id, welcome["remote"])
         try:
-            self._tcp(pack_json(L_HELLO, {**self.hello(), "caps": CAPS}))
+            self._tcp(pack_json(L_HELLO, {**self.hello(), "caps": CAPS, "power": self.power}))
             if self.spans is not None:
                 self._tcp(pack_json(L_LAYOUT, {"edges": self.spans}))
             self.on_hello(self.device_id, welcome)
@@ -1332,6 +1358,10 @@ class LinkController:
                 for k in ("screen", "monitors"):
                     if isinstance(m.get(k), list):
                         self.welcome[k] = m[k]
+                if isinstance(m.get("power"), dict):
+                    self.welcome["power"] = m["power"]
+                    if len(m) == 1:
+                        return
                 self.on_hello(self.device_id, self.welcome)
         else:
             self.on_message(self.device_id, data, self._tcp)
@@ -1590,6 +1620,7 @@ class Link:
         self.net.on_tick = self._net_tick
         self.server = None
         self.caps = {}                      # device id -> what that laptop's SyncPad can do
+        self.power = {}                     # this laptop's battery, see tell_power()
         self._calls = {}                    # token -> (device id, queue): calls asked for with L_DIAL
         self._calling = threading.Semaphore(8)
         self._fw = ("allowed", 0.0)         # what Windows Firewall says, and when it was read
@@ -1690,6 +1721,7 @@ class Link:
                                    on_hello=self._hello, net=self.net, caller=self.call,
                                    dialer=lambda rid: self.dialer(rid) if self.dialer else None,
                                    finder=lambda d: _find_host(d, self.net))
+                c.power = self.power
                 self.controllers[device_id] = c
                 c.start()
             return c
@@ -2128,6 +2160,26 @@ class Link:
             if c.connected:
                 c.send(pack_json(L_HELLO, c.hello()))
         self.target.send_screens()
+
+    def tell_power(self, power: dict):
+        """This laptop's battery changed: linked laptops show it."""
+        self.power = self.target.power = power
+        for c in list(self.controllers.values()):
+            c.power = power
+            if c.connected:
+                c.send(pack_json(L_HELLO, {"power": power}))
+        for s in list(self.target.sessions.values()):
+            try:
+                s.send(pack_json(L_HELLO, {"power": power}))
+            except (OSError, WireError):
+                pass
+
+    def power_of(self, device_id: bytes) -> dict:
+        """That laptop's battery as it last said."""
+        c = self.controllers.get(device_id)
+        if c is not None and c.connected and (c.welcome or {}).get("power"):
+            return c.welcome["power"]
+        return next((s.power for s in list(self.target.sessions.values()) if s.device_id == device_id and s.power), {})
 
     # ---- clipboard, files and other messages, either direction
     def send_to(self, device_id: bytes, data: bytes, bulk: bool = True) -> bool:

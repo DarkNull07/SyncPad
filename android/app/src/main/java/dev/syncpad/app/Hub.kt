@@ -262,6 +262,7 @@ class Hub(private val ctx: Context) : Sink {
             if (s.phase != Phase.CONNECTED) { recording = false; toldUnsteady = false; laptopLocked = false }
             p2p.linked(s.phase == Phase.CONNECTED)
             if (joined) offerClip()
+            tellHealth(joined)
             if (joined || s.phase != Phase.CONNECTED) clips.linked(joined)
         } }
         link.onMessage = ::message
@@ -269,12 +270,48 @@ class Hub(private val ctx: Context) : Sink {
         link.onLinkState = { h, st -> main.post { if (linkStates[h] != st) linkStates = linkStates + (h to st) } }
         link.onBeacon = { b -> main.post { val s = if (b.link) linkable + b.hostId else linkable - b.hostId; if (s != linkable) linkable = s } }
         pushOptions()
+        watchBattery()
         runCatching {
             cm.registerNetworkCallback(NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) = link.nudge()
                 })
         }
+    }
+
+    // ---- battery and delay, for the laptop's overview
+    private var battery = -1
+    private var charging = false
+    private var toldHealth = ""
+    private var toldRtt = -1
+    private var toldAt = 0L
+
+    /** Tells the laptop when the battery changed, or the delay did by enough to matter (then at most every 5 s). */
+    private fun tellHealth(all: Boolean = false) {
+        if (status.phase != Phase.CONNECTED) return
+        val b = "$battery $charging"
+        val now = android.os.SystemClock.elapsedRealtime()
+        val rtt = status.rtt
+        val moved = rtt >= 0 && now - toldAt >= 5000 && kotlin.math.abs(rtt - toldRtt) > maxOf(3, toldRtt / 4)
+        if (!all && b == toldHealth && !moved) return
+        val m = JSONObject().put("t", "health")
+        if (battery in 0..100) m.put("battery", battery).put("charging", charging)
+        if (rtt >= 0) { m.put("rtt", rtt); toldRtt = rtt; toldAt = now }
+        if (m.length() > 1) link.json(m)
+        toldHealth = b
+    }
+
+    private fun watchBattery() {
+        val seen = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: android.content.Intent?) {
+                val level = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: return
+                val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+                battery = if (level < 0 || scale <= 0) -1 else level * 100 / scale
+                charging = i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0
+                tellHealth()
+            }
+        }
+        runCatching { ctx.registerReceiver(seen, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) }
     }
 
     private fun pushOptions() {

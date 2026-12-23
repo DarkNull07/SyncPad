@@ -426,3 +426,22 @@ def test_abs_coords_hit_exact_pixel():
     for x, y in [(-1920, -200), (0, 0), (1919, 1079), (100, 7)]:
         ax, ay = abs_coords(x, y, vs)
         assert ax * vs[2] // 65536 + vs[0] == x and ay * vs[3] // 65536 + vs[1] == y
+
+
+def test_battery_reaches_the_other_laptop_both_ways(two):
+    a, b, _, _ = two
+    ready(a, b)
+    ida, idb = a.config.host_id, b.config.host_id
+    a.link.tell_power({"battery": 41, "charging": True})
+    b.link.tell_power({"battery": 80, "charging": False})
+    assert wait(lambda: b.link.power_of(ida).get("battery") == 41 and a.link.power_of(idb).get("battery") == 80)
+    assert a.link.controllers[idb].welcome.get("sid"), "the rest of what it said stays"
+    a.link.tell_power({"battery": 40, "charging": False})
+    assert wait(lambda: b.link.power_of(ida) == {"battery": 40, "charging": False})
+
+
+def test_failed_tries_leave_their_reason(two):
+    a, b, _, _ = two
+    c = ready(a, b)
+    b.stop()
+    assert wait(lambda: not c.connected, 10) and wait(lambda: c.tried.get("lan") in ("refused", "silent"), 12), c.tried
