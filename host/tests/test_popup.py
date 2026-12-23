@@ -533,6 +533,7 @@ def test_stop_in_the_popup_ends_control_and_keeps_out(two):  # noqa: F811
 def test_permissions_changed_here_are_looked_at_at_once(monkeypatch):
     monkeypatch.setattr(viewers, "LOOK", 30)
     from test_remotewin_window import Picture, fake_crowd
+    others = set(threading.enumerate())           # left behind by tests before this one
     c, _ = fake_crowd()
     ch = Picture()
     w = c.begin(b"a", ch, None, {})
@@ -542,7 +543,7 @@ def test_permissions_changed_here_are_looked_at_at_once(monkeypatch):
     assert wait(lambda: not ch.open, 1) and ch.said[-1]["why"] == "permission"
     w.done()
     assert c.facts().why(b"a") == "permission" and not c.facts().seen
-    assert wait(lambda: not [t for t in threading.enumerate() if t.name == "syncpad-viewers" and t.is_alive()], 1)
+    assert wait(lambda: not [t for t in threading.enumerate() if t.name == "syncpad-viewers" and t not in others], 1)
 
 
 def test_a_note_goes_to_the_page_and_to_the_popup_unless_the_page_is_in_front(two, monkeypatch):  # noqa: F811
