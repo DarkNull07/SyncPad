@@ -90,13 +90,17 @@ class Glass {
         matrixAt = GLES20.glGetUniformLocation(p, "m")
         GLES20.glUseProgram(p)
         val corners = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)); position(0) }
-        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners)
+        // Kept by OpenGL itself. A buffer of ours would be read at every draw and has to outlive them all, but R8 removes a
+        // field nobody reads: the memory was freed while in use, a corner was lost and half the picture stayed black.
+        val b = IntArray(1)
+        GLES20.glGenBuffers(1, b, 0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, b[0])
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, 32, corners, GLES20.GL_STATIC_DRAW)
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, 0)
         GLES20.glEnableVertexAttribArray(0)
-        keep = corners
+        check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "no corners" }
         return p
     }
-    /** OpenGL reads these at every draw, so they must stay. */
-    private var keep: Any? = null
 
     /** Takes the newest picture from Android. Must be called for each one, or Android stops drawing. */
     fun take() { screen.updateTexImage(); screen.getTransformMatrix(matrix) }
