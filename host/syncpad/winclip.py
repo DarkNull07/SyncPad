@@ -4,6 +4,8 @@ import threading
 import time
 from ctypes import wintypes
 
+from . import clipnote
+
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 u32.GetClipboardData.restype = wintypes.HANDLE
@@ -92,21 +94,25 @@ class Watcher(threading.Thread):
     """Calls on_text(s) when some other program changes the clipboard text."""
 
     def __init__(self, on_text):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name="syncpad-clip")
         self.on_text = on_text
         self.seq = sequence()
+        self.lock = threading.Lock()
 
     def put(self, s: str) -> None:
-        if set_text(s):
-            self.seq = sequence()    # our own write must not echo back
+        with self.lock:                  # Windows tells run() about it before set_text() is back
+            if set_text(s):
+                self.seq = sequence()    # our own write must not echo back
 
     def run(self):
+        news = clipnote.changes()
         while True:
-            time.sleep(0.3)
-            n = sequence()
-            if n == self.seq:
-                continue
-            self.seq = n
+            clipnote.wait(news)
+            with self.lock:
+                n = sequence()
+                if n == self.seq:
+                    continue
+                self.seq = n
             s = get_text(skip_secrets=True)
             if s:
                 self.on_text(s)

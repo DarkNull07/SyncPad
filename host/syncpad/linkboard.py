@@ -11,6 +11,8 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+from . import clipnote
+
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
@@ -229,6 +231,10 @@ class WinBoard:
     # ---- what LinkClip calls
     def seq(self):
         return self.u.GetClipboardSequenceNumber()
+
+    def changes(self):
+        """An event Windows sets when the clipboard changes (clipnote)."""
+        return clipnote.changes()
 
     def owned(self):
         return self.hwnd is not None and self.u.GetClipboardOwner() == self.hwnd

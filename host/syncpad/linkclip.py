@@ -18,6 +18,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from . import clipnote
 from .wire import L_CLIP, L_CLIP_GET, M_DATA
 
 EAGER = 1_000_000            # text this size or less is sent with the offer
@@ -103,6 +104,7 @@ class LinkClip:
         self._offers = OrderedDict()   # id -> (kind "clip"|"drag", snapshot) of this laptop's offers
         self._seq = None
         self._stop = False
+        self._news = None              # clipnote's event, when the board has one; else it is asked every `poll` seconds
         self._pending = {}             # (peer, id) -> offer from that laptop
         self._incoming = {}            # (peer, id, i) -> [file, path, got, size, name, job]
         self._jobs = {}                # (peer, id) -> file job
@@ -114,11 +116,16 @@ class LinkClip:
             self._seq = self.board.seq()
         except OSError:
             self._seq = None
+        if hasattr(self.board, "changes"):
+            self._news = self.board.changes()
         threading.Thread(target=self._loop, daemon=True, name="syncpad-link-clip").start()
         return self
 
     def stop(self):
         self._stop = True
+        if self._news is not None:
+            clipnote.forget(self._news)
+            self._news.set()
 
     def _allowed(self, peer_id, what="clipboard"):
         st = self.link.config.settings
@@ -138,7 +145,12 @@ class LinkClip:
     # ---- local copies
     def _loop(self):
         while not self._stop:
-            time.sleep(self.poll)
+            if self._news is None:
+                time.sleep(self.poll)
+            else:
+                clipnote.wait(self._news)
+                if self._stop:
+                    return
             try:
                 n = self.board.seq()
             except OSError:

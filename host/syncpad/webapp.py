@@ -136,6 +136,18 @@ def arr_dict(arr: Arrangement) -> list:
     return out
 
 
+class Inbox(queue.Queue):
+    """A queue that also sets the pump's event, so that nobody has to look into it."""
+
+    def __init__(self, wake):
+        super().__init__()
+        self.wake = wake
+
+    def put(self, item, block=True, timeout=None):
+        super().put(item, block, timeout)
+        self.wake.set()
+
+
 # ================================================================ native overlays
 class OverlayThread:
     """A hidden Tk root on its own thread, for overlay.py's click-through windows and the recording card."""
@@ -143,6 +155,7 @@ class OverlayThread:
     def __init__(self):
         self.q: queue.Queue = queue.Queue()
         self.root = None
+        self.caller = None
         self.overlays = None
         self.notice = None
         self._started = False
@@ -153,24 +166,34 @@ class OverlayThread:
             self._started = True
             self._thread = threading.Thread(target=self._run, daemon=True, name="syncpad-overlays")
             self._thread.start()
+        self._put(fn)
+
+    def _put(self, fn):
         self.q.put(fn)
+        if self.caller is not None:             # until then _run's first turn finds it
+            self.caller.wake()
 
     def _run(self):
         import tkinter as tk
         from .overlay import Overlays
+        from .tkcall import TkCall
         self.root = tk.Tk()
         self.root.withdraw()
         k = self.root.winfo_fpixels("1i") / 96
         self.overlays = Overlays(self.root, k)
         self.k = k
 
+        def end():
+            self.caller.close()
+            self.overlays.close()
+            self.root.destroy()
+
         def pump():
             try:
                 while True:
                     fn = self.q.get_nowait()
                     if fn is None:
-                        self.overlays.close()
-                        self.root.destroy()
+                        self.root.after(0, end)         # not from inside a call: it takes Tk away
                         return
                     try:
                         fn(self)
@@ -178,8 +201,7 @@ class OverlayThread:
                         pass
             except queue.Empty:
                 pass
-            self.root.after(30, pump)
-        self.root.after(0, pump)
+        self.caller = TkCall(self.root, pump)
         self.root.mainloop()
 
     def recording(self, on):
@@ -210,7 +232,7 @@ class OverlayThread:
 
     def stop(self, wait=0):
         if self._started:
-            self.q.put(None)
+            self._put(None)
             if wait:
                 self._thread.join(wait)
 
@@ -501,7 +523,8 @@ class WebApp:
     def __init__(self, config, server, usb, hidden=False):
         self.config, self.server, self.usb = config, server, usb
         self.hidden = hidden
-        self.q: queue.Queue = queue.Queue()
+        self.wake = threading.Event()           # something for the pump
+        self.q: queue.Queue = Inbox(self.wake)
         self.out: list = []                     # events for the page, sent in one batch per tick
         self.out_lock = threading.Lock()
         self.dirty: set = set()
@@ -525,7 +548,7 @@ class WebApp:
         # Laptop-to-laptop link: the server provides the backend (linkui.LinkBackend); until then nobody is found.
         self.link = getattr(server, "link_backend", None) or NullBackend()
         self.link_q: queue.Queue = queue.Queue()
-        self.link.set_listener(self.link_q.put)
+        self.link.set_listener(self._link_in)
         self.asks: dict = {}
         self.waiting: dict = {}                 # questions the page has not answered: shown again when it opens
         self.dark = False
@@ -603,6 +626,7 @@ class WebApp:
         """The page never came up: the classic window takes over for this run (and says why in the log)."""
         log(f"web window failed to load ({self.load_failed}); using the classic window")
         self.quitting = True
+        self.wake.set()
         if self.tray:
             try:
                 self.tray.stop()
@@ -637,6 +661,7 @@ class WebApp:
         win.events.closed += lambda: self._closed(win)
         win.events.resized += lambda width, height: self._resized(width, height)
         self.window = win
+        self.wake.set()                         # the pump keeps the page's pace from here on
 
         win.events.maximized += lambda: self.zoom_changed()
         win.events.restored += lambda: self.zoom_changed()
@@ -806,6 +831,7 @@ class WebApp:
             except Exception:
                 pass
         self.want_show.set()
+        self.wake.set()
 
     def _shutdown(self):
         if self.tray:
@@ -947,6 +973,11 @@ class WebApp:
             return None
 
     # ---------------------------------------------------------------- pump
+    def _link_in(self, e):
+        self.link_q.put(e)
+        if self.window or e.kind != "status":   # every laptop's status comes once a second, and shows only in the window
+            self.wake.set()
+
     def _pump_loop(self):
         tick = 0
         while not self.quitting:
@@ -958,8 +989,12 @@ class WebApp:
                 except Exception:
                     pass
             tick += 1
-            # With the window closed there is nothing to draw, so look less often.
-            time.sleep(0.12 if self.window else 0.4)
+            # With the window closed there is nothing to draw: sleep until something comes in.
+            if self.window:
+                time.sleep(0.12)
+            else:
+                self.wake.wait(10.0)
+            self.wake.clear()                   # before looking: what comes from now on wakes it again
 
     def _pump(self, tick):
         try:
@@ -992,7 +1027,7 @@ class WebApp:
                 self._link_event(self.link_q.get_nowait())
         except queue.Empty:
             pass
-        link = self.config.pair_link(self.server.port)
+        link = self.config.pair_link(self.server.port) if self.window else self._link      # the page asks when it opens
         if link != self._link:
             self._link = link
             if self._link is not None:
