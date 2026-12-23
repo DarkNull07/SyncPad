@@ -37,6 +37,7 @@ class ScreenSource(private val ctx: Context, private val projection: MediaProjec
     private var codecInput: Surface? = null
     private var config = ByteArray(0)
     private var wish = Wish()
+    private val side = Side()
     private var asked = 0                    // the longest side the encoder was made for
     private var rates: android.util.Range<Int>? = null
 
@@ -115,7 +116,7 @@ class ScreenSource(private val ctx: Context, private val projection: MediaProjec
     private var shape = Point()
 
     /** The longest side now, by what was asked, the network and the heat. */
-    private fun limit(): Int = heat.side(Flow.fitting(flow.rate, wish.width, asked.takeIf { it > 0 && codec != null }))
+    private fun limit(): Int = heat.side(side.pick(flow.rate, wish.width))
 
     private fun reshape() {
         val s = screen()
@@ -125,6 +126,7 @@ class ScreenSource(private val ctx: Context, private val projection: MediaProjec
         glass!!.screen.setDefaultBufferSize(f.w, f.h)
         display?.resize(f.w, f.h, ctx.resources.displayMetrics.densityDpi)
         hold = now() + .08
+        flow.restart()
         out?.geometry(f.w, f.h)
         restart()
     }
@@ -213,6 +215,7 @@ class ScreenSource(private val ctx: Context, private val projection: MediaProjec
         val before = fit
         reshape()
         if (fit === before) { tell(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bits(flow.rate.toInt())); out.geometry(fit.w, fit.h) }
+        flow.restart()
         restart()
     }
 

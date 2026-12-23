@@ -164,6 +164,8 @@ window.MirrorPage = (() => {
     const c = U.canvas, vw = U.vw || geo.w, vh = U.vh || geo.h, k = Math.min(1, 2 * U.sw * devicePixelRatio / vw);
     const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
     if (c.width === w && c.height === h) return;
+    // The phone sends a smaller picture for a while: it is drawn larger. A new size would empty the canvas, seen as a black flash.
+    if (!keep && U.pic && w < c.width && Math.abs(w * c.height / (h * c.width) - 1) < .02) return;
     let old = null;
     if (keep && U.pic) { old = document.createElement('canvas'); old.width = c.width; old.height = c.height; old.getContext('2d').drawImage(c, 0, 0); }
     c.width = w; c.height = h; U.ctx.imageSmoothingQuality = 'medium';
