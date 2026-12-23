@@ -238,12 +238,12 @@ def diagnose_phone(f):
                  "" if f["network"] else "Connect to Wi-Fi, or use a cable.")]
     if f["firewall"] == "blocked":
         out.append(check("bad", "Windows keeps other devices out", "A firewall rule blocks SyncPad.", "Windows Security, Firewall: allow SyncPad."))
+    out.append(check("bad", f"{n} has not called this laptop", f"The phone always starts the connection. Last seen: {f['last'] or 'never'}.", f"Open SyncPad on {n}, and use the same Wi-Fi if you can."))
     out.append({"ready": check("ok", "A phone is on the cable", "Open SyncPad on it."), "waiting": check("bad", "The phone on the cable waits for you", "", "Tap Allow on the phone.")}
                .get(f["usb"], check("unknown", "No phone on a cable")))
     out.append(check("ok", "This laptop can be found from other networks") if f["online"] else
                check("bad", "This laptop can't be found from other networks", "" if f["remote_here"] else "It is turned off in Settings.",
                      "Check the internet connection here." if f["remote_here"] else "Settings: turn on “Reachable from other networks”."))
-    out.append(check("unknown", f"{n} calls this laptop, not the other way round", f"Last seen: {f['last'] or 'never'}.", f"Open SyncPad on {n}, and use the same Wi-Fi if you can."))
     return out
 
 
