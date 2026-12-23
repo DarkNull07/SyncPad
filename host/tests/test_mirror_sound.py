@@ -93,6 +93,9 @@ def test_stops_when_nobody_looks(srv, monkeypatch):
     page.send(t="pause", v=True)
     screen.expect({"t": "pause", "v": True})
     screen.ch.send(packet(1))
+    end = time.monotonic() + 3
+    while srv.mirror.live.sound_got < 1 and time.monotonic() < end:      # dropped before the pause is over
+        time.sleep(0.005)
     page.send(t="pause", v=False)
     screen.expect({"t": "pause", "v": False})
     screen.ch.send(packet(2))
