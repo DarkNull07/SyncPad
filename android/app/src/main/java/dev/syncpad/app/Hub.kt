@@ -157,6 +157,9 @@ class Hub(private val ctx: Context) : Sink {
     val mayControl = Laptops("maycontrol") { mirror.poke() }
     /** The laptops whose Start is enough, without a question here each time. */
     val mayStart = Laptops("maystart") { mirror.settle() }
+    /** The laptops that may play this phone's sound while they see the screen. */
+    val maySound = Laptops("soundfor") { mirror.settleSound() }
+    var mirrorSound: Boolean by maySound
     /** The same two for the laptop in use. */
     var mirrorControl: Boolean by mayControl
     var mirrorFree: Boolean by mayStart
@@ -237,6 +240,10 @@ class Hub(private val ctx: Context) : Sink {
     /** This phone's screen on the laptop. */
     val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
     val addon = AddonControl(ctx)
+    /** Files and clipboard to and from the other phones of this laptop. */
+    val p2p = dev.syncpad.app.p2p.P2p(ctx, this)
+    /** What the laptop remembers of its clipboard, while its page is open. */
+    val clips = ClipHistory(this)
 
     init {
         val cable = ShellControl(ctx)
@@ -244,6 +251,7 @@ class Hub(private val ctx: Context) : Sink {
         cable.onChange = { main.post { mirror.settle() } }
         main.post { mirror.settle() }
         link.uid = phoneId()
+        link.sound = if (Build.VERSION.SDK_INT >= 29) 1 else 0
         link.mode = mode
         link.remote = remote
         tunnel?.onId = { link.tellRemote() }
@@ -252,7 +260,9 @@ class Hub(private val ctx: Context) : Sink {
             val joined = s.phase == Phase.CONNECTED && status.phase != Phase.CONNECTED
             status = s
             if (s.phase != Phase.CONNECTED) { recording = false; toldUnsteady = false; laptopLocked = false }
+            p2p.linked(s.phase == Phase.CONNECTED)
             if (joined) offerClip()
+            if (joined || s.phase != Phase.CONNECTED) clips.linked(joined)
         } }
         link.onMessage = ::message
         link.onIps = { l -> main.post { saveLaptop(l, makeCurrent = false) } }
@@ -303,6 +313,7 @@ class Hub(private val ctx: Context) : Sink {
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
         link.nudge()
         mirror.resumed()
+        p2p.resumed()
         addon.refresh()                            // back from Android's settings or its installer
         addon.forgetInstall()
         if (hidOn || mode == Mode.BT) hidLink.start()
@@ -383,11 +394,11 @@ class Hub(private val ctx: Context) : Sink {
         rest()
     }
 
-    /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way, no shared screen. */
+    /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way here or to another phone, no shared screen. */
     private fun rest() {
         if (front || mirror.busy) return
         runCatching { wifiLock?.release() }
-        if (transfers.none { it.running }) io.execute { if (!front && !mirror.busy) { link.stop(); tunnel?.close() } }
+        if (transfers.none { it.running } && !p2p.busy) io.execute { if (!front && !mirror.busy && !p2p.busy) { link.stop(); tunnel?.close() } }
     }
 
     /** A moment later, so the laptop still hears that it ended. */
@@ -420,6 +431,7 @@ class Hub(private val ctx: Context) : Sink {
         current = l.hostId
         prefs.edit().putString("current", l.hostId).apply()
         mirror.settle()                                        // each laptop has its own permissions
+        p2p.moved()
         io.execute { link.stop(); link.start(l) }
     }
 
@@ -427,8 +439,8 @@ class Hub(private val ctx: Context) : Sink {
 
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
-        if (current == l.hostId) { mirror.stop("user"); current = null; io.execute { link.stop() } }
-        mayControl.put(l.hostId, false); mayStart.put(l.hostId, false)
+        if (current == l.hostId) { mirror.stop("user"); current = null; p2p.moved(); io.execute { link.stop() } }
+        mayControl.put(l.hostId, false); mayStart.put(l.hostId, false); maySound.put(l.hostId, false)
     }
 
     // ---- Sink: goes to whichever transport is in use
@@ -496,7 +508,7 @@ class Hub(private val ctx: Context) : Sink {
     // ---- messages from the laptop
     private fun message(m: JSONObject) {
         when (m.optString("t")) {
-            "clip" -> main.post { receiveClip(m.optString("s"), m.optBoolean("asked")) }
+            "clip" -> main.post { receiveClip(m.optString("s"), m.optBoolean("asked"), m.optBoolean("secret")) }
             "offer" -> main.post { download(m.getString("id"), m.getString("name"), m.getLong("size")) }
             "notice" -> main.post { notice = m.optString("s") }
             "locked" -> main.post { laptopLocked = m.optBoolean("v") }
@@ -506,6 +518,8 @@ class Hub(private val ctx: Context) : Sink {
                 cancelledRecording = false
             }
             "mirror" -> main.post { mirror.told(m) }
+            "phones", "p2p" -> { val from = link.laptop?.hostId; main.post { if (from == current) p2p.told(m) } }       // not one that was left meanwhile
+            "hist" -> main.post { clips.told(m) }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
     }
@@ -520,15 +534,22 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     // ---- clipboard
+    private val SENSITIVE = "android.content.extra.IS_SENSITIVE"         // ClipDescription has it from Android 13 on
     private var lastClip: String? = null
     private var lastClipStamp = 0L
 
-    private fun receiveClip(s: String, asked: Boolean) {
+    private fun receiveClip(s: String, asked: Boolean, secret: Boolean = false) {
         if (s.isEmpty()) { if (asked) notice = "The laptop clipboard has no text"; return }
         lastClip = s
         clipText = s.take(400); clipFromLaptop = true
-        runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("SyncPad", s)) }
+        putClip(s, secret)
         if (asked) notice = "Copied from laptop"
+    }
+
+    /** An entry of the clipboard history, picked here or sent from the laptop's page. */
+    fun takeClip(s: String, sent: Boolean = false, cut: Boolean = false) {
+        receiveClip(s, asked = false)
+        notice = if (sent) "Copied from the laptop" else if (cut) "Copied the first ${s.length} characters" else "Copied. Paste it in any app"
     }
 
     /** Android only lets the focused app read the clipboard, so this runs when SyncPad comes to front. */
@@ -547,9 +568,23 @@ class Hub(private val ctx: Context) : Sink {
         if (auto && s == lastClip) return true
         lastClip = s
         clipText = s.take(400); clipFromLaptop = false
-        link.json(JSONObject().put("t", "clip").put("s", s.take(12_000)))
+        // What an app marked as sensitive, such as a password, may be sent by hand, but the laptop does not remember it.
+        link.json(JSONObject().put("t", "clip").put("s", s.take(12_000)).apply { if (clipSecret) put("secret", true) })
         if (!auto) notice = "Sent to laptop"
         return true
+    }
+
+    /** For another phone: the whole text, read while SyncPad is in front. */
+    internal fun clipNow() = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull().orEmpty()
+    internal fun clipFromPhone(s: String, secret: Boolean) = putClip(s, secret)
+    /** The app it was copied in marked it as sensitive. */
+    internal val clipSecret get() = runCatching { clipboard.primaryClipDescription?.extras?.getBoolean(SENSITIVE) }.getOrNull() == true
+
+    /** A secret stays marked, or sending it on from here would make an ordinary copy of it. */
+    private fun putClip(s: String, secret: Boolean) {
+        val c = ClipData.newPlainText("SyncPad", s)
+        if (secret) c.description.extras = android.os.PersistableBundle().apply { putBoolean(SENSITIVE, true) }
+        runCatching { clipboard.setPrimaryClip(c) }
     }
 
     fun fetchClip() = link.json(JSONObject().put("t", "clipget"))
@@ -588,8 +623,9 @@ class Hub(private val ctx: Context) : Sink {
 
     fun clearFinished() { transfers.removeAll { !it.running } }
 
-    fun open(t: Transfer) {
-        val u = t.uri ?: return
+    fun open(t: Transfer) = t.uri?.let { openFile(it) } ?: Unit
+
+    fun openFile(u: Uri) {
         runCatching {
             ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, ctx.contentResolver.getType(u) ?: "*/*")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -672,7 +708,7 @@ class Hub(private val ctx: Context) : Sink {
         }
     }
 
-    private fun saveTo(name: String, write: (OutputStream) -> Unit): Uri? {
+    internal fun saveTo(name: String, write: (OutputStream) -> Unit): Uri? {
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = ctx.contentResolver
             val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {

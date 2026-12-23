@@ -117,6 +117,21 @@ def find_dll() -> Path | None:
     return None
 
 
+def _beats(src):
+    """The heartbeat thread: ten signs of life a second for the watchdog while anything is captured, and for two
+    seconds after capture was asked for. The watchdog only acts during capture, so without it the thread rests."""
+    while not src._hb_stop.is_set():
+        src._hb_on.wait()
+        src._hb_on.clear()
+        until = time.monotonic() + 2
+        while not src._hb_stop.wait(0.1):
+            if src.captured:
+                until = time.monotonic() + 2
+            elif time.monotonic() > until:
+                break
+            src.heartbeat()
+
+
 class LinkInput:
     """Native capture. Use :func:`create` to get this or the fallback."""
 
@@ -146,6 +161,7 @@ class LinkInput:
         d.si_poll.restype = ctypes.c_int
         self._buf = (SiEvent * 512)()
         self._hb_stop = threading.Event()
+        self._hb_on = threading.Event()             # capture was asked for: signs of life are needed
         self._hb: threading.Thread | None = None
         self.started = False
 
@@ -168,14 +184,14 @@ class LinkInput:
         return True
 
     def _beat(self):
-        while not self._hb_stop.wait(0.1):
-            self._dll.si_heartbeat()
+        _beats(self)
 
     def heartbeat(self):
         self._dll.si_heartbeat()
 
     def stop(self):
         self._hb_stop.set()
+        self._hb_on.set()
         if self._hb:
             self._hb.join(1)
             self._hb = None
@@ -187,7 +203,10 @@ class LinkInput:
         what = _what(on)
         if what == KEYS and self.version() < 0x00010200:
             what = OFF                      # an older DLL knows only everything or nothing
-        return bool(self._dll.si_capture(what, int(x), int(y)))
+        on = bool(self._dll.si_capture(what, int(x), int(y)))
+        if what:
+            self._hb_on.set()
+        return on
 
     @property
     def captured(self) -> bool:
@@ -276,6 +295,7 @@ class FallbackLinkInput:
         self.cfg = {"toggle_vk": VK_SCROLL, "cycle": True, "panic_ms": 600,
                     "dwell_ms": 0, "watchdog_ms": 500}
         self._hb_stop = threading.Event()
+        self._hb_on = threading.Event()
 
     def version(self) -> int:
         return 0
@@ -477,14 +497,14 @@ class FallbackLinkInput:
         return True
 
     def _beat(self):
-        while not self._hb_stop.wait(0.1):
-            self.heartbeat()
+        _beats(self)
 
     def heartbeat(self):
         self._hb = time.monotonic()
 
     def stop(self):
         self._hb_stop.set()
+        self._hb_on.set()
         if self._thread:
             _u32.PostThreadMessageW(self._tid, 0x0400 + 2, 0, 0)
             self._thread.join(3)
@@ -500,6 +520,8 @@ class FallbackLinkInput:
         lp = (int(x) & 0xFFFF) | ((int(y) & 0xFFFF) << 16)
         _u32.PostThreadMessageW(self._tid, 0x0400 + 1, _what(on), lp)
         self._cap_done.wait(1)
+        if _what(on):
+            self._hb_on.set()
         return bool(self._captured)
 
     @property

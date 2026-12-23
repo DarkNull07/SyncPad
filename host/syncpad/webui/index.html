@@ -13,6 +13,8 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 </script>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="mirror.css">
+<link rel="stylesheet" href="phones2.css">
+<link rel="stylesheet" href="clips.css">
 </head>
 <body>
 <div class="win" id="win">
@@ -113,6 +115,20 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 </template>
 
 <template id="p-screen"><!-- mirror.js fills it --></template>
+<template id="p-p2p"><!-- phones2.js fills it --></template>
+
+<template id="p-clip">
+ <header class="ph row-h"><div><h1>Clipboard history</h1><p class="sub" id="cl-sub"></p></div><div class="row nomt"><button class="btn ghost" id="cl-clear" hidden>Clear</button><button class="btn" id="cl-opts" hidden>Options</button></div></header>
+ <div class="tip cl-fault" id="cl-fault" hidden><svg viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4M12 16.8v.2"/></svg><span>Could not save to the disk. Make some room; SyncPad tries again with your next copy.</span></div>
+ <div class="cl-bar">
+  <label class="cl-find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="cl-find" placeholder="Search what you copied" aria-label="Search what you copied" autocomplete="off" spellcheck="false" maxlength="200"></label>
+  <div class="seg cl-kind" id="cl-kind" role="radiogroup" aria-label="Kind"><span class="thumb"></span><button role="radio" data-v="all">All</button><button role="radio" data-v="text">Text</button><button role="radio" data-v="link">Links</button><button role="radio" data-v="picture">Pictures</button></div>
+  <div class="cl-dev"><select id="cl-dev" aria-label="Device"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+ </div>
+ <div id="cl-list" role="grid" aria-label="Clipboard history"></div>
+ <div class="cl-empty" id="cl-empty" hidden></div>
+ <div class="cl-live" id="cl-live" role="status"></div>
+</template>
 
 <template id="p-settings">
  <header class="ph"><h1>Settings</h1><p class="sub" id="set-sub"></p></header>
@@ -145,7 +161,10 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
  </div>
 </template>
 
+<script src="sound.js"></script>
 <script src="mirror.js"></script>
+<script src="phones2.js"></script>
+<script src="clips.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

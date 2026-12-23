@@ -169,6 +169,8 @@ fun MorePage(shell: Shell, open: (String) -> Unit) = Page {
     Card {
         RowItem("Share screen", if (hub.mirror.sharing) "Your laptop can see this screen" else "Show and control this phone on the laptop", Icons.Rounded.MobileScreenShare,
             if (hub.mirror.sharing) Accent else Ink, { open("mirror") })
+        RowItem("Send to another phone", "Files, photos and copied text, through the laptop", Icons.Rounded.SendToMobile, onTap = { open("p2p") })
+        RowItem("Clipboard history", "What you copied on the laptop and here", Icons.Rounded.ContentPasteSearch, onTap = { open("clips") })
         RowItem("Internet speed", hub.netSpeed.down?.let { d -> "Last: %.0f down, %.0f up Mbit/s".format(d, hub.netSpeed.up ?: 0.0) } ?: "Download, upload and ping", Icons.Rounded.Speed, onTap = { open("speed") })
     }
     Card {
@@ -199,7 +201,7 @@ fun SharePage(shell: Shell) {
     Page {
         if (!net) Row(Modifier.fillMaxWidth().clip(R18).background(Warn.copy(alpha = .13f)).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.LinkOff, null, tint = Warn, modifier = Modifier.size(20.dp))
-            Body("Connect over Wi-Fi or USB to share.", Ink)
+            Body("Connect over Wi-Fi, USB or the internet to share.", Ink)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SendTile("Photos", Icons.Rounded.PhotoLibrary, net) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
@@ -240,7 +242,7 @@ fun SharePage(shell: Shell) {
 }
 
 @Composable
-private fun RowScope.SendTile(label: String, icon: ImageVector, enabled: Boolean, onTap: () -> Unit) = Column(
+internal fun RowScope.SendTile(label: String, icon: ImageVector, enabled: Boolean, onTap: () -> Unit) = Column(
     Modifier.weight(1f).tap(R24, enabled, if (enabled) Accent else S1, onTap).padding(18.dp),
 ) {
     val ink = if (enabled) OnAccent else Dim
@@ -258,7 +260,7 @@ fun fileSize(n: Long) = when {
     else -> "%.2f GB".format(n / 1e9)
 }
 
-private fun fileIcon(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+internal fun fileIcon(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
     "jpg", "jpeg", "png", "gif", "webp", "heic", "svg" -> Icons.Rounded.Image
     "mp4", "mkv", "mov", "webm", "avi" -> Icons.Rounded.Movie
     "mp3", "wav", "flac", "m4a", "ogg" -> Icons.Rounded.MusicNote
@@ -340,6 +342,16 @@ fun MirrorPage(shell: Shell) {
             Mirror.Free.FAILED -> "The cable helper tried, but this phone did not allow the change" + (if (m.freeWhy.isEmpty()) "" else " (${m.freeWhy})") + ". Android keeps asking. Some phones have \"Disable permission monitoring\" at the end of the developer options: turn it on and come back here. Afterwards you can turn it off again, if control over the cable still works then."
             else -> "Changing the setting on this phone."
         }, Ink, Modifier.padding(horizontal = 4.dp))
+        Section("Sound")
+        Card {
+            if (!m.soundPossible) RowItem("Not on this phone", "Sound needs Android 10 or newer.", Icons.Rounded.VolumeOff)
+            else Toggle("Play this phone's sound on my laptop", "While the screen is shared, and only when the speaker is on at the laptop. " + SoundWhy,
+                hub.mirrorSound) { m.switchSound(it) }
+            if (hub.mirrorSound && !m.soundGranted) Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                Action("Allow it in Android", Modifier.fillMaxWidth(), primary = true) { shell.askSound() }
+            }
+        }
+        if (m.soundPossible) Body("Calls and some music and video apps do not allow this and stay silent on the laptop.", modifier = Modifier.padding(horizontal = 4.dp))
         Section("Control from the laptop")
         Card {
             Toggle("Let my laptop control this phone", "While the screen is shared, ${hub.laptopName} can tap, type and open anything here, as if it held the phone. When off, it can only look. Each laptop has its own switch.",
@@ -373,6 +385,8 @@ fun MirrorPage(shell: Shell) {
             if (m.free) "While the phone is locked the laptop shows no picture. After ten minutes sharing ends." else "On newer Android versions sharing stops when the phone locks. The screen stays on while you share.").forEach { Body(it, modifier = Modifier.padding(horizontal = 4.dp)) }
     }
 }
+
+internal const val SoundWhy = "Android calls this the microphone. SyncPad uses it only for the sound apps play, never the microphone."
 
 @Composable
 private fun Way(title: String, ready: Boolean, how: String, icon: ImageVector) =

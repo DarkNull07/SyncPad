@@ -50,6 +50,7 @@ class MirrorUiTest {
         override fun discoverable() {}
         override fun allowFiles() {}
         override fun askScreen() { called += "ask" }
+        override fun askSound() { called += "sound" }
         override fun installAddon() { called += "install" }
         override fun openAddonSettings() { called += "settings" }
         override fun openBatterySettings() { called += "battery" }
@@ -255,11 +256,64 @@ class MirrorUiTest {
         assertFalse(hub.mirror.busy)
     }
 
+    private fun grant() = shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+
+    /** One plain sentence first, then Android's question, and only then the switch counts. For one laptop. */
+    @Test fun allowingSound() {
+        shadowOf(app).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
+        hub.pair(laptopA); hub.maySound.put(laptopA.hostId, false); hub.foreground(); hub.shellForUpdate = shell
+        rule.setContent { Root(shell, Tab.MORE, "mirror") }; rule.waitForIdle()
+        assertFalse("off unless the person wants it", hub.mirrorSound)
+        rule.runOnIdle { hub.mirror.switchSound(true) }; rule.waitForIdle()
+        assertFalse(hub.mirrorSound); assertTrue(called.isEmpty()); save("sound_question")
+        rule.onNodeWithText("Not now").performClick(); rule.waitForIdle()
+        assertFalse(hub.mirrorSound || hub.mirror.wantsSound)
+        rule.runOnIdle { hub.mirror.switchSound(true) }; rule.waitForIdle()
+        rule.onNodeWithText("Allow").performClick(); rule.waitForIdle()
+        assertEquals(listOf("sound"), called); assertTrue(hub.mirrorSound); assertFalse("Android has not said yes", hub.mirror.maySound())
+        rule.onNodeWithText("Allow it in Android").performScrollTo(); save("sound_not_yet")
+        grant(); rule.runOnIdle { hub.mirror.soundAnswered() }; rule.waitForIdle()
+        assertTrue(hub.mirror.maySound())
+        rule.onNodeWithText("Allow it in Android").assertDoesNotExist(); save("sound_on")
+        rule.runOnIdle { hub.pair(laptopB) }
+        assertFalse("another laptop", hub.mirror.maySound())
+        rule.runOnIdle { hub.mirror.switchSound(true) }; assertTrue("nothing left to ask", hub.mirrorSound && !hub.mirror.wantsSound)
+        rule.runOnIdle { hub.forget(laptopB) }; assertFalse(laptopB.hostId in hub.maySound)
+    }
+
+    /** The laptop asks while another app is in front: a notification brings the person to the question. */
+    @Test fun soundAskedFromAfar() {
+        shadowOf(app).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
+        hub.pair(laptopA); hub.maySound.put(laptopA.hostId, false); hub.background()
+        Mirror::class.java.getDeclaredMethod("askSound").apply { isAccessible = true }.invoke(hub.mirror)
+        assertTrue(hub.mirror.wantsSound)
+        assertEquals("Play this phone's sound on MY-PC?", notes.allNotifications.single().extras.getString("android.title"))
+        hub.mirror.allowSound(false); assertEquals(0, notes.size()); assertFalse(hub.mirrorSound)
+    }
+
+    /** Only Android 11 wants the service to be of the microphone type, and only once sound is allowed. */
+    @Test @Config(sdk = [30]) fun serviceTypeOnAndroid11() {
+        hub.pair(laptopA)
+        val s = share() as dev.syncpad.app.mirror.MirrorService
+        val screen = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        s.front(false); assertEquals(screen, s.foregroundServiceType)
+        s.front(true); assertEquals(screen or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, s.foregroundServiceType)
+        hub.mirror.stop("user")
+    }
+    @Test fun serviceTypeSince() {
+        hub.pair(laptopA)
+        val s = share() as dev.syncpad.app.mirror.MirrorService
+        s.front(true); assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION, s.foregroundServiceType)
+        hub.mirror.stop("user")
+    }
+
     @Test fun manifest() {
         val s = app.packageManager.getServiceInfo(android.content.ComponentName(app, "dev.syncpad.app.mirror.MirrorService"), 0)
         assertFalse(s.exported)
-        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION, s.foregroundServiceType)
+        // The second is for Android 11 only, see MirrorService.front.
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, s.foregroundServiceType)
         val asks = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
-        assertTrue(asks.containsAll(listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PROJECTION", "POST_NOTIFICATIONS").map { "android.permission.$it" }))
+        assertFalse("never the microphone in the background", "android.permission.FOREGROUND_SERVICE_MICROPHONE" in asks)
+        assertTrue(asks.containsAll(listOf("RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PROJECTION", "POST_NOTIFICATIONS").map { "android.permission.$it" }))
     }
 }

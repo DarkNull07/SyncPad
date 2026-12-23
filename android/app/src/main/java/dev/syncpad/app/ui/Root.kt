@@ -83,6 +83,8 @@ interface Shell {
     fun allowInstalls() {}
     /** Shows Android's own question about sharing the screen. The answer goes to hub.mirror. */
     fun askScreen() {}
+    /** Shows Android's own question for hearing other apps. Ends in hub.mirror.soundAnswered. */
+    fun askSound() {}
     /** Gets the add-on app that lets the laptop control this phone. */
     fun installAddon() {}
     /** Opens the place where Android lets the person switch the add-on on. */
@@ -98,7 +100,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DECK("Deck", Icons.Rounded.GridView), MORE("More", Icons.Rounded.MoreHoriz)
 }
 
-private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen")
+private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Another phone", "clips" to "Clipboard history")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -149,6 +151,8 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     "settings" -> SettingsPage(shell)
                     "speed" -> SpeedPage(hub)
                     "mirror" -> MirrorPage(shell)
+                    "p2p" -> PhonesPage(shell)
+                    "clips" -> ClipsPage(shell)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)
                     Tab.SCREEN.name -> ScreenPage(shell, fullScreen, keep, transition.targetState == androidx.compose.animation.EnterExitState.PostExit) { if (sideways) fullWide = it else fullTall = it }
@@ -175,6 +179,8 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                 modifier = Modifier.clip(R18).background(Ink).padding(horizontal = 18.dp, vertical = 12.dp))
         }
     }
+    LaunchedEffect(hub.p2p.pending) { if (hub.p2p.pending != null) { tab = Tab.MORE; sub = "p2p" } }       // from the share sheet
+    PhoneQuestions(hub)
     if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,
         title = { Text("Show this screen on ${hub.laptopName}?") },
         text = { Body("The laptop sees everything on this screen until you stop it.") },
@@ -185,6 +191,11 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
         text = { Body("While the screen is shared, it can tap, type and open anything here, as if it held the phone. You can turn this off under More, Share screen.") },
         confirmButton = { TextButton({ hub.mirror.allowControl(true) }) { Text("Allow") } },
         dismissButton = { TextButton({ hub.mirror.allowControl(false) }) { Text("Not now", color = Dim) } })
+    if (hub.mirror.wantsSound) AlertDialog(onDismissRequest = { hub.mirror.allowSound(false) }, shape = R24,
+        title = { Text("Play this phone's sound on ${hub.laptopName}?") },
+        text = { Body(SoundWhy) },
+        confirmButton = { TextButton({ hub.mirror.allowSound(true) }) { Text("Allow") } },
+        dismissButton = { TextButton({ hub.mirror.allowSound(false) }) { Text("Not now", color = Dim) } })
     hub.pendingPair?.let { l ->
         AlertDialog(onDismissRequest = { hub.pendingPair = null }, shape = R24,
             title = { Text("Pair with ${l.name}?") },

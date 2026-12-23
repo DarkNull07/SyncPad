@@ -53,6 +53,7 @@ First phone frame: `{"t":"hello","model":...,"uid":...}` (`uid`: 32 hex, a hash 
 app is installed again; a phone that pairs again replaces its old entry; older apps leave it out). Host answers
 `{"t":"welcome","sid":u32,"name":...,"udp":47800,"h":hostId,"ips":[...],"r":remoteId,"link":{"peer":name,"role":role}}`.
 `r` is the laptop's iroh endpoint id, or empty when it is not reachable from other networks.
+`"hist":1` in either says that side knows the clipboard history.
 `link` says whom this laptop is Linked with: `role` is `controller` (this laptop drives `peer`), `target`
 (`peer` drives this laptop) or `idle` (`peer` is connected, or empty when none). When it changes the host
 sends `{"t":"linkstate","peer":name,"role":role}`. Older hosts leave `link` out.
@@ -89,8 +90,9 @@ over a different transport. Totals and `q` start at zero for every control conne
 | zoom | d wheel units, sent as Ctrl+wheel |
 | open | v URL, file or program |
 | sys | a: lock, sleep, monitor_off |
-| clip | s text |
-| clipget | host answers with clip |
+| clip | s text; secret: true when the app it was copied in marked it as sensitive: it goes on the clipboard, marked so that nothing keeps it |
+| clipget | host answers with clip, `secret` true when it is marked like that on the laptop: the phone marks it too |
+| hist | clipboard history, only after `"hist":1` on both sides: see Clipboard history |
 | pad | gamepad: b bitmask, lx ly rx ry -1..1, lt rt 0..1 |
 | link | cable: true when this network is the USB cable (tethering) |
 | record | ask for one shortcut pressed on the laptop's keyboard; recordstop cancels |
@@ -186,16 +188,74 @@ The phone ignores all input unless its own switch for it is on, which each paire
 locked. The laptop ends the session when the phone's control
 session is gone for 10 s. Through iroh, kind 6 has the priority of the screen.
 
+### The phone's sound
+
+A phone whose app can send its sound says `"sound"` in its hello: 1, or 0 when its Android is too old (before 10). The
+laptop says `"sound":1` in the welcome of kind 6, and never asks a phone that did not say 1. All of it is on the same
+channel as the pictures:
+
+- laptop to phone: `{"t":"sound","v":bool}`: true asks for it, false ends it. A new channel starts without.
+- phone to laptop: `{"t":"sound","s"}` after every true, and whenever it changes: `on`, `ask` (the phone's person has not
+  allowed it yet and is being asked), `denied`, `partial` (only one app is shared), `old`, `error` or `off`.
+- phone to laptop, 20 ms each: `15 | flags u8 | number u32 | codec u8 | ms u32 | data`. Flags: 1 the first after silence,
+  2 silence from here on (no data). Codec: 1 Opus, 2 AAC-LC with an ADTS header, both 48 kHz stereo. `ms` counts from the
+  start of the capture.
+- laptop to phone: `{"t":"sound","n":number}` after every fifth packet: this one and all before it have come.
+
+Nothing is sent while nothing plays. With more than 15 packets unanswered (35 through the internet) the phone leaves new
+ones out instead of queueing them; they still take their number, so the laptop sees the gap. The phone sends only while the
+laptop asks, its person allows it (a switch for each laptop, and Android's permission), the whole screen is shared, it is
+not locked, and the laptop did not say `pause`. It ends with the session.
+
+The phone reads a copy of what apps hand to Android's mixer (AudioPlaybackCaptureConfiguration, usages media, game and
+unknown) and never opens the microphone, though Android's permission has that name. Apps can refuse to be heard. On
+Android 11 alone the sharing service must also be of the `microphone` type for this to go on in the background.
+
 ### To the window
 
 The SyncPad window decodes the pictures itself. It gets them from `ws://127.0.0.1:<port>/<key>`: loopback only, one client,
 a random 32-hex key that opens it once (a new one is made when the page leaves), and only from a local page (`Origin`
 absent, `null` or `file://`). Laptop to page: the picture messages unchanged, except that the SPS says pictures are never
-reordered, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch {a,x,y}`, `scroll {x,y,dx,dy}`, `nav`,
-`text`, `key`, `sync` and `pause` as above.
+reordered, the sound messages unchanged, and `geom` as text. Page to laptop, all JSON text: `ack {n}`, `touch {a,x,y}`, `scroll {x,y,dx,dy}`, `nav`,
+`text`, `key`, `sync`, `pause` and `sound {v}` as above.
 
 A page that falls behind is never sent a backlog: the laptop drops what waits, asks the phone for a key picture and
-goes on from there. A finger that is down when the page goes away is cancelled.
+goes on from there. Of the sound at most 10 packets wait, apart from the pictures; then the oldest go. A finger that is down when the page goes away is cancelled.
+
+## Clipboard history
+
+Code: `host/syncpad/cliphist.py`, `ClipHistory.kt`. The laptop remembers what was copied on it, sent by its phones and
+offered by its linked laptops. A phone that can show it says `"hist":1` in its control hello, a laptop that has it
+`"hist":1` in its welcome; without both, neither says `hist`. All of it is JSON on the control channel, `t` = `hist`.
+
+Phone to laptop:
+
+- `{"op":"list","r":n,"from":0,"n":30,"q":"words"}`: at most 30 entries from that place of the list, newest first, with
+  every word of `q` in them. `r` comes back in the answer, so that an older answer can be told from the newest.
+- `{"op":"get","id"}`: the whole text of one. `{"op":"thumb","id"}`: the small picture of a picture.
+- `{"op":"close"}`: the page is no longer open.
+
+Laptop to phone:
+
+- `{"op":"list","on":true,"r","from","total","items":[{"id":16 hex,"k":"text"|"link"|"picture","s":first 240 characters,
+  "n":length in UTF-16 units,"src":device name,"st":"this"|"phone"|"laptop","ago":seconds,"pin":bool}]}`; a picture has `w` and `h` in
+  place of `s` and `n`. `{"op":"list","on":false}`: the owner turned the history off; the answer to everything then.
+- `{"op":"text","id","i","of","s","cut","put"}`: part `i` of `of`, 8,000 characters each, 100,000 in all (`cut`: there was
+  more). `put` true: sent from the laptop's page, for the phone's clipboard; otherwise the answer to `get`.
+- `{"op":"thumb","id","d":base64 JPEG}`, `{"op":"gone","id"}`: no longer there.
+- `{"op":"changed","on":bool}`: only to a phone whose page is open, and never with what changed. The phone asks again.
+
+The laptop answers from a thread of its own, never the control channel's, and lets 24 questions of one phone wait. The
+phone takes an answer to `get` only for the entry that was tapped.
+
+What is kept: 200 entries, 200,000 characters each, 40 MB of pictures as PNG (12 MB each); the oldest that is not pinned
+goes first. In memory only. With "Keep after a restart" all of it, and otherwise only what is pinned, is also in the
+settings folder under `clips` (`list.bin`, and `<id>.bin` for each picture), each file encrypted with DPAPI for the
+Windows account. Turning the history off or clearing it removes the files before it returns.
+Never kept: text and pictures marked `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore` or
+`CanIncludeInClipboardHistory` = 0, `clip` with `secret`, and anything that has a `syncpad://` link or is a pairing code.
+A linked laptop's picture is fetched with L_CLIP_GET after its offer (over the bulk stream only, up to 36 MB, 6 MB over
+the internet), and an entry sent to a laptop is an ordinary L_CLIP offer to that one.
 
 ## File channel
 
@@ -204,6 +264,7 @@ Phone to host: `{"t":"put","name","size"}`, host `{"t":"go"}`, then binary frame
 Host to phone: `{"t":"get","id"}`, host `{"t":"go","name","size"}`, then
 binary frames `20 | bytes`, `{"t":"done"}`, then phone `{"t":"saved"}`. The host repeats an
 offer on every connection until it gets `saved`.
+With several phones connected, an offer goes to one of them and stays with it.
 
 ### Laptop files
 
@@ -230,6 +291,51 @@ The laptop sends `ask {rid, op, path}` on the control channel. The phone opens a
 `{"t":"reply","rid",...}`, with `err` if it refuses. Ops: `list` (items), `get` (size, then data frames, `done`), `put` (then the
 laptop sends data frames and `done`, and the phone answers `saved`). The phone refuses everything unless its owner has
 turned this on, and only answers while SyncPad is open.
+
+### Phone to phone
+
+Code: `host/syncpad/phones.py`, `android/.../p2p/`. Files and clipboard text from one paired phone to another, always through
+the laptop. Nobody pairs anything new. A phone that can do this says `"p2p":1` in its hello, the laptop in its welcome; neither
+sends anything of this to a side that did not. The laptop keeps a file in a temporary folder of its own from the first byte
+until the other phone has saved it, and lets that phone read it while it still grows. Text is kept in memory only. What is
+unfinished ends when the laptop's SyncPad closes; the folder is emptied then and at the next start.
+
+On the control channel, laptop to phone:
+
+- `{"t":"phones","on":bool,"list":[{"h","name","live","auto"}]}`: the other phones, again whenever it changes. `h` is a random
+  word that means that phone to this phone only, until the laptop's SyncPad closes. `auto`: this phone always accepts from it.
+  `on` is the owner's switch on the laptop. Paired laptops are never listed.
+- `{"t":"p2p","a":"items","items":[{"id","b","dir":"in"|"out","kind":"file"|"clip","name","size","who","state","why","full","given"}]}`:
+  what changed. The first one after connecting also has `ids`, everything the laptop knows of. `b` is the same for what was sent
+  together, `full` means all of it is on the laptop, `given` how much went on to the other phone, size -1 is unknown.
+- `{"t":"p2p","a":"again","ids"}`: please send these again. `{"t":"p2p","a":"wantclip","h","name"}`: ask the person here whether
+  to send the clipboard to that phone.
+
+| state | why |
+|---|---|
+| asking, accepted, done, declined | |
+| cancelled | `sender`, `receiver`, `laptop`, `off` (the switch) |
+| failed | `full` (laptop's disk), `space` or `save` (receiver), `read` or `changed` (the file), `refused`, `dropped`, `expired` (24 h), `unpaired`, `old` (the receiver's app) |
+
+Phone to laptop: `{"t":"p2p","a":"answer","b","ok","always"}`, `{"a":"cancel","id"` or `"b","why"}`, `{"a":"always","h","v"}`,
+`{"a":"saved","id"}` (once more, in case the file channel dropped right after the last byte).
+
+On a file channel, any number of these one after the other. The laptop answers `{"t":"err","s"}` when it refuses:
+
+- `{"t":"p2p","a":"send","key","to":h,"files":[{"name","size"}]}` or `{"a":"clip","key","to","s","secret"}`, answer `{"t":"ok","ids"}`. The
+  same `key` again gives the same ids. The other phone is asked from here on.
+- `{"a":"put","id"}`, answer `{"t":"go","at","full"}`: data frames `20 | bytes` from byte `at` on, then `{}` if the size was -1,
+  then the laptop says `{"t":"done"}`. With `full` nothing is left to send.
+- `{"a":"get","id","at"}` once accepted, answer `{"t":"go","name","size","at"}`, data frames, `{"t":"done","size"}`, then the phone
+  says `{"t":"saved"}`. An empty data frame only keeps the line open. Text is answered with `{"t":"text","s"}`,
+  and `secret` true when its app marked it as sensitive: the receiving phone marks it too.
+
+After a dropout either side opens a new channel and goes on at `at`; the newest channel for a file is the one that counts. A
+sender that stays away for 2 minutes in the middle of a file has failed. Bounds: 50 files a time, 200 waiting in all, 200,000
+characters of text, and 512 MB of the laptop's disk always stay free.
+
+A send started in the laptop's window uses `ask` with op `get` (see Phone files), which may carry `at`; the phone repeats it in
+its reply when it starts there.
 
 ## From another network
 

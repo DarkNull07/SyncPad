@@ -38,8 +38,8 @@ const SECTIONS = [
   { id: 'laptops', label: 'Laptops', icon: 'laptop', group: 'Connect', place: 'bar', isNew: true },
   { id: 'files', label: 'Files', icon: 'files', group: 'Transfer', place: 'bar' },
   { id: 'screen', label: 'Phone screen', icon: 'screen', group: 'Control', place: 'bar', isNew: true },
-  { id: 'clip', label: 'Clipboard history', icon: 'clip', group: 'Transfer', place: 'more', soon: true, desc: 'Everything you copied on any device, searchable, with pin and send-to.' },
-  { id: 'p2p', label: 'Phone to phone', icon: 'p2p', group: 'Transfer', place: 'more', soon: true, desc: 'Move files and clipboard between two paired phones.' },
+  { id: 'clip', label: 'Clipboard history', icon: 'clip', group: 'Transfer', place: 'more', isNew: true },
+  { id: 'p2p', label: 'Phone to phone', icon: 'p2p', group: 'Transfer', place: 'more', isNew: true },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'App', place: 'right' },
 ];
 const ORDER = SECTIONS.map(s => s.id);
@@ -173,6 +173,10 @@ function go(id, first) {
   if (id === 'screen' && prev !== 'screen') MirrorPage.mount($('.page[data-page="screen"]'), { api, toast, svg, esc });
   if (id !== 'screen' && prev === 'screen') MirrorPage.unmount();
   if (id === 'screen') R.watching();
+  if (id === 'p2p' && prev !== 'p2p') PhonesPage.mount($('.page[data-page="p2p"]'), { api, svg, esc, go });
+  if (id !== 'p2p' && prev === 'p2p') PhonesPage.unmount();
+  if (id === 'clip' && prev !== 'clip') ClipsPage.mount($('.page[data-page="clip"]'), { api, toast, svg, esc, Sheet, closeX, switchHtml, seg });
+  if (id !== 'clip' && prev === 'clip') ClipsPage.unmount();
 }
 
 /* ================================================================ palette (Ctrl K) */
@@ -183,8 +187,8 @@ Object.assign(I, {
 /* other words people type for a page. Shown nowhere, only searched. */
 const PAGE_WORDS = {
   home: 'home start dashboard status', phones: 'android mobile pair pairing qr code scan wifi', laptops: 'computer pc desktop kvm wifi cable pair arrange monitors',
-  files: 'transfer send receive share drop downloads photos airdrop', screen: 'mirror mirroring cast scrcpy display android control', clip: 'copy paste',
-  p2p: 'transfer mobile', settings: 'options preferences configure wifi version about',
+  files: 'transfer send receive share drop downloads photos airdrop', screen: 'mirror mirroring cast scrcpy display android control', clip: 'copy paste copied clips pinned recent',
+  p2p: 'transfer mobile send files clipboard text another second share between phones', settings: 'options preferences configure wifi version about',
 };
 const Pal = {
   open: false, sel: 0, items: [], from: null, at: '',
@@ -202,6 +206,7 @@ const Pal = {
     for (const d of S.devices) add('Phones', d.name, 'phone', 'phone android mobile', () => go('phones'), { hint: d.live ? 'Connected' : 'Paired', live: d.live });
     const A = (...a) => add('Actions', ...a);
     A('Send files to the phone', 'up', 'transfer share upload photos airdrop', () => api('choose_files'), { top: S.devices.length ? (live ? 1 : 4) : null });
+    A('Search the clipboard history', 'clip', 'find copied paste clips recent pinned', () => { go('clip'); ClipsPage.search(); });
     A('Open received files', 'folder', 'downloads folder explorer transfer', () => api('open_folder'));
     A('Pair a phone over USB', 'usb', 'add connect cable android mobile', () => api('pair_usb'), { top: S.devices.length ? null : 3 });
     A('Copy pairing link', 'link', 'add phone connect pair share qr code', () => api('copy_link'), { top: S.devices.length ? null : 3 });
@@ -957,8 +962,10 @@ window.SP = {
           case 'link_request': permission(d.peer, d.code); break;
           case 'link_request_gone': askGone(d, 'The other laptop stopped pairing'); break;
           case 'file_offer_gone': askGone(d, 'Not received: nobody answered in time'); break;
+          case 'clips': ClipsPage.state(d); break;
           case 'mirror': MirrorPage.state(d); break;
           case 'mirror_stats': MirrorPage.stats(d); break;
+          case 'p2p': PhonesPage.state(d); break;
           case 'link_code': Pair.farCode(d); break;
           case 'link_code_gone': Pair.farGone(d); break;
           case 'link_code_failed': Pair.typeFailed(d); break;
@@ -983,6 +990,7 @@ async function start() {
     Object.assign(S, { version: snap.version, settings: snap.settings, status: snap.status, devices: snap.devices, transfers: snap.transfers, update: snap.update, speed: snap.speed || {}, link: snap.link, qr: snap.qr });
     if (snap.theme && snap.theme !== Theme.pref) { Theme.pref = snap.theme; document.documentElement.dataset.theme = Theme.resolve(snap.theme); Theme.paint(); }
     if (snap.mirror) MirrorPage.state(snap.mirror);
+    if (snap.p2p) PhonesPage.state(snap.p2p);
     setMax(snap.maximized);
   }
   R.status(); R.devices(); R.transfers(); R.update(); R.speed(); R.settings(); R.qr(); R.link();

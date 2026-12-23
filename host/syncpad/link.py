@@ -246,6 +246,7 @@ class LinkTarget:
         self.on_status, self.on_message = on_status, on_message
         self.monitors, self.elevated, self.on_hello = monitors, elevated, on_hello
         self.sessions = {}            # sid -> _TSession
+        self._busy = threading.Event()        # _watch() has something to watch
         self.active = None            # the session in control
         self.blocked = {}             # device id -> monotonic time the block ends
         self.udp_port = wire.UDP_PORT
@@ -254,6 +255,16 @@ class LinkTarget:
         self._flags = 0
         self._told_locked = set()     # device ids that heard "locked" and not yet "unlocked"
         threading.Thread(target=self._watch, daemon=True, name="syncpad-link-watch").start()
+
+    @property
+    def active(self):
+        return self._active
+
+    @active.setter
+    def active(self, s):
+        self._active = s
+        if s is not None:
+            self._busy.set()                  # whoever sets it: from now on _watch() looks after held keys
 
     # ---- status
     def controlled_by(self):
@@ -432,6 +443,7 @@ class LinkTarget:
                 s.epoch = epoch
                 if flags & (wire.ST_LOCKED | wire.ST_SECURE):
                     self._told_locked.add(s.device_id)
+                    self._busy.set()
                 s.send(L_STATE_S.pack(L_STATE, epoch, flags))
                 return
             old = self.active
@@ -578,6 +590,10 @@ class LinkTarget:
     def _watch(self):
         tick = 0
         while not self._stop:
+            if self.active is None and not self._told_locked:
+                self._busy.wait()             # nobody is in control: nothing to let go of
+                self._busy.clear()
+                continue
             time.sleep(0.05)
             tick += 1
             s = self.active
@@ -641,6 +657,7 @@ class LinkTarget:
 
     def stop(self):
         self._stop = True
+        self._busy.set()
         with self._lock:
             if self.active:
                 self._end(self.active, "stopped")
@@ -1092,6 +1109,7 @@ class LinkController:
                 if r.rank == LAN:
                     self.addrs = [r.host] + [a for a in self.addrs if a != r.host][:5]
             self.ch = ch
+            self._look.set()                    # _better_loop: is there a better way than this one?
             if on:
                 self._tcp(pack_json(L_MOVE, {"sid": sid, "epoch": self.epoch, "kseq": self.kseq, "down": sorted(self.down)}))
                 self._dirty = True
@@ -1183,7 +1201,10 @@ class LinkController:
         internet) as soon as that laptop answers there."""
         next_cable = next_lan = 0.0
         while self._run:
-            if self._look.wait(1.0):
+            # Once a second while there may be a better way; else only now and then, as net_changed() and
+            # _install() say when something is new.
+            seek = self.ch is not None and (self.via == "internet" or self.via != "cable" and bool(self.net.cables()))
+            if self._look.wait(1.0 if seek else 10.0):
                 self._look.clear()
                 next_cable = next_lan = 0.0
             ch = self.ch
@@ -1379,6 +1400,7 @@ class LinkController:
         if not self._tcp(L_ENTER_S.pack(L_ENTER, self.epoch, edge, x, y, mods & 0xFFFF)):
             return False
         self.entered = True
+        self._wake.set()                    # _udp_loop: the signs of life start now
         return True
 
     def leave(self, reason=wire.LEAVE_USER):
@@ -1494,7 +1516,7 @@ class LinkController:
 
     def _udp_loop(self):
         while self._run:
-            self._wake.wait(KEEPALIVE)
+            self._wake.wait(KEEPALIVE if self.entered else None)
             self._wake.clear()
             with self._lock:
                 if not self.entered or self.udp is None or self.ch is None:
@@ -1637,6 +1659,8 @@ class Link:
 
     def _changed(self):
         try:
+            if self.drag is not None:
+                self.drag.changed()
             self.on_change()
         except Exception:
             pass

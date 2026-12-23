@@ -95,6 +95,8 @@ class DragManager:
         self.inc = None             # {peer, id, offer, dropped, t}: a drag that came here
         self.on_event = lambda s: None
         self._stop = threading.Event()
+        self._came = threading.Event()      # self.inc was set, or stop()
+        self._near = False                  # what the strips last heard from anybody()
 
     def on_edge(self) -> bool:
         """Files are being dragged and the drag is on this laptop's edge right now."""
@@ -115,14 +117,31 @@ class DragManager:
         return c is not None and bool(getattr(c, "entered", False))
 
     def start(self):
-        self.native.start(self._strip_enter, self._strip_leave, self._strip_drop)
+        more = {"wanted": self.anybody} if hasattr(self.native, "wake") else {}
+        self.native.start(self._strip_enter, self._strip_leave, self._strip_drop, **more)
         threading.Thread(target=self._reaper, daemon=True, name="syncpad-link-drag").start()
         return self
 
     def stop(self):
         self._stop.set()
+        self._came.set()
         self.native.stop()
         self.native.ghost_hide()
+
+    def anybody(self) -> bool:
+        """A laptop is connected, whoever called: files may be dragged there."""
+        t = getattr(self.link, "target", None)
+        return bool(t is not None and t.sessions) or any(
+            c.connected for c in list(getattr(self.link, "controllers", {}).values()))
+
+    def changed(self):
+        """A laptop may have come or gone: the edge strips only look at the mouse while one is there."""
+        near = self.anybody()
+        if near != self._near:
+            self._near = near
+            wake = getattr(self.native, "wake", None)
+            if wake:
+                wake()
 
     # ---- the drag on this laptop (edge strips)
     def _strip_enter(self, files):
@@ -189,6 +208,7 @@ class DragManager:
             with self._lock:
                 self.inc = {"peer": peer, "id": oid, "offer": offer, "dropped": False, "t": time.monotonic(),
                             "ours": self._we_control(peer)}
+            self._came.set()
             title, size = summary(files)
             self.native.ghost_show(title, size, len(files))
             self.native.watch_up(self._local_up)
@@ -272,7 +292,13 @@ class DragManager:
         self.last = paths
 
     def _reaper(self):
-        while not self._stop.wait(1.0):
+        while not self._stop.is_set():
+            if self.inc is None:                        # nothing on its way here: nothing to give up on
+                self._came.wait()
+                self._came.clear()
+                continue
+            if self._stop.wait(1.0):
+                return
             with self._lock:
                 inc = self.inc
                 if inc and not inc["dropped"] and time.monotonic() - inc["t"] > GHOST_WAIT:

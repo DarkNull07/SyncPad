@@ -924,13 +924,10 @@ class App:
 
     def copy_link(self):
         # Our own link must not be synced to the phone as copied text.
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self._link)
-        if self.server.clip:
-            from . import winclip
-            self.root.update()
-            self.server.clip.seq = winclip.sequence()
-        self.say("Link copied. Treat it like a password.")
+        from . import winclip
+        clip = self.server.clip
+        ok = clip.put(self._link, secret=True) if clip else winclip.set_text(self._link, True)
+        self.say("Link copied. Treat it like a password." if ok else "Could not reach the clipboard. Try again.")
 
     def open_folder(self):
         os.startfile(self.server.save_dir())

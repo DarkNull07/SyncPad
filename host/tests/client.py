@@ -9,7 +9,7 @@ from syncpad import wire
 
 
 class Phone:
-    def __init__(self, link, port, host="127.0.0.1", kind=wire.KIND_CONTROL, key=None, device=None):
+    def __init__(self, link, port, host="127.0.0.1", kind=wire.KIND_CONTROL, key=None, device=None, **hello):
         q = {k: v[0] for k, v in parse_qs(urlparse(link).query).items()}
         self.id, self.key = device or bytes.fromhex(q["d"]), key or bytes.fromhex(q["k"])
         self.sock = socket.create_connection((host, port), 3)
@@ -19,7 +19,7 @@ class Phone:
         r = wire.recv_exact(self.sock, 20)
         self.keys = wire.Keys(self.key, cn, r[4:])
         self.ch = wire.Channel(self.sock, self.keys.c2s, self.keys.s2c)
-        self.send(t="hello", model="TestPhone")
+        self.send(**{"t": "hello", "model": "TestPhone", **hello})
         self.welcome = json.loads(self.ch.recv())
         self.q = self.x = self.y = self.sx = self.sy = 0
         if kind == wire.KIND_CONTROL:

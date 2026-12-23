@@ -1,0 +1,107 @@
+<!doctype html><meta charset="utf-8"><title>Sound checks</title>
+<!-- Tries webui/sound.js with Opus made here. Nothing is heard: whatever goes to the speakers goes through a gain of 0.
+       python -m http.server PORT --bind 127.0.0.1        in host/, then open /tests/sound_page.html and press Run
+     Results are on the page and in window.results. Each run must show ok. -->
+<style>body{font:14px system-ui;margin:24px;background:#fff;color:#111}td,th{padding:3px 12px 3px 0;text-align:left}.no{color:#c00;font-weight:700}</style>
+<button id="run">Run</button> <span id="now"></span><table id="t"></table>
+<script>
+const mute = AudioNode.prototype.connect;
+AudioNode.prototype.connect = function (to, ...a) {
+  if (to instanceof AudioDestinationNode && !this._off) { const g = this.context.createGain(); g.gain.value = 0; g._off = true; mute.call(g, to); mute.call(this, g); return to; }
+  return mute.call(this, to, ...a);
+};
+</script>
+<script src="../syncpad/webui/sound.js"></script>
+<script>
+const RATE = 48000, HZ = 440, AMP = .3, results = window.results = [], sleep = t => new Promise(r => setTimeout(r, t));
+const show = (name, ok, what) => { results.push({ name, ok, ...what }); const r = t.insertRow(); r.insertCell().textContent = name; const c = r.insertCell(); c.textContent = ok ? 'ok' : 'NO'; c.className = ok ? '' : 'no'; r.insertCell().textContent = JSON.stringify(what); };
+
+/* packets of 20 ms of an endless tone, as the phone would send them */
+async function tone(seconds) {
+  const out = [], enc = new AudioEncoder({ output: c => { const d = new Uint8Array(c.byteLength); c.copyTo(d); out.push(d); }, error: e => { throw e; } });
+  enc.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 2, bitrate: 128000, opus: { frameDuration: 20000 } });
+  for (let k = 0; k < seconds * 50; k++) {
+    const d = new Float32Array(1920); for (let i = 0; i < 960; i++) d[i] = d[960 + i] = AMP * Math.sin(2 * Math.PI * HZ * (k * 960 + i) / RATE);
+    const a = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: 960, numberOfChannels: 2, timestamp: k * 20000, data: d }); enc.encode(a); a.close();
+  }
+  await enc.flush(); enc.close(); return out;
+}
+function packet(flags, n, data = new Uint8Array(0)) { const b = new Uint8Array(11 + data.length), v = new DataView(b.buffer); b[0] = 0x15; b[1] = flags; v.setUint32(2, n); b[6] = 1; v.setUint32(7, n * 20); b.set(data, 11); return b.buffer; }
+
+const TAP = 'registerProcessor("tap",class extends AudioWorkletProcessor{process(i){const c=i[0][0];this.port.postMessage(c?c.slice():new Float32Array(128));return true}})';
+/* plays what plan(k) says: ms late, or null for lost; every = ms between packets on the phone's clock */
+async function play(name, pk, { seconds, plan = () => 0, every = 20, judge }) {
+  now.textContent = name;
+  const P = PhoneSound.player(); P.set(1, false); P.start(); const { ctx, node } = P.tap();
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
+  const w = new AudioWorkletNode(ctx, 'tap'), got = []; w.port.onmessage = e => got.push(e.data); node.connect(w); w.connect(ctx.destination);
+  while (P.state() !== 'on') await sleep(10);
+  const t0 = performance.now(), wait = [], most = { ms: 0 }, seen = []; let k = 0, due = 0;
+  while (performance.now() - t0 < seconds * 1000) {
+    const at = performance.now() - t0;
+    while (k * every <= at) { const p = plan(k); if (p !== null) { due = Math.max(due, k * every + (typeof p === 'number' ? p : p.late || 0)); wait.push([due, p.end ? packet(2, k + 1) : packet(k && !p.start ? 0 : 1, k + 1, pk[k % pk.length])]); } k++; }
+    while (wait.length && wait[0][0] <= at) P.push(wait.shift()[1]);
+    seen.push(P.stats().ms); await sleep(3);
+  }
+  const s = P.stats(), tail = seen.slice(-300); await sleep(300); P.stop();
+  // A tone is x[i] = 2cos(w)x[i-1] - x[i-2]: anything else is a click, a ramp hardly shows.
+  const x = new Float32Array(got.length * 128); got.forEach((c, i) => x.set(c, i * 128));
+  const c2 = 2 * Math.cos(2 * Math.PI * HZ / RATE); let worst = 0, quiet = 0, holes = 0, run = 0, begun = false;
+  for (let i = 2; i < x.length; i++) {
+    worst = Math.max(worst, Math.abs(x[i] - c2 * x[i - 1] + x[i - 2]));
+    if (Math.abs(x[i]) < 1e-4) run++; else { if (run >= 240 && begun) { holes++; quiet += run; } run = 0; begun = true; }
+  }
+  const r = { click: +worst.toFixed(4), waiting: [Math.min(...tail), Math.round(tail.reduce((a, b) => a + b) / tail.length), Math.max(...tail)], ...s, holes, quiet: Math.round(quiet / 48) };
+  show(name, r.click < .03 && s.bad === 0 && judge(r), r);
+}
+
+/* hours in a moment: the real player with a pretend clock, a phone that is ppm fast and a line that stumbles now and then */
+async function hours(name, src, ppm, h) {
+  let t = 0; const late = [];
+  class Param { setValueAtTime() {} linearRampToValueAtTime() {} cancelScheduledValues() {} setTargetAtTime() {} }
+  class Node { constructor() { this.gain = new Param(); } connect(x) { return x; } start(at) { if (at < t) late.push(at); } stop() {} }
+  class Ctx { state = 'running'; get currentTime() { return Math.floor(t * 375) / 375; } createGain() { return new Node(); } createBufferSource() { return new Node(); } createBuffer(c, n) { return { length: n, copyToChannel() {} }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }
+  class Dec { state = 'unconfigured'; decodeQueueSize = 0; constructor(o) { this.o = o; } configure() { this.state = 'configured'; } close() { this.state = 'closed'; }
+    decode(c) { this.o.output({ timestamp: c.timestamp, numberOfFrames: 960, sampleRate: RATE, numberOfChannels: 2, copyTo() {}, close() {} }); } }
+  const w = {}; new Function('window', 'AudioContext', 'AudioDecoder', 'EncodedAudioChunk', 'performance', src)(w, Ctx, Dec, class { constructor(o) { Object.assign(this, o); } }, { now: () => t * 1000 });
+  const P = w.PhoneSound.player(); P.start(); const step = .02 / (1 + ppm / 1e6), d = new Uint8Array(1); let most = 0, sum = 0, seed = 7, stalls = 0, free = 0; const N = Math.round(h * 180000);
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let k = 0; k < N; k++) {
+    if (k % 30000 === 29999) { free = k * step + .4; stalls++; }          // every ten minutes nothing for 0.4 s, then all at once
+    t = Math.max(t, k * step + rnd() * .012, free); P.push(packet(k ? 0 : 1, k + 1, d));
+    const m = P.stats().ms; sum += m; if (t > free + 1) most = Math.max(most, m);
+    if (k % 5000 === 0) await 0;
+  }
+  const s = P.stats(); show(name, !late.length && most < 200 && s.late <= stalls + 2 && sum / N < 90, { hours: h, stalls, late: s.late, cut: s.cut, mean: Math.round(sum / N), most, atEnd: s.ms });
+}
+
+/* the button and the card say what is so: locked, an older phone, the line gone, and no flash of "Click anywhere" on the way back */
+async function words() {
+  now.textContent = 'words'; const root = document.createElement('div'), sent = [], cards = []; document.body.append(root); root.hidden = true;
+  const S = PhoneSound.ui({ save() {}, send: m => sent.push(m.v), toast() {} }); root.innerHTML = S.bar + '<div class="msnd"></div>'; S.mount(root);
+  const q = s => root.querySelector(s), lit = () => q('.msound').classList.contains('on'), title = () => q('.msnd .v')?.textContent || '', no = [], is = (what, ok) => { if (!ok) no.push(what); };
+  const st = (sound, more) => S.state({ state: 'live', locked: false, sound, sound_set: { on: true, volume: 50, mute: false }, ...more });
+  new MutationObserver(() => cards.push(title())).observe(q('.msnd'), { childList: true, subtree: true });
+  st('off'); is('nothing before the line is there', !lit() && !title()); S.joined(); st('on'); await sleep(1200); is('on', lit() && title().startsWith('On,'));
+  cards.length = 0; S.seen(false); await sleep(1000); S.seen(true); await sleep(300); is('back without a flash', !cards.some(c => c.startsWith('Click')));
+  st('on', { locked: true }); is('locked: still on', lit()); S.click('turn'); is('locked: a click turns it off', !lit() && sent.at(-1) === false); S.click('turn'); st('on'); await sleep(300);
+  S.left(); is('the line is gone', !lit() && !title());
+  st('app'); S.joined(); is('an older phone is not on', !lit()); S.click('turn'); is('and says why', title().startsWith('Update'));
+  st('off'); is('another phone', !title().startsWith('Update')); S.left(); root.remove(); show('words', !no.length, { no });
+}
+
+async function all() {
+  results.length = 0; t.innerHTML = ''; window.done = false; const pk = await tone(4), src = await (await fetch('../syncpad/webui/sound.js')).text(); let seed = 5; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  await words();
+  await hours('five hours, phone 100 ppm fast', src, 100, 5); await hours('five hours, phone 100 ppm slow', src, -100, 5); await hours('two hours, 2000 ppm fast', src, 2000, 2);
+  await play('even', pk, { seconds: 8, judge: r => r.late === 0 && r.holes === 0 && r.waiting[1] < 75 });
+  await play('uneven by 60 ms', pk, { seconds: 10, plan: () => rnd() * 60, judge: r => r.late <= 2 && r.waiting[2] < 200 });
+  await play('one in 25 lost', pk, { seconds: 8, plan: k => k % 25 === 24 ? null : 0, judge: r => r.lost > 10 && r.late <= 1 && r.holes >= 10 && r.waiting[1] < 75 && r.waiting[2] < 100 });
+  await play('nothing for 0.6 s, then all at once', pk, { seconds: 9, plan: k => k >= 100 && k < 130 ? { late: (130 - k) * 20 } : 0, judge: r => r.holes >= 1 && r.late <= 2 && r.waiting[2] < 200 });
+  await play('phone 0.3 % fast', pk, { seconds: 25, every: 20 / 1.003, judge: r => r.late === 0 && r.waiting[2] < 130 });
+  await play('phone 0.3 % slow', pk, { seconds: 25, every: 20 * 1.003, judge: r => r.late <= 1 && r.waiting[2] < 130 });
+  await play('silence in between', pk, { seconds: 7, plan: k => k < 100 ? 0 : k === 100 ? { end: true } : k < 200 ? null : k === 200 ? { start: true } : 0, judge: r => r.late === 0 && r.holes === 1 && r.waiting[1] < 75 });
+  now.textContent = results.every(r => r.ok) ? 'All fine' : 'Something is wrong'; window.done = true;
+}
+run.onclick = all;
+</script>

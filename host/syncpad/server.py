@@ -14,7 +14,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import gamepad, winclip, wire
+from . import cliphist, gamepad, winclip, wire
 from .config import local_ips
 from .fsapi import FsSession
 from .recorder import Recorder
@@ -35,6 +35,7 @@ class Transfer:
     def __init__(self, name, size, to_phone, state):
         self.name, self.size, self.to_phone, self.state = name, size, to_phone, state
         self.done, self.path = 0, None      # state: waiting, active, done, failed
+        self.phone = None                   # the one phone it goes to (device id); None: the first that connects
 
 
 def safe_name(name: str) -> str:
@@ -65,6 +66,10 @@ def clamp(v, lo, hi):
 
 class PhoneError(Exception):
     """Shown to the person as is."""
+
+
+class PhoneSilent(PhoneError):
+    """Not there, or no answer: trying again may help."""
 
 
 class PhoneReply:
@@ -101,6 +106,10 @@ class Session:
         self.clipsync = True
         self.cable = False
         self.mirror = False         # this phone's app can show its screen here
+        self.p2p = False            # it can send to other phones and take from them
+        self.hist = self.hist_open = self.hist_ping = False     # it knows the clipboard history; looks at it now
+        self.hist_asks = 0
+        self.sound = None           # 1: it can send its sound too, 0: its Android cannot, None: its app is older
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -225,9 +234,12 @@ class Session:
         elif t == "recordstop":
             self.server.recorder.cancel()
         elif t == "clip":
-            self.server.put_clip(str(m.get("s", "")))
+            self.server.put_clip(str(m.get("s", "")), self, m.get("secret") is True)
         elif t == "clipget":
-            self.send(t="clip", s=self.server.get_clip() or "", asked=True)
+            s, secret = self.server.get_clip()
+            self.send(t="clip", s=s, asked=True, **({"secret": True} if secret else {}))
+        elif t == "hist":
+            self.server.hist.told(self, m)
         elif t == "open":
             self.server.open(str(m.get("v", "")), self)
         elif t == "sys":
@@ -238,6 +250,8 @@ class Session:
             self.server.config.set_remote(self.device_id, m.get("id", ""))
         elif t == "mirror" and self.server.mirror:
             self.server.mirror.told(self, m)
+        elif t == "p2p":
+            self.server.phones.told(self, m)
 
     def _record(self):
         show = self.server.on_record
@@ -314,7 +328,11 @@ class Server:
         self.viewers = 0                     # phones watching the screen right now
         self._ready = None                   # (stream, since): warmed up, for the next look at the screen
         self.clip = winclip.Watcher(self._clip_changed) if clipboard else None
+        self.hist = cliphist.History(config, self, winclip if clipboard else None)
+        if self.clip:
+            self.clip.on_other = self.hist.looked
         self._stop = False
+        self._came = threading.Event()       # a phone connected, or stop(): see watch_lock()
         self._socks = []
         self._cable_socks = {}               # our address on a direct cable -> its discovery socket
         self.remote = None                   # set by the app: reaching this laptop from other networks
@@ -323,6 +341,8 @@ class Server:
         self.link_backend = None             # linkbackend.LinkBackend: what the Laptops tab and tray use
         self.link = None                     # link.Link, once enable_link() ran: laptops controlling laptops
         self.mirror = None                   # set by the app: mirror.Mirror, the phone's screen on this laptop
+        from .phones import Phones
+        self.phones = Phones(self)           # from one phone to another
         from .agent import session_locked
         self.session_locked = session_locked
 
@@ -331,11 +351,16 @@ class Server:
         """Tells phones when the laptop locks or unlocks, so they can offer to unlock it."""
         def loop():
             while not self._stop:
-                time.sleep(1)
+                if not self.all_sessions():
+                    self._came.wait()              # no phone to tell
+                    self._came.clear()
+                else:
+                    time.sleep(1)
                 if self.agent is None or not self.all_sessions():
                     continue
                 now = self.session_locked()
-                if now is None or not self._helper_there():
+                if now is None or all(getattr(s, "told_locked", False) == now for s in self.all_sessions()) \
+                        or not self._helper_there():
                     continue
                 for s in self.all_sessions():
                     if getattr(s, "told_locked", False) != now:      # also a phone that connects while it is locked
@@ -457,16 +482,20 @@ class Server:
             threading.Thread(target=self._discovery_loop, args=(d,), daemon=True).start()
         if self.clip:
             self.clip.start()
+        self.phones.start()
         return self
 
     def stop(self):
         self._stop = True
+        self._came.set()
         if getattr(self, "link_backend", None):
             self.link_backend.stop()
         if self.link:
             self.link.stop()
         if self.mirror:
             self.mirror.close()
+        self.phones.stop()
+        self.hist.close()
         for s in [*self._socks, *self._cable_socks.values()]:
             s.close()
         for s in self.all_sessions():
@@ -634,11 +663,11 @@ class Server:
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True))
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("p2p") in (1, True), hello.get("hist") in (1, True), hello.get("sound"))
             elif kind == KIND_MIRROR:
                 ch.max_recv = wire.MAX_FRAME
-                ch.send(b'{"t":"welcome","mirror":1}')
-                self.mirror.serve(ch, device_id, model, addr)
+                ch.send(b'{"t":"welcome","mirror":1,"sound":1}')
+                self.mirror.serve(ch, device_id, model, addr, hello.get("sound"))
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
@@ -666,20 +695,25 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr, mirror=False):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False, p2p=False, hist=False, sound=None):
         s = Session(self, ch, keys, device_id, model, addr)
         s.mirror = mirror
+        s.p2p, s.hist = p2p, hist
+        s.sound = int(sound) if sound in (0, 1) else None
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
+        self._came.set()
         for x in old:          # the phone moved to another transport
             x.close()
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,
                h=self.config.host_id.hex(), ips=local_ips(),
                r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "",
-               link=self.link_role())
-        for oid, (path, name, size, _) in list(self.offers.items()):
-            s.send(t="offer", id=oid, name=name, size=size)
+               link=self.link_role(), p2p=1, hist=1)
+        for oid, (path, name, size, t) in list(self.offers.items()):
+            if self._offered_to(t, device_id):
+                s.send(t="offer", id=oid, name=name, size=size)
+        self.phones.joined(s)
         self.on_change()
         ch.sock.settimeout(IDLE_LIMIT)
         try:
@@ -698,6 +732,7 @@ class Server:
             s.close()
             with self.slock:
                 self.sessions.pop(s.sid, None)
+            self.phones.refresh()
             self.on_change()
 
     def _look(self, ch, on):
@@ -926,11 +961,21 @@ class Server:
                 r = PhoneReply(ch, m)
                 waiting[1].put(r)
                 r.finished.wait()
+        elif m.get("t") == "p2p":
+            self.phones.serve(ch, device_id, m)
         elif m.get("t") == "get":
-            self._send_offer(ch, str(m["id"]))
+            self._send_offer(ch, str(m["id"]), device_id)
 
-    def _send_offer(self, ch, oid):
+    def _offered_to(self, t, device_id):
+        """With several phones connected, a file goes to one of them: the one it was offered to first."""
+        if t.phone is None or t.phone not in self.config.devices:
+            t.phone = device_id
+        return t.phone == device_id
+
+    def _send_offer(self, ch, oid, device_id):
         path, name, size, t = self.offers[oid]
+        if not self._offered_to(t, device_id):
+            return
         t.state, t.done = "active", 0
         try:
             with open(path, "rb") as f:
@@ -956,17 +1001,18 @@ class Server:
                 self.transfers.remove(t)
 
     # ---- asking the phone for its files
-    def ask(self, op, timeout=12.0, **args):
-        live = self.all_sessions()
+    def ask(self, op, timeout=12.0, device=None, **args):
+        """device: which phone; otherwise the one that has been connected the longest."""
+        live = [s for s in self.all_sessions() if device is None or s.device_id == device and not s.closed]
         if not live:
-            raise PhoneError("Your phone is not connected")
+            raise PhoneSilent("Your phone is not connected" if device is None else "That phone is not connected")
         s, rid, q = live[0], secrets.token_hex(8), queue.Queue(1)
         self.asks[rid] = (s.device_id, q)
         s.send(t="ask", rid=rid, op=op, **args)
         try:
             r = q.get(timeout=timeout)
         except queue.Empty:
-            raise PhoneError("Your phone did not answer") from None
+            raise PhoneSilent("Your phone did not answer" if device is None else "That phone did not answer") from None
         finally:
             self.asks.pop(rid, None)
         if r.head.get("err"):
@@ -974,8 +1020,8 @@ class Server:
             raise PhoneError(str(r.head["err"])[:200])
         return r
 
-    def phone_list(self, path=""):
-        with self.ask("list", path=path) as r:
+    def phone_list(self, path="", device=None):
+        with self.ask("list", path=path, device=device) as r:
             return r.head
 
     def phone_get(self, path, name, size, folder: Path) -> Path:
@@ -1069,7 +1115,8 @@ class Server:
         self.transfers.appendleft(t)
         live = self.all_sessions()
         for s in live:
-            s.send(t="offer", id=oid, name=p.name, size=p.stat().st_size)
+            if self._offered_to(t, s.device_id):         # the phone the window names, not every one that is here
+                s.send(t="offer", id=oid, name=p.name, size=p.stat().st_size)
         return bool(live)
 
     # ---- misc services
@@ -1084,17 +1131,21 @@ class Server:
         return self._mons[1]
 
     def _clip_changed(self, s):
+        self.hist.copied(s)
         if self.config.settings.get("clipsync", True):
             for x in self.all_sessions():
                 if x.clipsync:
                     x.send(t="clip", s=s[:15000])
 
-    def put_clip(self, s):
+    def put_clip(self, s, session=None, secret=False):
+        self.hist.from_phone(s, session, secret)
         if self.clip and s:
-            self.clip.put(s)
+            self.clip.put(s, secret)
 
     def get_clip(self):
-        return (winclip.get_text() or "")[:15000] if self.clip else ""
+        """(text, whether whoever copied it asked that nothing keeps it)."""
+        s = (winclip.get_text() or "")[:15000] if self.clip else ""
+        return s, bool(s) and winclip.get_text(skip_secrets=True) is None
 
     def open(self, value, session=None):
         value = value.strip()

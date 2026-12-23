@@ -5,7 +5,7 @@ it hands each picture to the SyncPad window through a WebSocket on loopback, whe
 draws it, and carries acknowledgements, touches and typing back. When the page falls behind, pictures are
 dropped up to the next key picture and never queued, so what shows is always recent.
 
-Nothing that is typed and no picture is ever written to a log or a file.
+Nothing that is typed, no picture and no sound is ever written to a log or a file.
 """
 import base64
 import hashlib
@@ -20,12 +20,13 @@ import time
 from collections import deque
 
 from . import video, wire
-from .wire import M_ACK, M_SCROLL, M_TOUCH, MIRROR_SCROLL, MIRROR_TOUCH, WireError
+from .wire import M_ACK, M_SCROLL, M_SOUND, M_TOUCH, MIRROR_SCROLL, MIRROR_SOUND, MIRROR_TOUCH, WireError
 
 CONTROLS = ("shell", "addon", "off", "none")
 NAV = ("back", "home", "recents", "notifications", "quick", "volup", "voldown")
 MODS = ("ctrl", "shift", "alt")
 WHYS = ("user", "locked", "replaced", "error")
+SOUNDS = ("off", "ask", "denied", "partial", "on", "old", "error")     # what the phone says about its sound
 DOWN, MOVE, UP, CANCEL = range(4)
 CABLE_FIRST = "Connect the phone with a cable first"
 BAD = (ValueError, TypeError, KeyError, AttributeError, OverflowError, struct.error, RecursionError)
@@ -268,8 +269,10 @@ class Show:
     LATE = 1.5                  # s a picture may stay unanswered before the page counts as behind
     SYNC_EVERY = 1.0            # s between two requests for a key picture
     ALONE = 2.0                 # s without a page before the phone is told to rest
+    SOUNDS, SOUND_BYTES = 10, 4096                  # packets of 20 ms that may wait for the page, and the largest one
+    SOUND_ACK = 5               # packets for each answer to the phone
 
-    def __init__(self, ch, device_id, rid, name, addr, m, on_key):
+    def __init__(self, ch, device_id, rid, name, addr, m, on_key, hears=False):
         self.ch, self.device_id, self.rid, self.name, self.addr = ch, device_id, rid, name, addr
         self.w = self.h = 0
         self.size(m)
@@ -281,6 +284,10 @@ class Show:
         self.page = None
         self.left_at = time.monotonic()
         self.queue, self.pending = deque(), 0       # (op, data, number or 0), bytes waiting
+        self.hears = hears                          # this phone can send its sound
+        self.sound, self.sound_on = "off", False    # what the phone says, what the page asked for
+        self.sounds = deque()                       # apart from the pictures: neither waits for the other
+        self.sound_got = self.sound_left = 0        # packets that came, and those the page was too slow for
         self.need_key = True                        # nothing may be shown before a key picture
         self.need_since = time.monotonic()
         self.out = {}                               # number -> when it came, for what the page has yet to answer
@@ -348,9 +355,40 @@ class Show:
         if t == "locked":
             self.locked = m.get("v") is True
             return True
+        if t == "sound":
+            self.sound = m.get("s") if m.get("s") in SOUNDS else "error"
+            return True
         if t == "bye":
             self.why = m.get("why") if m.get("why") in WHYS else "error"
         return False
+
+    def heard_sound(self, d):
+        """A packet of sound: on to the page as it is. When the page is slow the oldest go, so what plays stays recent."""
+        _, _, n, codec, _ = MIRROR_SOUND.unpack_from(d)
+        if codec not in (1, 2) or len(d) - MIRROR_SOUND.size > self.SOUND_BYTES:
+            return
+        with self.cv:
+            self.bytes += len(d)
+            self.sound_got += 1
+            answer = self.sound_got % self.SOUND_ACK == 0
+            if self.page and self.sound_on and not self.page_paused:
+                if len(self.sounds) >= self.SOUNDS:
+                    self.sounds.popleft()
+                    self.sound_left += 1
+                self.sounds.append(d)
+                self.cv.notify_all()
+        if answer:
+            self.tell({"t": "sound", "n": n})
+
+    def ask_sound(self, on):
+        with self.cv:
+            was, self.sound_on = self.sound_on, on and self.hears
+            if on:
+                self.sound = "off"                    # what the phone said before is no answer to this
+            else:
+                self.sounds.clear()
+        if self.hears and (on or was):
+            self.tell({"t": "sound", "v": on})
 
     def picture(self, d):
         _, flags, n, *_ = video.HEAD.unpack_from(d)
@@ -425,6 +463,7 @@ class Show:
             self.sent = 0
             self.queue = deque([(TEXT, self.geometry(), 0)])
             self.pending = 0
+            self.sounds.clear()
         threading.Thread(target=self._write, args=(ws,), daemon=True, name="syncpad-mirror-write").start()
         try:
             self.pause()
@@ -443,15 +482,16 @@ class Show:
                 self.out.clear()
                 self.cv.notify_all()
             self.release()
+            self.ask_sound(False)
 
     def _write(self, ws):
         try:
             while True:
                 with self.cv:
-                    self.cv.wait_for(lambda: self.queue or self.page is not ws or self.closed)
+                    self.cv.wait_for(lambda: self.queue or self.sounds or self.page is not ws or self.closed)
                     if self.page is not ws or self.closed:
                         return
-                    op, data, n = self.queue.popleft()
+                    op, data, n = (BINARY, self.sounds.popleft(), 0) if self.sounds else self.queue.popleft()
                     if n:
                         self.pending -= len(data)
                 ws.send(op, data)
@@ -487,6 +527,8 @@ class Show:
             k, mods = m["k"], m.get("m") or []
             if isinstance(k, str) and 0 < len(k) <= 24 and k.isprintable() and isinstance(mods, list):
                 self.tell({"t": "key", "k": k, "m": [x for x in MODS if x in mods]})
+        elif t == "sound" and isinstance(m["v"], bool):
+            self.ask_sound(m["v"])
         elif t == "sync":
             with self.cv:                                # its decoder starts over: what it owes will never come
                 self._clear()
@@ -497,6 +539,7 @@ class Show:
             with self.cv:
                 self.page_paused = m["v"]
                 self._clear()
+                self.sounds.clear()
                 self.out.clear()
                 self.need_key, self.need_since = True, time.monotonic()
             if m["v"]:
@@ -554,7 +597,7 @@ class Show:
             took, self.stat_at = max(now - self.stat_at, 0.001), now
             if waits:
                 self.ms = round(sum(waits) / len(waits) * 1000)
-            return {"ms": self.ms, "kbps": round(size * 8 / 1000 / took)}
+            return {"ms": self.ms, "kbps": round(size * 8 / 1000 / took), "sound": self.sound_got, "sound_left": self.sound_left}
 
     def close(self, stop=False):
         with self.cv:
@@ -612,9 +655,11 @@ class Mirror:
     def state(self):
         with self.lock:
             live, asked = self.live, self.asked
-            out = {"state": "none", "name": "", "via": "", "why": "", "w": 0, "h": 0, "control": "none", "locked": False, "ws": None}
+            out = {"state": "none", "name": "", "via": "", "why": "", "w": 0, "h": 0, "control": "none", "locked": False, "ws": None,
+                   "sound": "off", "sound_set": self.sound_set()}
             if live:
                 s = self._control(live.device_id)
+                out["sound"] = live.sound if live.hears else "old" if s and s.sound == 0 else "app"
                 out.update(state="live", name=live.name, via=self._via(live.addr, s), w=live.w, h=live.h, control=live.control, locked=live.locked,
                            ws={"port": live.door.port, "key": live.door.key})
                 return out
@@ -632,6 +677,28 @@ class Mirror:
                 last = max(phones, key=lambda v: v.get("seen") or 0)
                 out.update(state="asking" if asked else "away", name=str(last["name"]), why="" if asked else why)
             return out
+
+    def sound_set(self):
+        """The person's choice for the sound: whether to play it here, how loud, and muted or not."""
+        s = self.server.config.settings
+        v = s.get("sound_volume")
+        return {"on": s.get("sound_on") is True, "volume": v if type(v) is int and 0 <= v <= 100 else 100, "mute": s.get("sound_mute") is True}
+
+    def set_sound(self, m):
+        c, new = self.server.config, {}
+        try:
+            for k in ("on", "mute"):
+                if isinstance(m.get(k), bool):
+                    new["sound_" + k] = m[k]
+            if "volume" in m:
+                new["sound_volume"] = number(m["volume"], 0, 100)
+        except BAD:
+            return
+        with c.lock:
+            if not new or all(c.settings.get(k) == v for k, v in new.items()):
+                return
+            c.settings.update(new)
+        c.save()
 
     @staticmethod
     def _via(addr, session):
@@ -773,7 +840,7 @@ class Mirror:
     def _outcome(self, state, why, last):
         self.outcome, self.last, self.stale = (state, why), last, False
 
-    def serve(self, ch, device_id, name, addr):
+    def serve(self, ch, device_id, name, addr, sound=None):
         """The phone's screen channel, for as long as it lasts. Runs on the connection's own thread."""
         ch.sock.settimeout(10)
         m = json.loads(ch.recv())
@@ -784,7 +851,8 @@ class Mirror:
             a, old, show = self.asked, self.live, None
             mine = a and a.device_id == device_id and hmac.compare_digest(rid.encode("utf-8", "replace"), a.rid.encode())
             if not self.closed and self._known(device_id) and (mine or not rid):
-                show = Show(ch, device_id, rid, name, addr, m, self._tell)
+                s = self._control(device_id)
+                show = Show(ch, device_id, rid, name, addr, m, self._tell, sound == 1 or bool(s and s.sound))
                 self.live, self.asked, self.outcome = show, None, None
                 self._watch()
         if not show:                                # late, made up, or no longer wanted
@@ -809,6 +877,8 @@ class Mirror:
                             self._tell()
                     elif d[:1] == bytes([video.KIND]):
                         show.picture(d)
+                    elif d[:1] == bytes([M_SOUND]):
+                        show.heard_sound(d)
                 except BAD:
                     continue
             why = show.why

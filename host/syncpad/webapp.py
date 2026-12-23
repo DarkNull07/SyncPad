@@ -26,10 +26,11 @@ from pathlib import Path
 
 import segno
 
-from . import __version__, webframe
+from . import __version__, cliphist, webframe
 from .config import local_ips
 from .fsapi import RUNNABLE
 from .layout import Arrangement, Laptop, Monitor
+from .phones import PageApi as PhonesApi
 from .linkui import CONNECTED, CONTROL, OFFLINE, LinkEvent, NullBackend, PeerInfo
 from .ui import autostart_enabled, icon_image, set_autostart, size_text
 from .update import SITE, Updater, tidy
@@ -136,6 +137,18 @@ def arr_dict(arr: Arrangement) -> list:
     return out
 
 
+class Inbox(queue.Queue):
+    """A queue that also sets the pump's event, so that nobody has to look into it."""
+
+    def __init__(self, wake):
+        super().__init__()
+        self.wake = wake
+
+    def put(self, item, block=True, timeout=None):
+        super().put(item, block, timeout)
+        self.wake.set()
+
+
 # ================================================================ native overlays
 class OverlayThread:
     """A hidden Tk root on its own thread, for overlay.py's click-through windows and the recording card."""
@@ -143,6 +156,7 @@ class OverlayThread:
     def __init__(self):
         self.q: queue.Queue = queue.Queue()
         self.root = None
+        self.caller = None
         self.overlays = None
         self.notice = None
         self._started = False
@@ -153,24 +167,34 @@ class OverlayThread:
             self._started = True
             self._thread = threading.Thread(target=self._run, daemon=True, name="syncpad-overlays")
             self._thread.start()
+        self._put(fn)
+
+    def _put(self, fn):
         self.q.put(fn)
+        if self.caller is not None:             # until then _run's first turn finds it
+            self.caller.wake()
 
     def _run(self):
         import tkinter as tk
         from .overlay import Overlays
+        from .tkcall import TkCall
         self.root = tk.Tk()
         self.root.withdraw()
         k = self.root.winfo_fpixels("1i") / 96
         self.overlays = Overlays(self.root, k)
         self.k = k
 
+        def end():
+            self.caller.close()
+            self.overlays.close()
+            self.root.destroy()
+
         def pump():
             try:
                 while True:
                     fn = self.q.get_nowait()
                     if fn is None:
-                        self.overlays.close()
-                        self.root.destroy()
+                        self.root.after(0, end)         # not from inside a call: it takes Tk away
                         return
                     try:
                         fn(self)
@@ -178,8 +202,7 @@ class OverlayThread:
                         pass
             except queue.Empty:
                 pass
-            self.root.after(30, pump)
-        self.root.after(0, pump)
+        self.caller = TkCall(self.root, pump)
         self.root.mainloop()
 
     def recording(self, on):
@@ -210,7 +233,7 @@ class OverlayThread:
 
     def stop(self, wait=0):
         if self._started:
-            self.q.put(None)
+            self._put(None)
             if wait:
                 self._thread.join(wait)
 
@@ -220,7 +243,7 @@ def intent_of(v):
     return v if v in ("share", "view") else None
 
 
-class Api:
+class Api(PhonesApi, cliphist.PageApi):
     """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
 
     def __init__(self, app: "WebApp"):
@@ -329,9 +352,8 @@ class Api:
     def copy_link(self):
         a = self._app
         from . import winclip
-        if winclip.set_text(a.config.pair_link(a.server.port)):
-            if a.server.clip:
-                a.server.clip.seq = winclip.sequence()       # our own link must not be synced to the phone
+        link, clip = a.config.pair_link(a.server.port), a.server.clip
+        if clip.put(link, secret=True) if clip else winclip.set_text(link, True):    # not synced to the phone, nor kept
             a.say("Link copied. Treat it like a password.")
         else:
             a.say("Could not reach the clipboard. Try again.")
@@ -400,6 +422,9 @@ class Api:
     def mirror_ask(self):
         self._app.mirror.ask()
 
+    def mirror_sound(self, choice):
+        self._app.mirror.set_sound(choice)
+
     def mirror_setup(self):
         self._app.mirror.setup()                   # returns at once; adb takes seconds
 
@@ -430,7 +455,8 @@ class Api:
 
     def link_copy_code(self, code):
         from . import winclip
-        return bool(winclip.set_text(str(code)[:20]))
+        code, clip = str(code)[:20], self._app.server.clip
+        return bool(clip.put(code, secret=True) if clip else winclip.set_text(code, True))
 
     def link_connect(self, peer_id):
         self._app.link.connect(str(peer_id))
@@ -501,7 +527,8 @@ class WebApp:
     def __init__(self, config, server, usb, hidden=False):
         self.config, self.server, self.usb = config, server, usb
         self.hidden = hidden
-        self.q: queue.Queue = queue.Queue()
+        self.wake = threading.Event()           # something for the pump
+        self.q: queue.Queue = Inbox(self.wake)
         self.out: list = []                     # events for the page, sent in one batch per tick
         self.out_lock = threading.Lock()
         self.dirty: set = set()
@@ -512,8 +539,12 @@ class WebApp:
         server.on_alert = lambda s: self.q.put(("alert", s))
         from . import mirror, phonehelper
         self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
+        if getattr(server, "phones", None):
+            server.phones.on_note = self.say
+        self._p2p_seen = None
         self.keeper = phonehelper.Keeper(usb, config)
         self.mirror.starter = self.keeper.start
+        cliphist.hook(server, self.emit)
         threading.Thread(target=self.keeper.run, daemon=True, name="syncpad-helper-keeper").start()
         tidy()
         self.helper_old = False
@@ -525,7 +556,7 @@ class WebApp:
         # Laptop-to-laptop link: the server provides the backend (linkui.LinkBackend); until then nobody is found.
         self.link = getattr(server, "link_backend", None) or NullBackend()
         self.link_q: queue.Queue = queue.Queue()
-        self.link.set_listener(self.link_q.put)
+        self.link.set_listener(self._link_in)
         self.asks: dict = {}
         self.waiting: dict = {}                 # questions the page has not answered: shown again when it opens
         self.dark = False
@@ -603,6 +634,7 @@ class WebApp:
         """The page never came up: the classic window takes over for this run (and says why in the log)."""
         log(f"web window failed to load ({self.load_failed}); using the classic window")
         self.quitting = True
+        self.wake.set()
         if self.tray:
             try:
                 self.tray.stop()
@@ -611,6 +643,9 @@ class WebApp:
         self.overlay.stop(wait=5)       # its hidden Tk root would own the classic window's pictures
         self.mirror.close()             # the classic window has no place for the phone's screen
         self.server.mirror = None
+        clip = getattr(self.link, "clip", None)
+        if clip is not None and hasattr(clip, "on_ask"):
+            clip.on_ask = None          # the classic window asks about files in its own way
         from .ui import App
         app = App(self.config, self.server, self.usb)
         self.q = app.q                  # a second start still asks here for the window
@@ -637,6 +672,7 @@ class WebApp:
         win.events.closed += lambda: self._closed(win)
         win.events.resized += lambda width, height: self._resized(width, height)
         self.window = win
+        self.wake.set()                         # the pump keeps the page's pace from here on
 
         win.events.maximized += lambda: self.zoom_changed()
         win.events.restored += lambda: self.zoom_changed()
@@ -806,6 +842,7 @@ class WebApp:
             except Exception:
                 pass
         self.want_show.set()
+        self.wake.set()
 
     def _shutdown(self):
         if self.tray:
@@ -865,6 +902,7 @@ class WebApp:
             "speed": self.speed_state,
             "link": self.link_state(),
             "mirror": self.mirror.state(),
+            "p2p": self.p2p_state(),
             "maximized": self.maximized,
             "webview2": webview2_version(),
         }
@@ -903,6 +941,11 @@ class WebApp:
         st["usb"] = "noadb" if u.adb is None else "waiting" if u.waiting else "ready" if u.ready else "off"
         st["helper_old"] = self.helper_old
         return st
+
+    def p2p_state(self):
+        p = getattr(self.server, "phones", None)
+        self._p2p_seen = p.state() if p else None
+        return self._p2p_seen
 
     def devices_state(self):
         live = {s.device_id for s in self.server.all_sessions()}
@@ -947,6 +990,11 @@ class WebApp:
             return None
 
     # ---------------------------------------------------------------- pump
+    def _link_in(self, e):
+        self.link_q.put(e)
+        if self.window or e.kind != "status":   # every laptop's status comes once a second, and shows only in the window
+            self.wake.set()
+
     def _pump_loop(self):
         tick = 0
         while not self.quitting:
@@ -958,8 +1006,12 @@ class WebApp:
                 except Exception:
                     pass
             tick += 1
-            # With the window closed there is nothing to draw, so look less often.
-            time.sleep(0.12 if self.window else 0.4)
+            # With the window closed there is nothing to draw: sleep until something comes in.
+            if self.window:
+                time.sleep(0.12)
+            else:
+                self.wake.wait(10.0)
+            self.wake.clear()                   # before looking: what comes from now on wakes it again
 
     def _pump(self, tick):
         try:
@@ -992,7 +1044,7 @@ class WebApp:
                 self._link_event(self.link_q.get_nowait())
         except queue.Empty:
             pass
-        link = self.config.pair_link(self.server.port)
+        link = self.config.pair_link(self.server.port) if self.window else self._link      # the page asks when it opens
         if link != self._link:
             self._link = link
             if self._link is not None:
@@ -1013,6 +1065,9 @@ class WebApp:
         if st != self._status or "status" in self.dirty:
             self._status = st
             self.emit("status", st)
+        seen = self._p2p_seen
+        if self.p2p_state() != seen:
+            self.emit("p2p", self._p2p_seen)
         if "devices" in self.dirty:
             self.emit("devices", self.devices_state())
         if "update" in self.dirty or tick % 150 == 0:
@@ -1210,7 +1265,7 @@ class WebApp:
         p = self.peers.get(peer_id)
         files = offer.get("files") if isinstance(offer, dict) else None
         files = [f for f in files or [] if isinstance(f, dict)]
-        self.link_q.put(LinkEvent("file_offer", p, {
+        self._link_in(LinkEvent("file_offer", p, {
             "id": ask_id, "from": p.name if p else "A laptop", "names": [str(f.get("name", "file")) for f in files][:6],
             "count": len(files), "size": size_text(sum(int(f.get("size", 0) or 0) for f in files))}))
         ev.wait(timeout)
@@ -1371,6 +1426,8 @@ class WebApp:
         for s in self.server.all_sessions():
             if s.device_id == did:
                 s.close()
+        if getattr(self.server, "phones", None):
+            self.server.phones.refresh()
         self.dirty |= {"devices", "status"}
 
     def notify(self, text):

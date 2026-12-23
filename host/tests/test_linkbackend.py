@@ -78,7 +78,7 @@ def setup(two):
     src = FakeSource()
     placed = []
     ba = LinkBackend(a.link, input_factory=lambda: src, monitors=lambda: [A1], cursor=lambda: (1919, 500),
-                     set_cursor=lambda x, y: placed.append((x, y)))
+                     set_cursor=lambda x, y: placed.append((x, y)), buttons=lambda: False)     # not this computer's mouse
     bb = LinkBackend(b.link, input_factory=None, monitors=lambda: [B1])
     events = []
     bb.set_listener(events.append)

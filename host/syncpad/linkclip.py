@@ -18,6 +18,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from . import clipnote
 from .wire import L_CLIP, L_CLIP_GET, M_DATA
 
 EAGER = 1_000_000            # text this size or less is sent with the offer
@@ -103,6 +104,7 @@ class LinkClip:
         self._offers = OrderedDict()   # id -> (kind "clip"|"drag", snapshot) of this laptop's offers
         self._seq = None
         self._stop = False
+        self._news = None              # clipnote's event, when the board has one; else it is asked every `poll` seconds
         self._pending = {}             # (peer, id) -> offer from that laptop
         self._incoming = {}            # (peer, id, i) -> [file, path, got, size, name, job]
         self._jobs = {}                # (peer, id) -> file job
@@ -114,11 +116,16 @@ class LinkClip:
             self._seq = self.board.seq()
         except OSError:
             self._seq = None
+        if hasattr(self.board, "changes"):
+            self._news = self.board.changes()
         threading.Thread(target=self._loop, daemon=True, name="syncpad-link-clip").start()
         return self
 
     def stop(self):
         self._stop = True
+        if self._news is not None:
+            clipnote.forget(self._news)
+            self._news.set()
 
     def _allowed(self, peer_id, what="clipboard"):
         st = self.link.config.settings
@@ -138,7 +145,12 @@ class LinkClip:
     # ---- local copies
     def _loop(self):
         while not self._stop:
-            time.sleep(self.poll)
+            if self._news is None:
+                time.sleep(self.poll)
+            else:
+                clipnote.wait(self._news)
+                if self._stop:
+                    return
             try:
                 n = self.board.seq()
             except OSError:
@@ -149,7 +161,8 @@ class LinkClip:
             try:
                 if getattr(self.board, "owned", lambda: False)():
                     continue                        # our own delayed data, from the other laptop
-                got = snapshot_of(self.board.get())
+                with clipnote.turn:
+                    got = snapshot_of(self.board.get())
             except OSError:
                 got = None
             if got:
@@ -208,6 +221,12 @@ class LinkClip:
             if self._allowed(peer):
                 self._send(peer, data)
         return oid
+
+    def offer_to(self, peer, snap) -> bool:
+        """One entry of the clipboard history to one laptop, which puts it on its clipboard."""
+        if peer not in self.link.connected_peers() or not self._allowed(peer):
+            return False
+        return self._send(peer, bytes([L_CLIP]) + json.dumps(self.describe(self._remember("clip", snap), snap)).encode()) is not False
 
     def register_files(self, paths):
         """A drag: these files may be fetched by id (L_CLIP_GET fmt files) without a clipboard offer."""
@@ -273,6 +292,9 @@ class LinkClip:
         if not fmts or not self._allowed(peer):
             return
         self.keep(peer, oid, m)
+        hist = getattr(getattr(self.link, "server", None), "hist", None)
+        if hist is not None:
+            hist.from_laptop(self, peer, oid, m)
         eager = {"text": str(m["text"])} if "text" in m else {}
         lazy = [f for f in fmts if f not in eager]
         delayed = getattr(self.board, "set_delayed", None)
@@ -312,18 +334,22 @@ class LinkClip:
     def fetch_blob(self, peer, oid, fmt, timeout=FETCH_WAIT):
         """The bytes of one format of that laptop's offer (text as UTF-8), or None. Blocks."""
         peer = bytes.fromhex(peer) if isinstance(peer, str) else peer
-        b = _Blob()
         with self._lock:
-            self._blobs[(peer, oid, fmt)] = b
+            b = self._blobs.get((peer, oid, fmt))
+            mine = b is None                # a paste and the history may want the same one: it crosses once
+            if mine:
+                b = self._blobs[(peer, oid, fmt)] = _Blob()
         try:
-            if not self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": fmt}).encode()):
+            if mine and not self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": fmt}).encode()):
+                b.ev.set()
                 return None
             if not b.ev.wait(timeout) or not b.ok:
                 return None
             return b.buf.getvalue()
         finally:
-            with self._lock:
-                self._blobs.pop((peer, oid, fmt), None)
+            if mine:
+                with self._lock:
+                    self._blobs.pop((peer, oid, fmt), None)
 
     def _blob_end(self, peer, oid, fmt, ok):
         b = self._blobs.get((peer, oid, fmt))

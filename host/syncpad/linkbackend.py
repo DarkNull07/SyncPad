@@ -7,8 +7,8 @@ It also drives the input layer (linkinput) and the on-screen overlays:
     return edges on the target come from the same arrangement (sent as L_LAYOUT) and land
     back through layout.cross() on this laptop, or chain on to a third laptop.
 
-Everything that touches Tk happens on the Tk thread: overlay calls are queued and drained by
-a short after() loop started in attach_ui(). Without a UI (tests, console) they are dropped.
+Everything that touches Tk happens on the Tk thread: overlay calls are queued, and tkcall wakes that
+thread for them once attach_ui() ran. Without a UI (tests, console) they are dropped.
 """
 from __future__ import annotations
 
@@ -145,6 +145,11 @@ class LinkBackend:
         self.ui_q: queue.Queue = queue.Queue()
         self.overlays = None
         self.root = None
+        self._caller = None          # tkcall.TkCall on self.root
+        self._ring = False           # the panic ring is being drawn
+        self._pill = False           # the overlays were told that another laptop is controlled
+        self._glow_on = threading.Event()    # the edges or who is in control changed: _glow_loop looks again
+        self._glow_told = {}         # input edge id -> the distance its glow last heard
         link.on_status = self._on_status
         link.on_target = self._on_target
         link.on_notice = lambda s: self._emit(LinkEvent("warn", data=s))
@@ -197,24 +202,34 @@ class LinkBackend:
         self._run = False
         self._stop_input()
         self.ui(lambda o: o.close())
+        self._glow_on.set()
 
     def attach_ui(self, root, k=1.0):
-        """Call from the Tk thread once the window exists: overlays and their 60 Hz pump."""
+        """Call from the Tk thread once the window exists: the overlays, and what wakes that thread for them."""
         from .overlay import Overlays
+        from .tkcall import TkCall
+        if self._caller is not None:
+            self._caller.close()
         self.root = root
         try:
             self.overlays = Overlays(root, k)
         except Exception:
             self.overlays = None
+        self._ring = False
+        self._caller = TkCall(root, self._drain)
         self._push_glows()
-        self._tick()
+        if self.overlays:
+            threading.Thread(target=self._glow_loop, args=(root,), daemon=True, name="syncpad-link-glow").start()
 
     def ui(self, fn):
         """Runs fn(overlays) on the Tk thread, if there is one."""
         if self.root is not None:
             self.ui_q.put(fn)
+            c = self._caller
+            if c is not None:        # attach_ui() is still at it: the first turn finds this
+                c.wake()
 
-    def _tick(self):
+    def _drain(self):
         try:
             while True:
                 fn = self.ui_q.get_nowait()
@@ -225,23 +240,46 @@ class LinkBackend:
                         pass
         except queue.Empty:
             pass
-        if self.overlays:
-            self._glow_near()
-            if self._panic_t is not None:
-                self.overlays.panic(min(1.0, (time.monotonic() - self._panic_t) * 1000 / PANIC_MS))
-        try:
-            self.root.after(16, self._tick)
-        except Exception:
-            pass
+        if self._panic_t is not None and self.overlays and not self._ring:
+            self._ring = True
+            self._panic_ring()
 
-    def _glow_near(self):
-        if self.link.current is not None or not self.edges:
-            return
-        at = self._cursor()
-        if at is None:
-            return
-        x, y = at
-        for i, (mid, side, a, z) in self.edges.items():
+    def _panic_ring(self):
+        """Fills the ring 60 times a second, only while the keys are held."""
+        t = self._panic_t
+        try:
+            if t is None:
+                self._ring = False
+                return
+            self.overlays.panic(min(1.0, (time.monotonic() - t) * 1000 / PANIC_MS))
+            self.root.after(16, self._panic_ring)
+        except Exception:
+            self._ring = False
+
+    def _glow_loop(self, root):
+        """Watches the pointer for the edge glow, on a thread of its own: the Tk thread only hears of changes.
+        Rests without shared edges and during control, and looks less often while the pointer lies still."""
+        last, moved = None, 0.0
+        while self._run and self.root is root:
+            if self.link.current is not None or not self.edges:
+                self._glow_told = {}
+                self._glow_on.wait(1.0 if self.edges else None)      # its end is told too; this is only to be sure
+                self._glow_on.clear()
+                continue
+            at, now = self._cursor(), time.monotonic()
+            if at != last:
+                last, moved = at, now
+            if at is not None:
+                try:
+                    self._glow_near(*at)
+                except Exception:                                    # the edges changed under it: the next look is right
+                    pass
+            still = now - moved
+            time.sleep(0.016 if still < 1 else 0.1 if still < 5 else 0.25)
+
+    def _glow_near(self, x, y):
+        told = self._glow_told
+        for i, (mid, side, a, z) in list(self.edges.items()):
             m = self._local_monitor(mid)
             if m is None:
                 continue
@@ -251,7 +289,10 @@ class LinkBackend:
             else:
                 c = edge_coord(m, side)
                 d = abs((x if side in ("left", "right") else y) - c)
-            self.overlays.near(i, d if d is not None and d <= GLOW_PX else None)
+            d = d if d is not None and d <= GLOW_PX else None
+            if told.get(i, -1) != d:
+                told[i] = d
+                self.ui(lambda o, i=i, d=d: o.near(i, d))
 
     def _emit(self, e):
         try:
@@ -546,6 +587,9 @@ class LinkBackend:
     # ---- a cable between the laptops (link.py knows; an older one does not)
     def cable(self):
         """{"state", "kind", "name", "mbps", "usb4", "ports", "blocked"}, or None when nothing is known."""
+        net = getattr(self.link, "net", None)
+        if net is not None:
+            net.look()                        # somebody is looking at the page: news of a cable is quick then
         try:
             c = self.link.cable()
             return dict(c) if isinstance(c, dict) else None
@@ -685,7 +729,10 @@ class LinkBackend:
             self._controlling(p)
         elif self.link.current is None:
             self._panic_t = None
-            self.ui(lambda o: o.released())
+            if self._pill:                     # status repeats every second: only the first one has news
+                self._pill = False
+                self.ui(lambda o: o.released())
+            self._glow_on.set()
 
     def _on_hello(self, pid, m):
         mons = m.get("monitors")
@@ -853,6 +900,8 @@ class LinkBackend:
             rect = (m.x, a, m.w, z - a + 1) if side in ("left", "right") else (a, m.y, z - a + 1, m.h)
             spans.append((i, rect, side))
         self.ui(lambda o: o.set_edges(spans))
+        self._glow_told = {}
+        self._glow_on.set()
 
     # ================================================================ input
     def _wanted(self):
@@ -903,6 +952,11 @@ class LinkBackend:
 
     # Link calls these (attach_source)
     def capture(self, on):
+        if not on:
+            self._glow_on.set()           # the pointer is back here: not only with the next status, a second later
+            if self._pill and self.link.current is None:
+                self._pill = False
+                self.ui(lambda o: o.released())
         src = self.source
         if src is None:
             return
@@ -920,7 +974,7 @@ class LinkBackend:
     def _poll(self, src):
         while self.source is src:
             try:
-                evs = src.poll(0.05)
+                evs = src.poll(1.0)           # back at once when something happens, and when src stops
             except Exception:
                 time.sleep(0.05)
                 continue
@@ -944,6 +998,7 @@ class LinkBackend:
                 self._held.add(sc)
                 if PANIC_SC <= self._held and self._panic_t is None and self.link.current is not None:
                     self._panic_t = time.monotonic()
+                    self.ui(lambda o: None)               # starts the ring
             else:
                 self._held.discard(sc)
                 if sc in PANIC_SC:
@@ -1016,6 +1071,7 @@ class LinkBackend:
         if land is None or land.laptop in self.stopped or not self.sharing(land.laptop):
             return False
         ok = self.link.enter_at(land.laptop, SIDE[land.edge], land.x, land.y)
+        self._glow_told = {}
         if ok:
             self.ui(lambda o: o.crossed(edge_id))
         return ok
@@ -1053,6 +1109,7 @@ class LinkBackend:
         rect = self._primary_rect()
         mons = [(m.x, m.y, m.w, m.h) for m in self.local_monitors()]
         name = p.name
+        self._pill = True
         self.ui(lambda o: o.controlling(name, rect, mons, dim=True, back="Scroll Lock"))
 
 

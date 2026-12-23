@@ -62,10 +62,13 @@ class PhoneFiles(private val ctx: Context, private val on: () -> Boolean, privat
                 if (!f.isFile) throw No("That file no longer exists")
                 f.inputStream().use { src ->
                     val size = f.length()
-                    ch.send(head.put("size", size).toString().toByteArray())
+                    val at = m.optLong("at").coerceIn(0, size)          // the laptop has this much of it already
+                    var skip = at
+                    while (skip > 0) { val n = src.skip(skip); if (n <= 0) return; skip -= n }
+                    ch.send(head.put("size", size).put("at", at).toString().toByteArray())
                     val buf = ByteArray(256 * 1024 + 1)
                     buf[0] = Wire.DATA
-                    var left = size
+                    var left = size - at
                     while (left > 0) {
                         val n = src.read(buf, 1, minOf(left, buf.size - 1L).toInt())
                         if (n <= 0) return
