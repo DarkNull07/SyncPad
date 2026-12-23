@@ -10,7 +10,7 @@ import time
 from test_link import Board, laptop, pair, two, wait  # noqa: F401  (two is a fixture)
 
 from syncpad import linkinput as li
-from syncpad import wire
+from syncpad import viewers, wire
 from syncpad.layout import Arrangement, Laptop, Monitor
 from syncpad.linkbackend import LinkBackend
 from syncpad.linkclip import LinkClip
@@ -113,8 +113,8 @@ def test_edge_cross_return_panic(two):
         ov = FakeOverlays()
         drain(ba, ov)
         assert any(n[0] == "controlling" for n in ov.calls) and any(n[0] == "crossed" for n in ov.calls)
-        obv = FakeOverlays()
-        assert wait(lambda: (drain(bb, obv), any(n[0] == "controlled_by" for n in obv.calls))[1])
+        who = viewers.crowd(b.link).facts().driver       # what the popup on B shows
+        assert who and who[0] == a.config.host_id
 
         # Keys and buttons go across while controlling.
         src.push(li.KEY, 0x1E, 1)

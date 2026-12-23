@@ -52,6 +52,61 @@ def test_flow_finds_the_speed_of_the_link():
         assert fps > 20 and x.worst < .3, (mbit, fps, x.worst)
 
 
+def worst_age(mbit, delay, start, seconds=20):
+    """The oldest picture anybody sees after the first two seconds, with an encoder that has a lowest rate."""
+    now, free, way, n, last, ages = 0.0, 0.0, [], 0, -1.0, []
+    f = video.Flow(start, 30, 8_000_000, clock=lambda: now)
+    while now < seconds:
+        now += .002
+        while way and way[0][0] <= now:
+            f.acked(way.pop(0)[1])
+        f.judge()
+        if now - last >= .9 * f.gap() and f.clear():
+            n, last = n + 1, now
+            size = 20_000 if n == 1 else max(f.rate, video.Encoder.FLOOR) / 8 / 30
+            f.sent(n, size)
+            free = max(free, now) + size * 8 / (mbit * 1e6)
+            way.append((free + 2 * delay, n))
+            if now > 2:
+                ages.append(free + delay - now)
+    return max(ages), len(ages) / (seconds - 2)
+
+
+def test_pictures_do_not_pile_up_on_a_relay():
+    from syncpad.remote import RELAY_RATE
+    age, fps = worst_age(.4, .055, RELAY_RATE)
+    assert age < .3 and fps > 10, (age, fps)
+    age, fps = worst_age(8, .03, 2_500_000)
+    assert age < .3 and fps > 25, "a good line keeps its full pace"
+
+
+def test_a_slow_line_gets_fewer_pictures():
+    f = video.Flow(8_000_000, 30)
+    assert f.gap() == pytest.approx(1 / 30)
+    f.slower(400_000)
+    assert f.rate == 400_000 and f.gap() == pytest.approx(.05)
+    f.slower(2_000_000)
+    assert f.rate == 400_000, "it only ever slows down"
+
+
+def test_size_is_held_through_short_dips():
+    now = [0.0]
+    s = video.Side(clock=lambda: now[0])
+    assert s.pick(2e6, 1920) == 1920
+    assert s.pick(3e5, 1920) == 1920, "a dip"
+    now[0] = 1
+    assert s.pick(2e6, 1920) == 1920
+    s.pick(3e5, 1920)
+    now[0] = 2.6
+    assert s.pick(3e5, 1920) == 960
+    s.pick(2e6, 1920)
+    now[0] = 5
+    assert s.pick(2e6, 1920) == 960
+    now[0] = 7
+    assert s.pick(2e6, 1920) == 1920
+    assert s.pick(2e6, 1280) == 1280, "asked for: at once"
+
+
 def test_flow_gives_way_when_the_link_gets_worse():
     x = Link((12_000_000, 60, 20_000_000), 50, .005)
     x.run(10)
@@ -258,6 +313,9 @@ def test_sharper_picture_keeps_every_pixel():
         w.encoder()
         assert w.enc.asked == 1920
         w.flow.rate = 5e5
+        w.encoder()
+        assert w.enc.asked == 1920, "a short dip changes nothing"
+        w.side.since -= 2
         w.encoder()
         assert w.enc.asked == 1280
         w.told(("view", {"sharp": True}))

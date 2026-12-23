@@ -1,8 +1,8 @@
-"""On the laptop that is looked at: who is looking, may they, and the strip with a Stop button.
+"""On the laptop that is looked at: who is looking, may they, and the popup with a Stop button.
 
 The server asks refusal() before it opens a screen channel for a paired laptop, tells the other side why if
-not, and calls begin() for a channel that opened. While anybody looks, a small strip above the taskbar says
-who, with Stop: that ends the picture and control at once and keeps that laptop out for 30 seconds.
+not, and calls begin() for a channel that opened. While anybody looks or controls, the popup (popup.py) above the
+taskbar says who, with Stop: that ends the picture and control at once and keeps that laptop out for 30 seconds.
 A window that is "view only" says so when it opens; while every window of a laptop is view only,
 LinkTarget refuses its L_ENTER (only_looking), whatever the other laptop sends.
 
@@ -16,11 +16,13 @@ import ctypes
 import json
 import threading
 import time
-from ctypes import byref, wintypes
+
+from . import popup
 
 IROH_FROM = "127.0.0.2"
 OUT = 30.0                 # seconds a stopped laptop is kept out
-BADGE = True               # the strip; tests turn it off
+BADGE = True               # the popup; tests turn it off
+LOOK = 1.0                 # how often permissions are looked at while somebody watches; changes made here are told at once
 
 
 def refusal(config, device_id: bytes, addr, link) -> str:
@@ -47,6 +49,7 @@ class Watcher:
         self.since = time.time()
         self._told = 0.0
         self._leaving = False
+        self.why = ""                    # why we ended it
 
     def send(self, **m):
         try:
@@ -57,7 +60,9 @@ class Watcher:
     def heard(self, m: dict):
         """A JSON message from the window (server thread)."""
         if "only" in m and m.get("t") in ("stream", "view"):
-            self.only = bool(m["only"])
+            if self.only != bool(m["only"]):
+                self.only = bool(m["only"])
+                self.crowd.changed()
             self.crowd.only_changed(self.device_id)
         elif m.get("t") == "lock":
             if not self.crowd.only_looking(self.device_id) and self.crowd.config.host_perms(self.device_id).get("control"):
@@ -74,7 +79,7 @@ class Watcher:
         """Says why and hangs up, without waiting: a line that takes nothing any more is cut after half a second."""
         if self._leaving:
             return
-        self._leaving = True
+        self._leaving, self.why = True, why
         say = threading.Thread(target=self.send, kwargs={"t": "bye", "why": why}, daemon=True)
 
         def close():
@@ -98,16 +103,63 @@ class Crowd:
         self.watchers = []
         self._lock = threading.RLock()
         self._minding = False
-        self.badge = None
+        self._news = threading.Event()       # something changed: _mind looks now
+        self._why = {}                       # device id -> why its last channel was ended from here
+        self.popup = None
+
+    # ---- the popup
+    def changed(self):
+        """Somebody came or went, or a permission changed. The popup looks for itself."""
+        self._news.set()
+        if self.popup is not None or self.watchers or self.target.active is not None:
+            p = self.sign()
+            if p is not None:
+                p.changed()
+
+    def sign(self):
+        """The popup, made when there is something to say for the first time. None in tests."""
+        if not (BADGE and popup.SHOW):
+            return None
+        with self._lock:
+            if self.popup is None:
+                from .viewchrome import dark_wanted
+                self.popup = popup.Popup(self.facts, self.stop_here, lambda: dark_wanted(self.config))
+            return self.popup
+
+    def facts(self) -> popup.Facts:
+        """How things are now: asked on the popup's thread, so what it shows is never an old message."""
+        with self._lock:
+            seen = {}
+            for w in self.watchers:
+                seen[w.device_id] = (w.name, w.only and seen.get(w.device_id, ("", True))[1])
+        a, now = self.target.active, time.monotonic()
+        alive = {s.device_id for s in list(getattr(self.target, "sessions", {}).values()) if now - s.last_rx < 1.8}     # it pings every second
+        return popup.Facts(seen, (a.device_id, a.name) if a is not None else None, alive, self._reason)
+
+    def _reason(self, device_id):
+        return self._why.get(device_id) or refusal(self.config, device_id, None, self.link)
+
+    def stop_here(self, ids=()):
+        """Stop in the popup: everybody who looks, whoever is in control, and a laptop that just dropped out."""
+        t = self.target
+        with t._lock:
+            for i in ids:
+                t.blocked[i] = time.monotonic() + OUT
+            if t.active is not None:
+                t.panic()
+        self.stop()
+        self.changed()
 
     def begin(self, device_id, ch, addr, hello) -> Watcher:
         w = Watcher(self, device_id, ch, addr, hello.get("only"))
         with self._lock:
             self.watchers.append(w)
+            self._why.pop(device_id, None)
             if not self._minding:
                 self._minding = True
                 threading.Thread(target=self._mind, daemon=True, name="syncpad-viewers").start()
         self.target.audit.write(event="look", peer=device_id.hex(), name=w.name, only=w.only)
+        self.changed()
         return w
 
     def left(self, w):
@@ -115,6 +167,9 @@ class Crowd:
             if w not in self.watchers:
                 return
             self.watchers.remove(w)
+            if w.why:
+                self._why[w.device_id] = w.why
+        self.changed()
         self.target.audit.write(event="looked", peer=w.device_id.hex(), name=w.name, secs=round(time.time() - w.since, 1))
 
     def only_looking(self, device_id) -> bool:
@@ -136,6 +191,7 @@ class Crowd:
             for w in self.watchers:
                 if w.device_id == device_id:
                     w.only = False
+        self.changed()
 
     def stop(self, device_id=None) -> bool:
         """The person here wants it to end: everybody, or that laptop. True if anybody was looking."""
@@ -152,38 +208,26 @@ class Crowd:
         return bool(out)
 
     def words(self) -> str:
-        """What the strip says."""
+        """What the popup says about those who look, "" for nobody."""
         with self._lock:
-            names = list(dict.fromkeys(w.name for w in self.watchers))
-            ids = {w.device_id for w in self.watchers}
-        if not names:
-            return ""
+            names = {w.device_id: w.name for w in self.watchers}
         a = self.target.active
-        if a is not None and a.device_id in ids and len(names) == 1:
-            return f"{names[0]} sees and controls this laptop"
-        return (f"{names[0]} sees this screen" if len(names) == 1 else f"{', '.join(names)} see this screen")
+        return popup.title(names, (a.device_id, names[a.device_id]) if a is not None and a.device_id in names else None)
 
     def _mind(self):
-        """While anybody looks: the strip, and permissions taken away meanwhile."""
+        """While anybody looks: permissions taken away meanwhile."""
         while True:
+            self._news.clear()                      # before looking: what comes from now on is looked at too
             with self._lock:
                 now = list(self.watchers)
                 if not now:
                     self._minding = False
-                    if self.badge is not None:
-                        self.badge.close()
-                        self.badge = None
                     return
-                if BADGE and self.badge is None:
-                    self.badge = Badge(self)
-                badge = self.badge
             for w in now:
                 why = refusal(self.config, w.device_id, w.addr, self.link)
                 if why:
                     w.bye(why)
-            if badge is not None:
-                badge.say(self.words())
-            time.sleep(0.25)
+            self._news.wait(LOOK)
 
 
 _making = threading.Lock()
@@ -213,6 +257,13 @@ def not_only(target, device_id):
         c.not_only(device_id)
 
 
+def changed(target):
+    """Who controls this laptop, or what the others may do here, changed."""
+    c = getattr(target, "crowd", None)
+    if c is not None:
+        c.changed()
+
+
 def stop_all(target) -> bool:
     c = getattr(target, "crowd", None)
     return c is not None and c.stop()
@@ -220,140 +271,3 @@ def stop_all(target) -> bool:
 
 def lock_now():
     ctypes.WinDLL("user32").LockWorkStation()
-
-
-# ======================================================================== the strip
-class Badge:
-    """"NAME sees this screen   [Stop]", on top of everything, bottom right. It never takes the keyboard,
-    and is left out of the picture that goes to the other laptop. The screen stays on while it is there."""
-
-    def __init__(self, crowd):
-        self.crowd = crowd
-        self.words, self.hwnd, self._shut = "", None, False
-        threading.Thread(target=self._run, daemon=True, name="syncpad-viewer-strip").start()
-
-    def say(self, words):
-        if words and words != self.words:
-            self.words = words
-            if self.hwnd:
-                from .viewchrome import u32
-                u32.PostMessageW(self.hwnd, 0x8001, 0, 0)
-
-    def close(self):
-        self._shut = True
-        if self.hwnd:
-            from .viewchrome import u32
-            u32.PostMessageW(self.hwnd, 0x10, 0, 0)
-
-    def _run(self):
-        from . import viewchrome as vc
-        u = self.u = vc.u32
-        self.vc = vc
-        try:
-            u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-        except AttributeError:
-            pass
-        vc.register("SyncPadViewers", _badge_proc)
-        self.t = vc.Theme(vc.dark_wanted(self.crowd.config))
-        hwnd = u.CreateWindowExW(0x8 | 0x80 | 0x08000000, "SyncPadViewers", "SyncPad", 0x80000000 | 0x02000000,   # topmost, no taskbar, no activation
-                                 0, 0, 10, 10, None, None, None, None)
-        if not hwnd:
-            return
-        _badges[hwnd] = self
-        self.dpi = u.GetDpiForWindow(hwnd) or 96
-        self.f = vc.Fonts(self.dpi)
-        self.stop = vc.Button(hwnd, "Stop", "Stop", kind="main")
-        self.stop.back = self.t.deep
-        u.SetWindowDisplayAffinity(hwnd, 0x11)
-        try:
-            corner = ctypes.c_uint32(2)
-            ctypes.WinDLL("dwmapi").DwmSetWindowAttribute(wintypes.HWND(hwnd), 33, byref(corner), 4)
-        except OSError:
-            pass
-        k32 = ctypes.WinDLL("kernel32")
-        k32.SetThreadExecutionState.argtypes = (wintypes.DWORD,)
-        k32.SetThreadExecutionState(0x80000003)                 # screen and laptop stay awake while somebody looks
-        self.hwnd = hwnd
-        self.place()
-        u.ShowWindow(hwnd, 4 if not self._shut else 0)
-        if self._shut:
-            u.PostMessageW(hwnd, 0x10, 0, 0)
-        msg = wintypes.MSG()
-        while u.GetMessageW(byref(msg), None, 0, 0) > 0:
-            u.TranslateMessage(byref(msg))
-            u.DispatchMessageW(byref(msg))
-        k32.SetThreadExecutionState(0x80000000)
-        self.f.close()
-
-    def size(self):
-        k = self.dpi / 96
-        bw = self.stop.width(self.f, k)
-        return round(38 * k) + self.f.width(self.f.strong, self.words) + round(16 * k) + bw + round(8 * k), round(44 * k), bw
-
-    def place(self):
-        k, r = self.dpi / 96, wintypes.RECT()
-        self.u.SystemParametersInfoW(0x30, 0, byref(r), 0)       # the main screen without the taskbar
-        w, h, bw = self.size()
-        x, y = r.right - w - round(20 * k), r.bottom - h - round(72 * k)      # above "Controlled by" (overlay.Badge)
-        self.u.SetWindowPos(self.hwnd, -1, x, y, w, h, 0x10)
-        self.stop.place(w - bw - round(8 * k), round(8 * k), bw, h - round(16 * k))
-        self.u.InvalidateRect(self.hwnd, None, False)
-
-    def draw(self, dc):
-        vc, t, k = self.vc, self.t, self.dpi / 96
-        w, h, _ = self.size()
-        m = vc.Dib(w, h)
-        vc.fill(m.dc, 0, 0, w, h, t.deep)
-        with vc.Shapes(m.dc) as s:
-            s.round(16 * k, h / 2 - 5 * k, 10 * k, 10 * k, 5 * k, t.acc)
-        vc.text(m.dc, self.f.strong, self.words, round(38 * k), 0, w, h, t.barink)
-        m.to(dc)
-        m.close()
-
-    def message(self, hwnd, msg, wp, lp):
-        vc = self.vc
-        if msg == 0x0F:
-            ps = vc.PAINTSTRUCT()
-            self.draw(self.u.BeginPaint(hwnd, byref(ps)))
-            self.u.EndPaint(hwnd, byref(ps))
-            return 0
-        if msg == 0x2B:                                          # WM_DRAWITEM
-            self.stop.paint(vc.DRAWITEM.from_address(lp), self.t, self.f, self.dpi / 96)
-            return 1
-        if msg == 0x111:                                         # the button
-            threading.Thread(target=self.crowd.stop, daemon=True).start()
-            return 0
-        if msg == 0x21:                                          # a click does not take the keyboard away
-            return 3
-        if msg == 0x8001 or msg == 0x7E:                         # other words, another resolution
-            self.place()
-            return 0
-        if msg == 0x2E0:
-            self.dpi = wp & 0xFFFF
-            self.f.close()
-            self.f = vc.Fonts(self.dpi)
-            self.place()
-            return 0
-        if msg == 0x10:
-            _badges.pop(hwnd, None)
-            self.hwnd = None
-            self.u.DestroyWindow(hwnd)
-            self.u.PostQuitMessage(0)
-            return 0
-        return None
-
-
-_badges = {}
-
-
-def _badge_proc(hwnd, msg, wp, lp):
-    from .viewchrome import u32
-    b = _badges.get(hwnd)
-    if b is not None:
-        try:
-            r = b.message(hwnd, msg, wp, lp)
-            if r is not None:
-                return r
-        except Exception:
-            pass
-    return u32.DefWindowProcW(hwnd, msg, wp, lp)

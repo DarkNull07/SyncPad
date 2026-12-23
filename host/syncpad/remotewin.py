@@ -892,8 +892,8 @@ def explain(phase: str, name: str, why="", internet=False):
 ROUTES = {"cable": "Cable", "lan": "Network", "internet": "Internet"}
 
 
-def stats_line(via, fps, ms, mode="video"):
-    out = [ROUTES.get(via, "Network"), f"{fps} fps" if fps else "still"]
+def stats_line(via, fps, ms, mode="video", relay=False):
+    out = [ROUTES.get(via, "Network") + (" (relay)" if relay else ""), f"{fps} fps" if fps else "still"]
     if ms is not None:
         out.append("<1 ms" if ms < 1 else f"{ms:.0f} ms")
     if mode == "pictures":
@@ -2337,6 +2337,12 @@ class RemoteWindow:
         mean = lambda q: sum(q) / len(q) if q else 0.0
         return c.rtt * 1000 + mean(list(s.decode_ms) if s else ()) + mean(list(self.present_ms))
 
+    def _relayed(self):
+        """No direct path between the two networks: slower, and no fault of either laptop."""
+        d = self.link.config.devices.get(self.device_id) or {}
+        ask = getattr(self.link, "relayed", None)
+        return bool(self.via == "internet" and ask and d.get("remote") and ask(d["remote"]))
+
     def _each_second(self):
         s = self.stream
         if self.phase != "live" or s is None:
@@ -2348,7 +2354,7 @@ class RemoteWindow:
             if self.jam.look(c.rtt * 1000 if c is not None and c.rtt is not None else None) != was:
                 self._ask()
         ms, fps = self.delay(), s.fps()
-        line = stats_line(self.via, fps, ms, s.mode)
+        line = stats_line(self.via, fps, ms, s.mode, self._relayed())
         if line != self._stats:
             self._stats = line
             self._bar_words()

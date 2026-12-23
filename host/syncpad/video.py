@@ -744,6 +744,7 @@ class Flow:
     """
 
     LOW, HIGH = 250_000, 25_000_000
+    ROOM = 0.15                         # seconds of pictures that may be under way beyond what fills the line
 
     def __init__(self, rate, fps, top=HIGH, clock=time.perf_counter):
         self.rate, self.fps, self.top, self.clock = float(rate), fps, top, clock
@@ -780,7 +781,18 @@ class Flow:
             return True
         now, base = self.clock(), self.base if self.base is not None else 0.1
         oldest = now - min(t for t, _ in self.out.values())
-        return len(self.out) < 2 + math.ceil(base * self.fps) and oldest < base + 0.12
+        if len(self.out) >= 2 + math.ceil(base * self.fps) or oldest >= base + 0.12:
+            return False
+        return len(self.out) < 2 or sum(s for _, s in self.out.values()) * 8 < self.rate * (base + self.ROOM)
+
+    def gap(self):
+        """Seconds from one picture to the next. The encoder does not go below Encoder.FLOOR, so on a slower line
+        there have to be fewer pictures: sent at full pace they only wait in the network, and all is seen late."""
+        return max(1.0, Encoder.FLOOR / self.rate) / self.fps
+
+    def slower(self, rate):
+        """The line is known to carry no more than about this from now on. It may still find that it does."""
+        self.rate = min(self.rate, max(self.LOW, float(rate)))
 
     def judge(self):
         """The new rate when it should change, else None. Call it often."""
@@ -812,6 +824,28 @@ def fitting(rate, want, now=None):
         best = next(w for r, w in steps if rate >= r * 1.5)
         best = max(best, now)
     return min(best, want)
+
+
+class Side:
+    """fitting(), held still: every new width is a whole new picture, which on a slow line is itself what jams it."""
+
+    def __init__(self, down=1.5, up=4.0, clock=time.perf_counter):
+        self.down, self.up, self.clock = down, up, clock
+        self.now = self.want = self.other = None
+        self.since = 0.0
+
+    def pick(self, rate, want):
+        if self.now is None or want != self.want:
+            self.want, self.now, self.other = want, fitting(rate, want), None
+            return self.now
+        to = fitting(rate, want, self.now)
+        if to == self.now:
+            self.other = None
+        elif self.other is None or (to < self.now) != (self.other < self.now):
+            self.other, self.since = to, self.clock()
+        elif self.clock() - self.since >= (self.down if to < self.now else self.up):
+            self.now, self.other = to, None
+        return self.now
 
 
 # ---- the process that does it
@@ -849,7 +883,7 @@ def pointer_shape():
 def worker(conn):
     """Runs on its own, so that neither a driver fault nor the work here can touch the pointer.
 
-    Takes ("start", options), ("ack", n), ("view", options), ("key",), ("pause", mark) and ("resume",).
+    Takes ("start", options), ("ack", n), ("view", options), ("slower", rate), ("key",), ("pause", mark) and ("resume",).
     Gives ready-made messages as bytes starting with KIND, or pickled tuples: ("ready",), ("lost",),
     ("paused", mark), ("none", why).
     """
@@ -878,7 +912,7 @@ class _Worker:
     def __init__(self, conn):
         self.conn = conn
         self.o = {"monitor": 0}
-        self.flow = None
+        self.flow = self.side = None
         self.screen = self.enc = None
         self.number = 0
         self.dirty = False              # something to send that has not been sent
@@ -913,8 +947,9 @@ class _Worker:
                     continue
                 self.encoder()
                 now = time.perf_counter()
-                due = self.dirty and now - self.sent_at >= 0.9 / self.o["fps"]
-                if (due or self.settling(now) and now - self.sent_at >= self.SETTLE_EVERY) and self.flow.clear():
+                gap = self.flow.gap() * 0.9
+                due = self.dirty and now - self.sent_at >= gap
+                if (due or self.settling(now) and now - self.sent_at >= max(self.SETTLE_EVERY, gap)) and self.flow.clear():
                     self.picture(now)
                 else:
                     self.pointer()
@@ -927,7 +962,7 @@ class _Worker:
     def told(self, m):
         if m[0] == "start":
             self.view(m[1])
-            self.flow = Flow(self.o["rate"], self.o["fps"], self.o["top"])
+            self.flow, self.side = Flow(self.o["rate"], self.o["fps"], self.o["top"]), Side()
             self.number = 0
             self.ready = self.lost = False
             self.begin()
@@ -938,6 +973,9 @@ class _Worker:
             self.flow.top = self.o["top"]
             self.flow.rate = min(self.flow.rate, self.flow.top)
             self.settled = 0
+        elif m[0] == "slower":
+            if self.flow:
+                self.flow.slower(m[1])
         elif m[0] == "key":                 # the phone starts over
             self.flow.out.clear()
             self.fresh = True
@@ -993,7 +1031,7 @@ class _Worker:
         e = self.enc
         want = min(self.o["width"], self.screen.size[0])
         # "Sharper picture" keeps every pixel; a slow link then gets fewer pictures instead of smaller ones.
-        width = want if self.o.get("sharp") else fitting(self.flow.rate, want, e.asked if e else None)
+        width = want if self.o.get("sharp") else self.side.pick(self.flow.rate, want)
         now = time.perf_counter()
         boost = 1
         if e and self.settling(now):
