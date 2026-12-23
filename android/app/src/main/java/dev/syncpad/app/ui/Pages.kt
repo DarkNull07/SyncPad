@@ -169,6 +169,7 @@ fun MorePage(shell: Shell, open: (String) -> Unit) = Page {
     Card {
         RowItem("Share screen", if (hub.mirror.sharing) "Your laptop can see this screen" else "Show and control this phone on the laptop", Icons.Rounded.MobileScreenShare,
             if (hub.mirror.sharing) Accent else Ink, { open("mirror") })
+        RowItem("Send to another phone", "Files, photos and copied text, through the laptop", Icons.Rounded.SendToMobile, onTap = { open("p2p") })
         RowItem("Internet speed", hub.netSpeed.down?.let { d -> "Last: %.0f down, %.0f up Mbit/s".format(d, hub.netSpeed.up ?: 0.0) } ?: "Download, upload and ping", Icons.Rounded.Speed, onTap = { open("speed") })
     }
     Card {
@@ -240,7 +241,7 @@ fun SharePage(shell: Shell) {
 }
 
 @Composable
-private fun RowScope.SendTile(label: String, icon: ImageVector, enabled: Boolean, onTap: () -> Unit) = Column(
+internal fun RowScope.SendTile(label: String, icon: ImageVector, enabled: Boolean, onTap: () -> Unit) = Column(
     Modifier.weight(1f).tap(R24, enabled, if (enabled) Accent else S1, onTap).padding(18.dp),
 ) {
     val ink = if (enabled) OnAccent else Dim
@@ -258,7 +259,7 @@ fun fileSize(n: Long) = when {
     else -> "%.2f GB".format(n / 1e9)
 }
 
-private fun fileIcon(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+internal fun fileIcon(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
     "jpg", "jpeg", "png", "gif", "webp", "heic", "svg" -> Icons.Rounded.Image
     "mp4", "mkv", "mov", "webm", "avi" -> Icons.Rounded.Movie
     "mp3", "wav", "flac", "m4a", "ogg" -> Icons.Rounded.MusicNote

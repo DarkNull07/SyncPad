@@ -30,6 +30,7 @@ from . import __version__, webframe
 from .config import local_ips
 from .fsapi import RUNNABLE
 from .layout import Arrangement, Laptop, Monitor
+from .phones import PageApi as PhonesApi
 from .linkui import CONNECTED, CONTROL, OFFLINE, LinkEvent, NullBackend, PeerInfo
 from .ui import autostart_enabled, icon_image, set_autostart, size_text
 from .update import SITE, Updater, tidy
@@ -220,7 +221,7 @@ def intent_of(v):
     return v if v in ("share", "view") else None
 
 
-class Api:
+class Api(PhonesApi):
     """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
 
     def __init__(self, app: "WebApp"):
@@ -512,6 +513,9 @@ class WebApp:
         server.on_alert = lambda s: self.q.put(("alert", s))
         from . import mirror, phonehelper
         self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
+        if getattr(server, "phones", None):
+            server.phones.on_note = self.say
+        self._p2p_seen = None
         self.keeper = phonehelper.Keeper(usb, config)
         self.mirror.starter = self.keeper.start
         threading.Thread(target=self.keeper.run, daemon=True, name="syncpad-helper-keeper").start()
@@ -865,6 +869,7 @@ class WebApp:
             "speed": self.speed_state,
             "link": self.link_state(),
             "mirror": self.mirror.state(),
+            "p2p": self.p2p_state(),
             "maximized": self.maximized,
             "webview2": webview2_version(),
         }
@@ -903,6 +908,11 @@ class WebApp:
         st["usb"] = "noadb" if u.adb is None else "waiting" if u.waiting else "ready" if u.ready else "off"
         st["helper_old"] = self.helper_old
         return st
+
+    def p2p_state(self):
+        p = getattr(self.server, "phones", None)
+        self._p2p_seen = p.state() if p else None
+        return self._p2p_seen
 
     def devices_state(self):
         live = {s.device_id for s in self.server.all_sessions()}
@@ -1013,6 +1023,9 @@ class WebApp:
         if st != self._status or "status" in self.dirty:
             self._status = st
             self.emit("status", st)
+        seen = self._p2p_seen
+        if self.p2p_state() != seen:
+            self.emit("p2p", self._p2p_seen)
         if "devices" in self.dirty:
             self.emit("devices", self.devices_state())
         if "update" in self.dirty or tick % 150 == 0:
@@ -1371,6 +1384,8 @@ class WebApp:
         for s in self.server.all_sessions():
             if s.device_id == did:
                 s.close()
+        if getattr(self.server, "phones", None):
+            self.server.phones.refresh()
         self.dirty |= {"devices", "status"}
 
     def notify(self, text):

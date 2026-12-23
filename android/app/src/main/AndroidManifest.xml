@@ -59,6 +59,19 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- A second entry in the share sheet; MainActivity sees which one was tapped. -->
+        <activity-alias
+            android:name=".ToPhone"
+            android:exported="true"
+            android:label="Send to another phone"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:label="Send to another phone">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="fullSensor"

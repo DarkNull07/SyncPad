@@ -88,20 +88,33 @@ class MainActivity : FragmentActivity(), Shell {
         when (i.action) {
             // Any app can open this link, so it only ever asks.
             Intent.ACTION_VIEW -> i.dataString?.let { hub.pendingPair = Laptop.parse(it) }
-            Intent.ACTION_SEND -> {
+            Intent.ACTION_SEND -> if (forPhone(i)) toPhone(i) else {
                 val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
                 if (u != null) share(listOf(u)) else i.getStringExtra(Intent.EXTRA_TEXT)?.let { t ->
                     hub.link.json(org.json.JSONObject().put("t", "clip").put("s", t.take(12_000)))
                     hub.notice = if (hub.connected) "Copied to the laptop" else "Laptop not connected"
                 }
             }
-            Intent.ACTION_SEND_MULTIPLE -> share(IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty())
+            Intent.ACTION_SEND_MULTIPLE -> if (forPhone(i)) toPhone(i) else share(IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty())
         }
     }
 
+    /** "Send to another phone" in Android's share sheet is a second name for this activity (see the manifest). */
+    private fun forPhone(i: Intent) = i.component?.className == "dev.syncpad.app.ToPhone"
+
+    private fun toPhone(i: Intent) {
+        val uris = if (i.action == Intent.ACTION_SEND) listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
+            else IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        val ok = shareable(uris)
+        val text = i.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { uris.isEmpty() && it.isNotEmpty() }
+        if (ok.isNotEmpty() || text != null) hub.p2p.pending = dev.syncpad.app.p2p.P2p.Pending(ok, text)
+    }
+
     /** Only content a real app shared: never a path into this app's own private files. */
+    private fun shareable(uris: List<Uri>) = uris.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+
     private fun share(uris: List<Uri>) {
-        val ok = uris.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+        val ok = shareable(uris)
         if (ok.isNotEmpty()) { hub.upload(ok); hub.notice = "Sending to the laptop" }
     }
 

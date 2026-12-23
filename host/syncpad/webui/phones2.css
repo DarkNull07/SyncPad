@@ -1,0 +1,33 @@
+/* SyncPad window · the "Phone to phone" section (phones2.js). Colours and shapes come from app.css. */
+.p2{display:flex;flex-direction:column;min-height:100%}
+.p2pair{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;background:var(--hero);color:var(--herofg);border:1px solid var(--heroline);border-radius:24px;padding:18px 22px;margin-bottom:12px;flex:none}
+.p2side,.p2add{display:flex;align-items:center;gap:16px;min-width:0}.p2side>.p2who,.p2add>div:last-child{min-width:0}
+.p2side[data-side=to]{justify-content:flex-end}.p2side[data-side=to] .p2who{order:-1;text-align:right}.p2side[data-side=to] .p2add>div:last-child{order:-1;text-align:right}
+.p2pic{width:46px;height:70px;border-radius:13px;display:grid;place-items:center;background:var(--deep3);color:var(--herofg);flex:none;transition:background .3s,color .3s}.p2pic svg{width:22px;height:22px}
+.p2:not(.off) .p2side:not(.none) .p2pic{background:var(--acc);color:var(--accink)}
+.p2side.none .p2pic{background:none;border:1.5px dashed var(--herodim);color:var(--herodim)}
+.p2who .k{display:block}.p2who .k,.p2side small{color:var(--herodim)}
+.p2side b{display:block;font:700 22px/1.25 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.02em}
+.p2side b>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.p2who>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p2side small{display:flex;align-items:center;gap:7px;font-size:12.5px;margin-top:2px}.p2side[data-side=to] small{justify-content:flex-end}.p2add b{font-size:18px}
+.p2side .pickable{display:inline-flex;align-items:center;gap:4px;max-width:calc(100% + 16px);position:relative;border-radius:10px;margin:0 -8px;padding:0 8px;transition:background .15s}.p2side .pickable:hover{background:rgba(255,255,255,.1)}
+.pickable svg{width:18px;height:18px;flex:none;color:var(--herodim)}.pickable select{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer;font:14px "Segoe UI",system-ui,sans-serif}.pickable:focus-within{outline:2px solid var(--acc)}
+.pickable select option{background:var(--menu);color:var(--ink)}
+.p2swap{width:52px;height:52px;margin:0 22px;border-radius:50%;display:grid;place-items:center;background:var(--deep3);color:var(--herofg);transition:background .2s,transform .1s ease-out,opacity .2s}
+.p2swap svg{width:22px;height:22px}.p2swap:hover:not(:disabled){background:var(--acc);color:var(--accink)}.p2swap:active:not(:disabled){transform:scale(.93)}.p2swap:disabled{opacity:.5}
+.p2swap.turn svg{animation:p2turn .5s cubic-bezier(.23,1,.32,1)}@keyframes p2turn{from{transform:rotate(-180deg)}}
+.p2cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;flex:1;min-height:340px}
+.p2cols>.card{display:flex;flex-direction:column;min-height:0}.p2cols .fhead{min-height:30px;margin-bottom:8px;flex:none}
+.p2list{max-height:none;min-height:0;flex:1 1 0}.p2list .prow.sel .pic{background:var(--acc);color:var(--accink)}
+.p2hint{flex:none;min-height:1.45em;margin-top:10px}.p2acts{margin-top:10px;flex:none}
+.p2files.plain .fhead,.p2files.plain .p2hint{display:none}.p2files.plain [data-do=send]{display:none}.p2files.plain .p2acts:has([data-do=clip]:disabled){display:none}
+.p2msg{height:100%;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:14px;color:var(--dim)}
+.p2msg h2{font-size:20px;letter-spacing:-.02em;color:var(--ink);text-wrap:balance}.p2msg p{max-width:360px;text-wrap:balance}.p2msg .btn{margin-top:12px}
+.p2ic{width:52px;height:52px;border-radius:17px;display:grid;place-items:center;background:var(--surf2);color:var(--ink);border:1px solid var(--line);margin-bottom:6px}.p2ic svg{width:24px;height:24px}
+.p2items{flex:1 1 0;min-height:0;overflow:auto;margin:0 -6px;padding:0 6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}.p2items .li{background:var(--surf2);flex:none}.p2items .li:hover{transform:none}
+.p2items .fi.muted{background:var(--card)}.p2items .empty{margin:auto}
+.p2items small.p2way{display:flex;align-items:center;gap:6px;min-width:0}.p2way span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.p2way svg{width:12px;height:12px;flex:none}.p2st{font-variant-numeric:tabular-nums}
+.p2always{flex:none;max-height:132px;overflow:auto}.p2al{display:flex;align-items:center;gap:12px;justify-content:space-between;font-size:12.5px;color:var(--dim);padding-top:10px}
+.p2switch{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);margin-top:14px;padding-top:14px;flex:none}.p2switch>div{flex:1;min-width:0}.p2switch b{display:block;font-weight:600}.p2switch small{display:block;font-size:12px}
+@media (max-width:900px){.p2cols{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(300px,auto) auto}.p2list{min-height:240px;max-height:46vh;flex:1 1 auto}.p2items{max-height:none;flex:none;overflow:visible}.p2pair{padding:16px}.p2swap{margin:0 14px;width:46px;height:46px}.p2side b{font-size:18px}.p2pic{width:38px;height:58px}}
+@media (max-height:760px) and (min-width:901px){.page[data-page=p2p]{padding-top:22px;padding-bottom:18px}.p2 .ph{margin-bottom:16px}.p2 h1{font-size:36px}.p2pair{padding:14px 20px}.p2cols{min-height:300px}}

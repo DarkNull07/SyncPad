@@ -204,6 +204,7 @@ Phone to host: `{"t":"put","name","size"}`, host `{"t":"go"}`, then binary frame
 Host to phone: `{"t":"get","id"}`, host `{"t":"go","name","size"}`, then
 binary frames `20 | bytes`, `{"t":"done"}`, then phone `{"t":"saved"}`. The host repeats an
 offer on every connection until it gets `saved`.
+With several phones connected, an offer goes to one of them and stays with it.
 
 ### Laptop files
 
@@ -230,6 +231,50 @@ The laptop sends `ask {rid, op, path}` on the control channel. The phone opens a
 `{"t":"reply","rid",...}`, with `err` if it refuses. Ops: `list` (items), `get` (size, then data frames, `done`), `put` (then the
 laptop sends data frames and `done`, and the phone answers `saved`). The phone refuses everything unless its owner has
 turned this on, and only answers while SyncPad is open.
+
+### Phone to phone
+
+Code: `host/syncpad/phones.py`, `android/.../p2p/`. Files and clipboard text from one paired phone to another, always through
+the laptop. Nobody pairs anything new. A phone that can do this says `"p2p":1` in its hello, the laptop in its welcome; neither
+sends anything of this to a side that did not. The laptop keeps a file in a temporary folder of its own from the first byte
+until the other phone has saved it, and lets that phone read it while it still grows. Text is kept in memory only. What is
+unfinished ends when the laptop's SyncPad closes; the folder is emptied then and at the next start.
+
+On the control channel, laptop to phone:
+
+- `{"t":"phones","on":bool,"list":[{"h","name","live","auto"}]}`: the other phones, again whenever it changes. `h` is a random
+  word that means that phone to this phone only, until the laptop's SyncPad closes. `auto`: this phone always accepts from it.
+  `on` is the owner's switch on the laptop. Paired laptops are never listed.
+- `{"t":"p2p","a":"items","items":[{"id","b","dir":"in"|"out","kind":"file"|"clip","name","size","who","state","why","full","given"}]}`:
+  what changed. The first one after connecting also has `ids`, everything the laptop knows of. `b` is the same for what was sent
+  together, `full` means all of it is on the laptop, `given` how much went on to the other phone, size -1 is unknown.
+- `{"t":"p2p","a":"again","ids"}`: please send these again. `{"t":"p2p","a":"wantclip","h","name"}`: ask the person here whether
+  to send the clipboard to that phone.
+
+| state | why |
+|---|---|
+| asking, accepted, done, declined | |
+| cancelled | `sender`, `receiver`, `laptop`, `off` (the switch) |
+| failed | `full` (laptop's disk), `space` or `save` (receiver), `read` or `changed` (the file), `refused`, `dropped`, `expired` (24 h), `unpaired`, `old` (the receiver's app) |
+
+Phone to laptop: `{"t":"p2p","a":"answer","b","ok","always"}`, `{"a":"cancel","id"` or `"b","why"}`, `{"a":"always","h","v"}`,
+`{"a":"saved","id"}` (once more, in case the file channel dropped right after the last byte).
+
+On a file channel, any number of these one after the other. The laptop answers `{"t":"err","s"}` when it refuses:
+
+- `{"t":"p2p","a":"send","key","to":h,"files":[{"name","size"}]}` or `{"a":"clip","key","to","s"}`, answer `{"t":"ok","ids"}`. The
+  same `key` again gives the same ids. The other phone is asked from here on.
+- `{"a":"put","id"}`, answer `{"t":"go","at","full"}`: data frames `20 | bytes` from byte `at` on, then `{}` if the size was -1,
+  then the laptop says `{"t":"done"}`. With `full` nothing is left to send.
+- `{"a":"get","id","at"}` once accepted, answer `{"t":"go","name","size","at"}`, data frames, `{"t":"done","size"}`, then the phone
+  says `{"t":"saved"}`. An empty data frame only keeps the line open. Text is answered with `{"t":"text","s"}`.
+
+After a dropout either side opens a new channel and goes on at `at`; the newest channel for a file is the one that counts. A
+sender that stays away for 2 minutes in the middle of a file has failed. Bounds: 50 files a time, 200 waiting in all, 200,000
+characters of text, and 512 MB of the laptop's disk always stay free.
+
+A send started in the laptop's window uses `ask` with op `get` (see Phone files), which may carry `at`; the phone repeats it in
+its reply when it starts there.
 
 ## From another network
 
