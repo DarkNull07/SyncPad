@@ -201,7 +201,7 @@ fun SharePage(shell: Shell) {
     Page {
         if (!net) Row(Modifier.fillMaxWidth().clip(R18).background(Warn.copy(alpha = .13f)).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.LinkOff, null, tint = Warn, modifier = Modifier.size(20.dp))
-            Body("Connect over Wi-Fi or USB to share.", Ink)
+            Body("Connect over Wi-Fi, USB or the internet to share.", Ink)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SendTile("Photos", Icons.Rounded.PhotoLibrary, net) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }

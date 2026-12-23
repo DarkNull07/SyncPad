@@ -52,7 +52,7 @@ fun ClipsPage(shell: Shell) {
         if (stage == Stage.READY || stage == Stage.LOADING) Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) { Search(words) { words = it } }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (stage) {
-                Stage.AWAY -> Told(Icons.Rounded.LinkOff, "Not connected", "Connect to your laptop over Wi-Fi or USB to see its clipboard history.")
+                Stage.AWAY -> Told(Icons.Rounded.LinkOff, "Not connected", "Connect to your laptop over Wi-Fi, USB or the internet to see its clipboard history.")
                 Stage.OLD -> Told(Icons.Rounded.SystemUpdate, "Update SyncPad on the laptop", "Its version is older and has no clipboard history yet. Open SyncPad there, then Settings, then Check now.")
                 Stage.OFF -> Told(Icons.Rounded.HistoryToggleOff, "History is off on the laptop", "To use it, open Clipboard history in the SyncPad window on the laptop and press Turn on.")
                 Stage.SILENT -> Told(Icons.Rounded.HourglassEmpty, "The laptop did not answer", null, "Try again") { clips.refresh() }
