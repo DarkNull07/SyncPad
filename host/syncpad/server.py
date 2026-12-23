@@ -677,7 +677,7 @@ class Server:
                     ch.watcher = viewers.begin(self.link, device_id, ch, addr, hello) if host else None
                     self._look(ch, True)
                     try:
-                        self._screen(ch)
+                        self._screen(ch, device_id)
                     finally:
                         if ch.watcher:
                             ch.watcher.done()
@@ -776,7 +776,12 @@ class Server:
             self._ready = None
         stream.close()
 
-    def _screen(self, ch):
+    def _relayed(self, device_id) -> bool:
+        """Whether the internet route to this device goes through a relay, which carries very little."""
+        d = self.config.devices.get(device_id) or {}
+        return bool(self.remote and d.get("remote") and self.remote.relayed(d["remote"]))
+
+    def _screen(self, ch, device_id=None):
         from .screen import Capturer
         if self._capturer is None:
             self._capturer = Capturer()
@@ -787,7 +792,7 @@ class Server:
             if ch.watcher:
                 ch.watcher.heard(m)
             if m.get("t") == "stream":
-                if self._stream(ch, m):
+                if self._stream(ch, m, device_id):
                     return
                 ch.send(b'{"t":"novideo"}')           # the phone goes on asking for pictures
                 continue
@@ -834,10 +839,15 @@ class Server:
         return {"monitor": int(clamp(int(m.get("m", 0)), 0, 15)), "width": int(clamp(int(m.get("w", 1920)), 640, 2560)),
                 "sharp": sharp, "top": top * 1_000_000, "fps": 30 if far else 60, "rate": 2_500_000 if far else 12_000_000}
 
-    def _stream(self, ch, m):
+    def _stream(self, ch, m, device_id=None):
         """H.264 for as long as the phone looks. False if this laptop cannot, before anything was sent."""
         from . import video
-        stream = self._take_stream(self._view(m))
+        from .remote import RELAY_RATE
+        far, options = bool(m.get("far")), self._view(m)
+        relay = [far and self._relayed(device_id), time.monotonic()]
+        if relay[0]:
+            options["rate"] = RELAY_RATE
+        stream = self._take_stream(options)
         over = threading.Event()
         resting = threading.Event()            # the phone turned to something else, and will be back
         shown = threading.Event()              # the phone has taken the last still picture
@@ -850,6 +860,10 @@ class Server:
                     if len(d) == 5 and d[0] == wire.M_ACK:
                         n = int.from_bytes(d[1:], "big")
                         stream.send("ack", n) if n else shown.set()
+                        if far and time.monotonic() - relay[1] > 1:      # the direct path may be gone, or be there now
+                            was, relay[:] = relay[0], [self._relayed(device_id), time.monotonic()]
+                            if relay[0] and not was:
+                                stream.send("slower", RELAY_RATE)
                         continue
                     r = json.loads(d)
                     if ch.watcher:

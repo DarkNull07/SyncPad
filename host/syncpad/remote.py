@@ -33,6 +33,72 @@ def meeting_id(key: bytes) -> str:
     return Ed25519PrivateKey.from_private_bytes(key).public_key().public_bytes_raw().hex()
 
 
+# What a public relay passes for sure, bits a second. They are free and slow each connection down (0.4 Mbit/s measured
+# in December 2026) by letting the rest wait: whatever is sent beyond it is seen seconds late.
+RELAY_RATE = 400_000
+
+
+# ---- which relay
+# Without a direct path everything goes through the relay the reached laptop calls home, there and back. iroh picks that
+# home itself, and from India it took one in the USA in six starts of six, with one in Singapore five times nearer:
+# 600 ms instead of 120. So the relays are timed here, and iroh gets only the nearest.
+def relay_urls() -> list:
+    from iroh import iroh_ffi as f
+    return [str(u) for u in f.RelayMode.default_mode().relay_map().urls()]
+
+
+def relay_time(url: str, tries=3, timeout=2.5):
+    """Seconds for one round trip to a relay, or None. Timed on the TLS greeting: a mobile network may answer
+    the TCP one itself, and then all of them look equally near."""
+    import ssl
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host, port, best = (u.hostname or "").rstrip("."), u.port or 443, None
+    context = ssl.create_default_context()
+    for _ in range(tries):
+        try:
+            with socket.create_connection((host, port), timeout) as raw:
+                raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                with context.wrap_socket(raw, server_hostname=host, do_handshake_on_connect=False) as s:
+                    t = time.perf_counter()
+                    s.do_handshake()
+                    t = time.perf_counter() - t
+        except (OSError, ValueError):
+            if best is None:
+                return None
+            continue
+        best = t if best is None else min(best, t)
+    return best
+
+
+def relay_times(urls) -> dict:
+    """url -> seconds, of those that answer. All at once, so it takes as long as the slowest."""
+    from concurrent.futures import ThreadPoolExecutor
+    if not urls:
+        return {}
+    with ThreadPoolExecutor(len(urls), "syncpad-relay") as pool:
+        return {u: t for u, t in zip(urls, pool.map(relay_time, urls)) if t is not None}
+
+
+def pick_relay(times: dict, now=None):
+    """The relay to use. The one in use stays unless another is clearly nearer: a change costs a moment."""
+    if not times:
+        return now
+    best = min(times, key=times.get)
+    return now if now in times and times[now] < times[best] * 1.5 + 0.02 else best
+
+
+def route_of(conn):
+    """('direct' or 'relay', rtt ms) of a connection."""
+    try:
+        for p in conn.paths():
+            if p.is_selected:
+                return ("relay" if p.is_relay else "direct", int(p.rtt_ms))
+    except Exception:
+        pass
+    return ("relay", -1)
+
+
 def available() -> bool:
     try:
         import iroh  # noqa: F401
@@ -53,6 +119,8 @@ class Remote:
         self._ep = None
         self.dials = {}              # remote id -> Dial, laptops this one reaches over the internet
         self._thread = None
+        self.relay = None            # the relay this laptop calls home; None: iroh picks among all
+        self._look = None            # set when the network changed: another relay may be nearer now
 
     # ---- lifecycle, from any thread
     def start(self):
@@ -80,6 +148,22 @@ class Remote:
             pass
         if t:
             t.join(3)
+
+    def net_changed(self):
+        """This laptop is on another network now. From any thread."""
+        loop, look = self._loop, self._look
+        if look is not None and loop and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(look.set)
+            except RuntimeError:
+                pass
+
+    def options(self, **more):
+        """How an endpoint here is made: with the nearest relay, if one is known."""
+        from iroh import iroh_ffi as f
+        if self.relay:
+            more["relay_mode"] = f.RelayMode.custom_from_urls([self.relay])
+        return f.EndpointOptions(preset=f.preset_n0(), **more)
 
     def dial(self, remote_id: str, timeout=12.0):
         """Another laptop by its endpoint id, as loopback ports its link session can use:
@@ -142,6 +226,12 @@ class Remote:
             out.append((link.peer, *link.route()))
         return out
 
+    def relayed(self, remote_id: str) -> bool:
+        """Whether what goes to that device through the internet takes a relay right now."""
+        conns = [x.conn for x in list(self.links.values()) if x.peer == remote_id and not x.closed]
+        conns += [x.conn for x in list(self.dials.values()) if x.rid == remote_id and x.conn is not None and not x.closed]
+        return bool(conns) and all(route_of(c)[0] == "relay" for c in conns)
+
     # ---- the iroh side
     def _run(self):
         loop = asyncio.new_event_loop()
@@ -167,13 +257,16 @@ class Remote:
     async def _serve(self):
         from iroh import iroh_ffi as f
         f.uniffi_set_event_loop(asyncio.get_running_loop())
-        ep = await f.Endpoint.bind(f.EndpointOptions(preset=f.preset_n0(), alpns=[ALPN], secret_key=self.config.remote_secret()))
+        self._look = asyncio.Event()
+        self.relay = await self._nearest()
+        ep = await f.Endpoint.bind(self.options(alpns=[ALPN], secret_key=self.config.remote_secret()))
         self._ep = ep
         self.id = str(ep.id())
         self.config.remote_id = self.id
         self.on_ready(self.id)
         self.on_change()
         asyncio.get_running_loop().create_task(self._come_online(ep))
+        asyncio.get_running_loop().create_task(self._stay_near(ep))
         while True:
             inc = await ep.accept_next()
             if inc is None:
@@ -182,11 +275,66 @@ class Remote:
 
     async def _come_online(self, ep):
         try:
-            await asyncio.wait_for(ep.online(), 30)
+            try:
+                await asyncio.wait_for(ep.online(), 12 if self.relay else 30)
+            except asyncio.TimeoutError:
+                if not self.relay:
+                    raise
+                await self._use(ep, None)            # it answers, but does not take us: any of them will do
+                await asyncio.wait_for(ep.online(), 30)
             self.online = True
         except Exception:
             self.online = False
         self.on_change()
+
+    async def _nearest(self):
+        try:
+            loop = asyncio.get_running_loop()
+            return pick_relay(await loop.run_in_executor(None, relay_times, relay_urls()), self.relay)
+        except Exception:                            # iroh's own choice still works
+            return None
+
+    async def _use(self, ep, url):
+        """Makes a relay the home, or gives iroh the choice among all (None). Direct paths do not notice."""
+        from iroh import iroh_ffi as f
+        old = [self.relay] if self.relay else relay_urls()
+        new = [url] if url else relay_urls()
+        for u in new:
+            if u not in old or not self.relay:
+                await ep.insert_relay(f.RelayConfig(url=u))
+        self.relay = url
+        await asyncio.sleep(3)                       # the new one first, so that nobody finds this laptop gone
+        for u in old:
+            if u not in new:
+                await ep.remove_relay(u)
+
+    async def _stay_near(self, ep):
+        """Another network, a VPN, a relay that is gone: looks again, but never moves under a connection that works."""
+        while not ep.is_closed():
+            try:
+                await asyncio.wait_for(self._look.wait(), 1800 if self.relay else 60)
+                await asyncio.sleep(4)               # networks come and go in bursts
+            except asyncio.TimeoutError:
+                pass
+            self._look.clear()
+            try:
+                times = await asyncio.get_running_loop().run_in_executor(None, relay_times, relay_urls())
+                to = pick_relay(times, self.relay)
+                if to == self.relay:
+                    continue
+                if self.relay in times and self._relayed():
+                    asyncio.get_running_loop().call_later(120, self._look.set)
+                    continue
+                await self._use(ep, to)
+                if not self.online:
+                    asyncio.get_running_loop().create_task(self._come_online(ep))
+            except Exception:
+                continue
+
+    def _relayed(self):
+        """Whether somebody is connected through a relay right now."""
+        conns = [x.conn for x in [*self.links.values(), *self.dials.values()] if x.conn is not None and not x.closed]
+        return any(route_of(c)[0] == "relay" for c in conns)
 
     async def _take(self, inc):
         try:
@@ -236,13 +384,7 @@ class Link:
         return time.time() - self.born < 60 and head[5:13] == c.pair_id and time.time() < c.pair_until
 
     def route(self):
-        try:
-            for p in self.conn.paths():
-                if p.is_selected:
-                    return ("relay" if p.is_relay else "direct", int(p.rtt_ms))
-        except Exception:
-            pass
-        return ("relay", -1)
+        return route_of(self.conn)
 
     def close(self):
         if self.closed:
@@ -394,7 +536,7 @@ class Meeting:
 
     async def open(self) -> bool:
         from iroh import iroh_ffi as f
-        ep = await f.Endpoint.bind(f.EndpointOptions(preset=f.preset_n0(), alpns=[PAIR_ALPN], secret_key=self.key))
+        ep = await f.Endpoint.bind(self.remote.options(alpns=[PAIR_ALPN], secret_key=self.key))
         self.ep = ep
         if self.closed:
             await ep.close()

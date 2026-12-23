@@ -1584,6 +1584,8 @@ class Link:
         self.on_cable = lambda st: None               # cable() changed
         self.net = netif.Watcher()                    # this laptop's networks; runs between start() and stop()
         self.net.on_change = self._net_changed
+        self.on_network = lambda: None               # the same news for whoever else wants it
+        self.relayed = lambda remote_id: False       # whether the internet route to that laptop takes a relay
         self.net.on_tick = self._net_tick
         self.server = None
         self.caps = {}                      # device id -> what that laptop's SyncPad can do
@@ -1710,6 +1712,7 @@ class Link:
 
     # ---- cables and other networks
     def _net_changed(self):
+        self.on_network()
         if self.server is not None:
             fn = getattr(self.server, "cable_sockets", None)
             if fn:

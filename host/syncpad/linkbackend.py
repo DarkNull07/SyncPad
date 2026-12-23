@@ -1118,6 +1118,8 @@ def install(server, input_factory="auto"):
     link = server.link or server.enable_link()
     if server.remote is not None:
         link.dialer = server.remote.dial
+        link.on_network = server.remote.net_changed
+        link.relayed = server.remote.relayed
     if input_factory == "auto":
         from .linkinput import create
         input_factory = create
