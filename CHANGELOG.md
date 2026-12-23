@@ -1,19 +1,5 @@
 # Changelog
 
-## 0.10.1, 23 December 2026
-
-- Through the internet, View and control answers much faster when the two networks allow no direct path: about 0.13 seconds instead of 0.75 in our test from India. SyncPad now picks the nearest relay itself, it used to end up on one in the USA
-- Pictures no longer pile up on a slow relay: SyncPad sends only what the relay passes, so what you see is what is there now
-- Fixed: while files or pictures filled the relay, the other laptop could stay on Looking for it
-- Files and clipboard on a relay give way to the pointer and keys
-- The viewing window says Internet (relay) when there is no direct path
-- The Overview shows every phone and laptop side by side. Drop files or folders on the one they are for, and watch the progress, speed and time left there
-- Send files and folders to a linked laptop from the window. Folders stay folders there, and reach a phone as a zip
-- A transfer between laptops goes on where it stopped when the connection comes back within two minutes, has no time limit any more, and can be cancelled from both sides
-- New popup on the laptop that is seen or controlled: always there with a Stop button, small after a few seconds, with softer motion. It costs nothing while nothing moves
-- The popup now also tells when somebody starts or stops viewing or controlling, when a connection is lost or back, and why control ended, also with the SyncPad window closed
-- Good to know: both laptops need this version, also for folders and for going on after a break. Transfers with a phone still start over after a break, and the free public relays pass only about 0.4 Mbit a second, so pictures are softer there and big files take long
-
 ## 0.10.0, 23 December 2026
 
 - Clipboard history, on the laptop and on the phone: text, links and pictures you copied, with search, pins and one press to copy again. Linked laptops add to it too
