@@ -55,6 +55,10 @@ class MENUINFO(ctypes.Structure):
                 ("help", wintypes.DWORD), ("data", ctypes.c_size_t)]
 
 
+class TRACK(ctypes.Structure):                  # TRACKMOUSEEVENT
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwnd", wintypes.HWND), ("hover", wintypes.DWORD)]
+
+
 class MSAAMENU(ctypes.Structure):               # how an owner-drawn menu item tells screen readers its name
     _fields_ = [("signature", wintypes.DWORD), ("cch", wintypes.DWORD), ("text", wintypes.LPCWSTR)]
 
@@ -108,6 +112,14 @@ _declare(u32, (
     ("SetWindowDisplayAffinity", wintypes.BOOL, wintypes.HWND, wintypes.DWORD),
     ("RegisterClassExW", wintypes.ATOM, c_void_p),
     ("SystemParametersInfoW", wintypes.BOOL, U, U, c_void_p, U),
+    ("UpdateLayeredWindow", wintypes.BOOL, wintypes.HWND, wintypes.HDC, c_void_p, c_void_p, wintypes.HDC, c_void_p,
+     wintypes.COLORREF, c_void_p, wintypes.DWORD),
+    ("SetLayeredWindowAttributes", wintypes.BOOL, wintypes.HWND, wintypes.COLORREF, ctypes.c_ubyte, wintypes.DWORD),
+    ("GetWindowDisplayAffinity", wintypes.BOOL, wintypes.HWND, c_void_p),
+    ("CallWindowProcW", LRESULT, c_void_p, wintypes.HWND, U, wintypes.WPARAM, wintypes.LPARAM),
+    ("TrackMouseEvent", wintypes.BOOL, c_void_p), ("GetCursorPos", wintypes.BOOL, c_void_p),
+    ("GetWindowThreadProcessId", wintypes.DWORD, wintypes.HWND, c_void_p),
+    ("NotifyWinEvent", None, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG),
 ))
 _declare(g32, (
     ("CreateSolidBrush", H, wintypes.COLORREF), ("SelectObject", H, wintypes.HDC, H), ("DeleteObject", wintypes.BOOL, H),
@@ -242,12 +254,13 @@ class Shapes:
 
 # ---- text and pictures in memory
 class Fonts:
-    def __init__(self, dpi):
+    def __init__(self, dpi, smooth=5):
+        """smooth: 5 for text on a known colour (ClearType), 4 for text that is blended later."""
         self.dpi = dpi
         new = sys.getwindowsversion().build >= 22000
         text, icon = ("Segoe UI Variable Text", "Segoe Fluent Icons") if new else ("Segoe UI", "Segoe MDL2 Assets")
         px = lambda pt: -round(pt * dpi / 72)
-        mk = lambda pt, weight, face: g32.CreateFontW(px(pt), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face)
+        mk = lambda pt, weight, face: g32.CreateFontW(px(pt), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, smooth, 0, face)
         self.title, self.body, self.strong = mk(10.5, 700, text), mk(9.5, 400, text), mk(9.5, 600, text)
         self.head = mk(16, 700, "Segoe UI Variable Display" if new else "Segoe UI")
         self.icon, self.small = mk(11, 400, icon), mk(7, 400, icon)
@@ -316,6 +329,26 @@ class Dib:
             g32.DeleteObject(self.bmp)
             g32.DeleteDC(self.dc)
             self.dc = None
+
+
+_msimg = None
+
+
+def blend(dc, x, y, w, h, src, alpha):
+    """A premultiplied BGRA picture onto another one, all of it alpha/255."""
+    global _msimg
+    if _msimg is None:
+        d = ctypes.WinDLL("msimg32")
+        _declare(d, (("AlphaBlend", wintypes.BOOL, wintypes.HDC, I, I, I, I, wintypes.HDC, I, I, I, I, wintypes.DWORD),))
+        _msimg = d
+    _msimg.AlphaBlend(dc, x, y, w, h, src, 0, 0, w, h, alpha << 16 | 1 << 24)
+
+
+def layered(hwnd, x, y, w, h, dc, alpha):
+    """Shows a premultiplied BGRA picture as that layered window, at x, y."""
+    how = (ctypes.c_ubyte * 4)(0, 0, alpha, 1)
+    return u32.UpdateLayeredWindow(hwnd, None, byref(wintypes.POINT(x, y)), byref(wintypes.SIZE(w, h)), dc,
+                                   byref(wintypes.POINT(0, 0)), 0, byref(how), 2)
 
 
 # ---- window classes

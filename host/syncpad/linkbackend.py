@@ -19,7 +19,7 @@ import threading
 import time
 from dataclasses import asdict
 
-from . import wire
+from . import viewers, wire
 from .layout import Arrangement, Laptop, Monitor, enumerate_monitors
 from .linkui import CONNECTED, CONTROL, LOCKED, OFFLINE, SEARCHING, LinkEvent, PeerInfo
 
@@ -152,7 +152,7 @@ class LinkBackend:
         self._glow_told = {}         # input edge id -> the distance its glow last heard
         link.on_status = self._on_status
         link.on_target = self._on_target
-        link.on_notice = lambda s: self._emit(LinkEvent("warn", data=s))
+        link.on_notice = self.notice
         link.on_pair_request = self._on_request
         link.pairing.on_cancel = self._on_request_gone
         link.pairing.on_code_dead = lambda: self._code_over("tries")
@@ -299,6 +299,14 @@ class LinkBackend:
             self.cb(e)
         except Exception:
             pass
+
+    def notice(self, text):
+        """A line for the person: in SyncPad's window, and in the popup unless that window is in use right now."""
+        self._emit(LinkEvent("warn", data=text))
+        from . import popup
+        p = viewers.crowd(self.link).sign()
+        if p is not None and not popup.ours_in_front():
+            p.notice(text)
 
     # ================================================================ linkui.LinkBackend
     def set_listener(self, cb):
@@ -570,9 +578,9 @@ class LinkBackend:
             name = p.name if p else "The other laptop"
             if why == "refused":
                 self._refused.add(peer_id)
-                self._emit(LinkEvent("warn", data=f"{name} does not allow this yet. Turn on \"Can control this laptop\" there"))
+                self.notice(f"{name} does not allow this yet. Turn on \"Can control this laptop\" there")
             elif why == "lost":
-                self._emit(LinkEvent("warn", data=f"The connection to {name} was lost, so its window closed"))
+                self.notice(f"The connection to {name} was lost, so its window closed")
         elif kind == "stats":                      # once a second: only news when a picture proves it is allowed
             if peer_id not in self._refused:
                 return
@@ -653,6 +661,7 @@ class LinkBackend:
         if "files" in known:                   # the windows say "yes" / "no"
             known["files"] = {"yes": True, "no": False}.get(known["files"], known["files"])
         self.link.set_permissions(peer_id, **known)
+        viewers.changed(self.link.target)
 
     def set_layout(self, layout):
         self.arr = layout
@@ -676,6 +685,7 @@ class LinkBackend:
         if "enabled" in opts:
             self.link.set_enabled(bool(opts["enabled"]))
             self._input_update()
+            viewers.changed(self.link.target)
         self.config.save()
 
     # ================================================================ peers
@@ -725,6 +735,10 @@ class LinkBackend:
         p = self._peer_by_id(pid)
         if p is not None:
             self._emit(LinkEvent("status", p))
+        if st.get("state") in ("connected", "controlling"):
+            sign = viewers.crowd(self.link).popup
+            if sign is not None:
+                sign.back(st.get("name", ""))
         if st.get("state") == "controlling":
             self._controlling(p)
         elif self.link.current is None:
@@ -760,12 +774,7 @@ class LinkBackend:
                 c.send_layout(spans)
 
     def _on_target(self, st):
-        rect = self._primary_rect()
-        if st.get("controlled"):
-            name = st.get("by") or "another laptop"
-            self.ui(lambda o: o.controlled_by(name, rect))
-        else:
-            self.ui(lambda o: o.free())
+        viewers.crowd(self.link).changed()         # the popup says who, with Stop
         pid = st.get("id")
         if pid:
             p = self._peer_by_id(pid)
@@ -1018,8 +1027,10 @@ class LinkBackend:
             controlled = self.link.target.active is not None
             if self.link.feed(("panic",)):
                 self.ui(lambda o: (o.panic(0), o.released()))
-                self._emit(LinkEvent("warn", data="Control stopped. That laptop is kept out for 30 seconds" if controlled
-                                     else "Panic: control returned, Link paused for 10 seconds"))
+                if controlled:                    # the popup says so by itself
+                    self._emit(LinkEvent("warn", data="Control stopped. That laptop is kept out for 30 seconds"))
+                else:
+                    self.notice("Panic: control returned, Link paused for 10 seconds")
         elif k == li.RELEASED:                # R_PANIC: the PANIC event comes right behind it
             if ev.a in (li.R_WATCHDOG, li.R_LOCK) and self.link.current is not None:
                 self.link.feed(("released", "watchdog"))

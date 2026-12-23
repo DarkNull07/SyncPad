@@ -4,8 +4,9 @@
   flashes on crossing.
 * CapturePill: "Controlling B · Scroll Lock to return", top centre. Slides in,
   shrinks to a dot after 2.5 s, and fills a ring while the panic chord is held.
-* Badge: "Controlled by A" in a corner of the laptop being driven.
 * Dim: darkens the controller's screens a little while it is away.
+
+The laptop being driven has the popup with Stop instead (popup.py).
 
 All windows are Tk Toplevels made WS_EX_LAYERED | TRANSPARENT | NOACTIVATE |
 TOPMOST | TOOLWINDOW, so the mouse passes through and the taskbar never shows them.
@@ -24,8 +25,8 @@ from PIL import Image, ImageDraw, ImageTk
 from . import motion
 from .motion import ease_out, mix
 
-BG, S1, S2, S3 = "#0D0E10", "#191B1E", "#22252A", "#30353B"
-INK, DIM, ACCENT, WARN = "#F1F3F2", "#8D949A", "#C8F250", "#FFB454"
+BG, S1, S2, S3 = "#0D0C0A", "#0E0F0C", "#262420", "#34312B"        # the pill of design C, as the popup
+INK, DIM, ACCENT, WARN = "#F4F2EC", "#A9A497", "#C8F250", "#FFB454"
 FONT, SEMI = "Segoe UI", "Segoe UI Semibold"
 KEY = "#010203"              # transparent colour for rounded corners
 
@@ -168,9 +169,7 @@ class CapturePill:
         self.h = round(40 * k)
         self.full_w = 0
         self.width = motion.Spring(0, stiffness=300, damping=30)
-        self.slide = 0.0
-        self.t0 = 0.0
-        self.alpha = 0.0
+        self.there = motion.Spring(0, stiffness=560, damping=39)       # 0 away, 1 there: fade and slide, turns round anywhere
         self.panic = 0.0
         self._collapse = None
         self.text = ""
@@ -180,8 +179,10 @@ class CapturePill:
         self.text = f"Controlling {name}  ·  {back} to return"
         tw = tkfont.Font(family=SEMI, size=10).measure(self.text)
         self.full_w = tw + round(58 * self.k)
-        self.width.snap(self.full_w)
-        self.t0 = time.perf_counter()
+        if self.there.value <= 0.01:
+            self.width.snap(self.full_w)
+        self.width.target = self.full_w
+        self.there.target, self.there.k, self.there.c = 1.0, 560, 39
         self.win.geometry("%dx%d+%d+%d" % (self.full_w, self.h + 4, self.mx + (self.mw - self.full_w) // 2, self.my + round(12 * self.k)))
         self.win.deiconify()
         click_through(self.win)
@@ -210,7 +211,7 @@ class CapturePill:
         self.ticker.add(self._tick)
 
     def hide(self):
-        self.t0 = -1
+        self.there.target, self.there.k, self.there.c = 0.0, 1500, 74      # quicker than it came
         self.ticker.add(self._tick)
 
     def _img(self, w):
@@ -223,24 +224,24 @@ class CapturePill:
 
     def _tick(self, dt):
         rm = motion.reduced_motion()
-        if self.t0 < 0:
-            self.alpha = max(0.0, self.alpha - dt / 0.18)
-            if self.alpha <= 0:
-                self.win.withdraw()
-                return False
-        else:
-            t = 1.0 if rm else min(1.0, (time.perf_counter() - self.t0) / 0.28)
-            e = ease_out(t)
-            self.alpha, self.slide = e, (1 - e) * -14 * self.k
+        there = self.there
         if rm:
             self.width.snap()
+            there.snap()
         else:
             self.width.step(dt)
+            there.step(dt)
+        if there.done(0.01):
+            there.snap()
+        if there.target == 0 and there.value <= 0.01:
+            there.snap()
+            self.win.withdraw()
+            return False
         w = self.width.value
         c = self.c
         c.delete("all")
         x0 = (self.full_w - w) / 2
-        y0 = 2 + self.slide
+        y0 = 2 + (there.value - 1) * 14 * self.k
         c.create_image(x0, y0, image=self._img(w), anchor="nw")
         dot_x = x0 + self.h / 2
         r = 4.5 * self.k
@@ -255,48 +256,10 @@ class CapturePill:
             a = (w - self.full_w * 0.7) / (self.full_w * 0.3)
             c.create_text(dot_x + 16 * self.k, cy, text=self.text, anchor="w", font=(SEMI, 10), fill=mix(S1, INK, a))
         try:
-            self.win.attributes("-alpha", max(0.01, self.alpha * 0.97))
+            self.win.attributes("-alpha", max(0.01, min(there.value, 1.0) * 0.97))
         except tk.TclError:
             return False
-        return not (self.width.done(0.5) and (self.t0 < 0 or time.perf_counter() - self.t0 > 0.3))
-
-    def destroy(self):
-        try:
-            self.win.destroy()
-        except tk.TclError:
-            pass
-
-
-class Badge:
-    """'Controlled by A' in the bottom-right corner of the driven laptop's primary screen."""
-
-    def __init__(self, root, ticker, monitor_rect, k=1.0):
-        self.root, self.k = root, k
-        self.win = _bare(root, key=True)
-        self.rect = monitor_rect
-        self.fade = _Fade(self.win, ticker)
-        self.dot = None
-        self.lbl = tk.Label(self.win, bd=0, bg=KEY, compound="center", fg=INK, font=(SEMI, 10))
-        self.lbl.place(x=0, y=0)
-
-    def show(self, name):
-        text = f"Controlled by {name}"
-        fnt = tkfont.Font(family=SEMI, size=10)
-        w, h = fnt.measure(text) + round(52 * self.k), round(36 * self.k)
-        self._img = _pill_image(w, h, self.k)
-        self.lbl.config(image=self._img, text="     " + text)
-        # A lime dot drawn into the label via a small canvas overlay.
-        if self.dot is not None:
-            self.dot.destroy()
-        self.dot = dot = tk.Canvas(self.win, width=round(10 * self.k), height=round(10 * self.k), bg=S1, highlightthickness=0, bd=0)
-        dot.create_oval(1, 1, round(9 * self.k), round(9 * self.k), fill=ACCENT, outline="")
-        dot.place(x=round(16 * self.k), y=(h - round(10 * self.k)) // 2)
-        mx, my, mw, mh = self.rect
-        self.win.geometry("%dx%d+%d+%d" % (w, h, mx + mw - w - round(20 * self.k), my + mh - h - round(64 * self.k)))
-        self.fade.to(0.96, 200)
-
-    def hide(self):
-        self.fade.to(0.0, 200)
+        return not (self.width.done(0.5) and there.done(0.01))
 
     def destroy(self):
         try:
@@ -343,8 +306,8 @@ class Overlays:
         self.root, self.k = root, k
         self.ticker = motion.Ticker(root)
         self.glows: dict[tuple, EdgeGlow] = {}
-        self.pill = self.badge = self.dim = None
-        self._driving = self._driven = None      # what is on screen now: status repeats every second
+        self.pill = self.dim = None
+        self._driving = None      # what is on screen now: status repeats every second
 
     def set_edges(self, spans):
         """spans: [(key, (x, y, w, h), side)] for each shared edge span on this laptop."""
@@ -394,28 +357,11 @@ class Overlays:
         if self.dim:
             self.dim.hide()
 
-    def controlled_by(self, name, monitor_rect):
-        now = (name, tuple(monitor_rect))
-        if now == self._driven:
-            return
-        self._driven = now
-        if self.badge is not None and tuple(self.badge.rect) != now[1]:
-            self.badge.destroy()
-            self.badge = None
-        if self.badge is None:
-            self.badge = Badge(self.root, self.ticker, monitor_rect, self.k)
-        self.badge.show(name)
-
-    def free(self):
-        self._driven = None
-        if self.badge:
-            self.badge.hide()
-
     def close(self):
         self.ticker.cancel()
         for g in self.glows.values():
             g.destroy()
-        for o in (self.pill, self.badge, self.dim):
+        for o in (self.pill, self.dim):
             if o:
                 o.destroy()
 
@@ -433,7 +379,7 @@ if __name__ == "__main__":
     seq = [(300, lambda: ov.near("r", 6)), (700, lambda: ov.near("r", 1)), (1100, lambda: ov.crossed("r")),
            (1200, lambda: ov.controlling("Travel laptop", rect, [(m.x, m.y, m.w, m.h) for m in ms])),
            (4200, lambda: ov.panic(0.3)), (4500, lambda: ov.panic(0.7)), (4800, lambda: ov.panic(0)),
-           (5200, lambda: ov.controlled_by("Desk PC", rect)), (7500, ov.released), (7600, ov.free), (8400, root.destroy)]
+           (7500, ov.released), (8400, root.destroy)]
     for ms_, fn in seq:
         root.after(ms_, fn)
     root.mainloop()
