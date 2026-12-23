@@ -1,0 +1,52 @@
+/* Overview: every device side by side on one stage (desk.js), and dragging files onto them */
+.page[data-page=home]{display:flex;flex-direction:column}.page[data-page=home]>*{flex:none}
+.desk{display:flex;height:clamp(300px,calc(100vh - 450px),470px);border-radius:24px;overflow:hidden;background:var(--hero);color:var(--herofg);box-shadow:inset 0 0 0 1px var(--heroline);isolation:isolate}
+.pane{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:20px 22px;overflow:hidden;
+ transition:flex-grow .55s cubic-bezier(.23,1,.32,1),opacity .25s,background .25s;animation:panein .55s cubic-bezier(.23,1,.32,1) both;animation-delay:calc(var(--i,0)*70ms)}
+@keyframes panein{from{opacity:0;transform:translateY(12px)}}
+.pane+.pane::before{content:"";position:absolute;left:0;top:20px;bottom:20px;width:1px;background:var(--deep3)}
+.pane .k,.pane .m{color:var(--herodim)}.ptop{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:26px}
+.pane .chip{background:var(--deep2);border-color:transparent;overflow:hidden;text-overflow:ellipsis}
+.pbot{display:flex;align-items:flex-end;gap:14px}.pbot>div:first-child{flex:1;min-width:0}
+.pane .v{font-size:24px;letter-spacing:-.03em;font-weight:700}.pane .m{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pacts{display:flex;gap:8px;flex:none}.pane .btn{background:var(--deep3);color:var(--herofg)}.pane .btn.go{background:var(--acc);color:var(--accink)}.pane .btn:hover{filter:brightness(1.08)}
+.pane.none{flex-grow:.62}.pane.none .dev{border-style:dashed;background:none;opacity:.75}.pane.none .dev::after{opacity:.4}
+.pane.off .dev{opacity:.55}
+
+/* the device: its screen fills up while files go in */
+.art{flex:1;min-height:0;display:grid;place-items:center;position:relative;perspective:700px}
+.dev{position:relative;border:2px solid var(--monline);background:var(--mon);transition:border-color .25s,opacity .25s;transform:rotateX(calc(var(--ry,0)*1deg)) rotateY(calc(var(--rx,0)*1deg)) scale(var(--sc,1));will-change:transform}
+.dev.dphone{height:min(86%,210px);aspect-ratio:.5;border-radius:18px}.dev.dlap{height:min(66%,170px);aspect-ratio:1.56;border-radius:12px 12px 4px 4px}
+.dev.dlap::after{content:"";position:absolute;left:-13%;right:-13%;top:calc(100% + 3px);height:9px;border-radius:2px 2px 10px 10px;background:var(--monline)}
+.scr{position:absolute;inset:4px;border-radius:12px;overflow:hidden;display:grid;place-items:center;background:var(--deep)}.dev.dlap .scr{border-radius:7px 7px 2px 2px}
+.fill{position:absolute;inset:0;background:var(--acc);transform:scaleY(var(--p,0));transform-origin:bottom;transition:transform .5s cubic-bezier(.23,1,.32,1),opacity .4s}
+.in .fill{transform-origin:top}
+.lab{position:relative;display:grid;justify-items:center;gap:4px;font-weight:700;font-size:12px;text-align:center;color:var(--herofg);font-variant-numeric:tabular-nums}
+.lab span{padding:3px 10px;border-radius:99px;background:var(--deep);white-space:nowrap}
+.lab svg{width:22px;height:22px;color:var(--herodim);transition:color .2s}.lab b{padding:2px 8px;border-radius:99px;background:var(--deep);font-size:15px}
+.lab.ok svg{width:30px;height:30px;color:var(--accink);stroke-width:2.6;stroke-dasharray:26;animation:tick .5s cubic-bezier(.23,1,.32,1) both .1s}@keyframes tick{from{stroke-dashoffset:26}}
+.burst{position:absolute;inset:-8px;border-radius:26px;border:3px solid var(--acc);pointer-events:none;opacity:0}
+
+/* files are over the window */
+.dragging .pane:not(.over){opacity:.5}.dragging .pane:not(.off):not(.none):not(.over){opacity:.8}
+.pane.over{flex-grow:1.7;background:var(--deep2)}.pane.over .dev{border-color:var(--acc)}.pane.over .lab svg{color:var(--acc)}
+.pane.over .pacts{opacity:0}.pacts{transition:opacity .2s}
+.fan{position:fixed;left:0;top:0;z-index:60;pointer-events:none;width:0;height:0}
+.fcard{position:absolute;left:-23px;top:-29px;width:46px;height:58px;border-radius:9px;display:grid;place-items:center;background:#fff;color:#0E0F0C;box-shadow:0 10px 24px rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.08)}
+.fcard svg{width:20px;height:20px}.fan .fcard{transform:rotate(calc(var(--n)*11deg)) translate(calc(var(--n)*9px),calc(var(--n)*var(--n)*2px));animation:deal .42s cubic-bezier(.34,1.45,.64,1) both;animation-delay:calc((var(--n) + 1)*35ms)}
+@keyframes deal{from{transform:translateY(16px) scale(.6);opacity:0}}
+.fan em{position:absolute;left:14px;top:-42px;min-width:24px;padding:0 7px;font:700 12.5px/24px "Segoe UI Variable Text","Segoe UI",sans-serif;text-align:center;border-radius:99px;background:var(--acc);color:var(--accink);animation:deal .4s cubic-bezier(.34,1.45,.64,1) both .12s}
+.fly{position:fixed;left:0;top:0;z-index:60;pointer-events:none}
+
+/* on the other pages the devices come up from below */
+.dock{position:absolute;left:50%;bottom:22px;z-index:25;display:flex;gap:10px;padding:10px;border-radius:26px;background:var(--hero);box-shadow:0 24px 60px var(--shadow2),0 0 0 1px var(--heroline);
+ transform:translate(-50%,calc(100% + 40px));visibility:hidden;transition:transform .5s cubic-bezier(.23,1,.32,1),visibility 0s .5s;max-width:calc(100% - 40px)}
+.dock.on{transform:translate(-50%,0);visibility:visible;transition:transform .55s cubic-bezier(.34,1.2,.64,1),visibility 0s}
+.dtile{position:relative;display:flex;align-items:center;gap:12px;min-width:170px;padding:16px 20px 16px 16px;border-radius:18px;background:var(--deep2);color:var(--herofg);transition:background .2s,color .2s,transform .4s cubic-bezier(.34,1.3,.64,1)}
+.dtile svg{width:22px;height:22px}.dtile b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}.dtile small{color:var(--herodim)}.dtile.off{opacity:.5}
+.dtile.over{background:var(--acc);color:var(--accink);transform:translateY(-6px) scale(1.04)}.dtile.over small{color:var(--accdim)}
+
+.recent{margin-top:18px}.rhead{display:flex;align-items:baseline;justify-content:space-between;margin:0 4px 8px}.recent .list{display:grid;gap:8px}
+.recent .li{border-radius:14px;padding:10px 12px}.li small{font-variant-numeric:tabular-nums}.rhint{padding:16px;border-radius:16px;border:2px dashed var(--dash);color:var(--dim);text-align:center;font-size:13px}
+@media (max-width:900px){.pbot{flex-direction:column;align-items:stretch;gap:12px}.pbot>div:first-child{flex:none}.pane{padding:16px}.pane .v{font-size:20px}.pacts .btn{flex:1;padding:8px 10px}}
+@media (prefers-reduced-motion:reduce){.pane,.dock{transition-duration:.01s!important}.dev{transform:none}.fan .fcard{transform:rotate(calc(var(--n)*11deg)) translate(calc(var(--n)*9px),0)}}

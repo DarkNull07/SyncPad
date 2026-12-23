@@ -122,6 +122,13 @@ def last_used(t: float) -> str:
     return "Last used " + time.strftime("%d %b", then).lstrip("0") + ("" if then[0] == now[0] else f" {then[0]}")
 
 
+def left_text(s: float) -> str:
+    """Time left, in the words one would use."""
+    if s < 0 or s > 86400:
+        return ""
+    return f"{max(1, round(s))} s left" if s < 60 else f"{round(s / 60)} min left" if s < 5400 else f"{s / 3600:.1f} h left"
+
+
 def peer_dict(p: PeerInfo) -> dict:
     return {"id": p.id, "name": p.name, "host": p.host, "status": p.status, "paired": p.paired, "rtt": p.rtt_ms,
             "perms": dict(p.perms, files={True: "yes", False: "no"}.get(p.perms.get("files", "ask"), "ask")), "monitors": [mon_dict(m) for m in p.monitors],
@@ -314,13 +321,14 @@ class Api(PhonesApi, cliphist.PageApi):
         return self.link_open_window(peer_id)
 
     # ---- phones and files
-    def choose_files(self):
+    def choose_files(self, target="send"):
         import webview
         w = self._app.window
         if not w:
             return []
         paths = w.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True) or []
-        self._app.send(list(paths))
+        if paths:
+            self._app.send(list(paths), str(target or "send"))
         return len(paths)
 
     def send_paths(self, paths):
@@ -336,7 +344,7 @@ class Api(PhonesApi, cliphist.PageApi):
 
     def remove_transfer(self, tid):
         t = self._app.transfer(tid)
-        if t and t.state == "waiting":
+        if t and t.state in ("waiting", "active"):
             self._app.server.withdraw(t)
             self._app.dirty.add("transfers")
 
@@ -720,7 +728,7 @@ class WebApp:
         except Exception:
             names = []
         if names:
-            self.q.put(("files", names))
+            self.q.put(("files", names, self.drop_target))
 
     def own_title(self):
         try:
@@ -948,13 +956,13 @@ class WebApp:
         return self._p2p_seen
 
     def devices_state(self):
-        live = {s.device_id for s in self.server.all_sessions()}
+        live = {s.device_id: s.via for s in self.server.all_sessions()}
         phones = [(d, v) for d, v in list(self.config.devices.items()) if v.get("kind") != "host"]
         newest: dict = {}
         for _, v in phones:
             newest[v.get("name")] = max(newest.get(v.get("name"), 0), v.get("seen", 0))
         # The ids are bytes and the page speaks JSON: they travel as hex (see forget).
-        return [{"id": did.hex(), "name": d.get("name", "Phone")[:40], "live": did in live,
+        return [{"id": did.hex(), "name": d.get("name", "Phone")[:40], "live": did in live, "via": live.get(did, ""),
                  "last": last_used(d.get("seen", 0)),
                  # Phones from before they said who they are: the same model, not used since the other one was.
                  "old": did not in live and not d.get("uid") and newest[d.get("name")] - d.get("seen", 0) > 3600}
@@ -962,10 +970,30 @@ class WebApp:
 
     def transfers_state(self):
         out = []
+        now = time.monotonic()
         for t in list(self.server.transfers)[:40]:
-            out.append({"id": id(t), "name": t.name, "state": t.state, "done": t.done, "size": t.size, "to_phone": t.to_phone,
+            rate = self._rate(t, now)
+            peer = t.peer.hex() if t.peer else ""
+            left = (t.size - t.done) / rate if rate > 0 and t.size > t.done else -1
+            out.append({"dev": peer or (t.phone.hex() if t.phone else ""), "laptop": bool(peer), "with": self.peers[peer].name if peer in self.peers else "laptop" if peer else "phone",
+                        "note": t.note, "stalled": t.stalled, "count": t.count,
+                        "rate": size_text(int(rate)) + "/s" if rate > 0 else "", "left": left_text(left),
+                        "id": id(t), "name": t.name, "state": t.state, "done": t.done, "size": t.size, "to_phone": t.to_phone,
                         "has_path": bool(t.path), "sdone": size_text(t.done), "ssize": size_text(max(t.size, t.done))})
         return out
+
+    @staticmethod
+    def _rate(t, now):
+        """Bytes a second lately, evened out so that the time left does not jump about."""
+        if t.state != "active":
+            t.mark, t.rate = None, 0.0
+        elif t.mark is None or t.done < t.mark[1]:
+            t.mark = (now, t.done)
+        elif now - t.mark[0] >= 0.5:
+            got = (t.done - t.mark[1]) / (now - t.mark[0])
+            t.rate = got if not t.rate else t.rate * 0.7 + got * 0.3
+            t.mark = (now, t.done)
+        return t.rate
 
     def update_state(self):
         u = self.updater
@@ -1032,7 +1060,10 @@ class WebApp:
                 elif m[0] == "record":
                     self.overlay.recording(m[1])
                 elif m[0] == "files":
-                    (self.phone_send if self.drop_target == "phone" else self.send)(m[1])
+                    if m[2] == "phone":
+                        self.phone_send(m[1])
+                    else:
+                        self.send(m[1], m[2])
                 elif m[0] == "link":
                     self._link_menu(m[1])
                 elif m[0] == "event":
@@ -1057,7 +1088,7 @@ class WebApp:
             return
         # Transfers: sent only when something in them changed.
         tr = self.transfers_state()
-        sig = [(t["id"], t["state"], t["done"]) for t in tr]
+        sig = [(t["id"], t["state"], t["done"], t["rate"], t["stalled"]) for t in tr]
         if sig != self._seen_transfers:
             self._seen_transfers = sig
             self.emit("transfers", tr)
@@ -1401,17 +1432,43 @@ class WebApp:
         else:
             self.say("That file has been moved or deleted", "warn")
 
-    def send(self, paths):
-        files = [p for p in paths if os.path.isfile(p)]
-        for p in files:
+    def send(self, paths, target="send"):
+        """target: "phone:<id>" or "laptop:<id>", else whoever is there: the phone first."""
+        paths = [str(p) for p in paths if os.path.exists(p)]
+        if not paths:
+            return
+        kind, _, did = target.partition(":")
+        if kind == "send" and not self.server.all_sessions():
+            live = [p for p in self.peers.values() if p.status in ("connected", "control", "locked")]
+            if len(live) == 1:
+                kind, did = "laptop", live[0].id
+        if kind == "laptop":
+            threading.Thread(target=self._send_laptop, args=(paths, did), daemon=True, name="syncpad-send").start()
+            return
+        try:
+            device = bytes.fromhex(did) if did else None
+        except ValueError:
+            device = None
+        sent = 0
+        for p in paths:
             try:
-                self.server.offer(p)
+                self.server.offer(p, device if device in self.config.devices else None)
+                sent += 1
             except OSError:
                 self.say(f"Cannot read {os.path.basename(p)}", "warn")
-        if len(files) < len(paths):
-            self.say("Folders cannot be sent yet. Zip them first.", "warn")
-        elif files:
-            self.say(f"Sending {len(files)} file{'s' if len(files) > 1 else ''} to the phone")
+        if sent and not self.server.all_sessions():
+            self.say("It goes as soon as your phone connects")
+
+    def _send_laptop(self, paths, did):
+        """On its own thread: a big folder takes a moment to look through."""
+        p = self.peers.get(did)
+        drag = getattr(getattr(self.server, "link", None), "drag", None)
+        try:
+            if drag is None or p is None:
+                raise ValueError("That laptop is not connected")
+            drag.send(bytes.fromhex(did), paths)
+        except (ValueError, OSError) as e:
+            self.say(str(e) or "That could not be sent", "warn")
 
     def forget(self, did):
         """`did` is the id as the page has it: hex."""

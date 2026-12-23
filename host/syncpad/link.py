@@ -31,7 +31,8 @@ RESUME = 1.5              # after a lost connection, control waits this long for
 HEAD_START = 0.3          # a slower kind of route waits this long for a better one that is still trying
 BUSY = 1.5                # clipboard data or files moved this recently: do not change routes
 BRIDGE = "127.0.0.2"      # remote.FROM: a connection that came through the internet
-CAPS = ["keys", "clip", "edge", "layout", "move", "back"]     # move: L_MOVE, back: L_DIAL
+CAPS = ["keys", "clip", "edge", "layout", "move", "back", "resume"]     # move: L_MOVE, back: L_DIAL, resume: files
+# go on where they stopped, keep their folders, and can be sent without a drag (linkclip.py, linkdrag.py)
 PANIC_BLOCK = 30.0        # panic on the target blocks that controller this long
 PANIC_PAUSE = 10.0        # panic on the controller pauses Link this long
 KEEP = -0x80000000        # L_ENTER x/y: leave the target's cursor where it is
@@ -2146,6 +2147,27 @@ class Link:
         if c is not None and c.bulk is not None:
             return True
         return any(s.device_id == device_id and s.bulk is not None for s in list(self.target.sessions.values()))
+
+    def caps_of(self, device_id: bytes) -> set:
+        """What that laptop's SyncPad can do, whichever of the two called."""
+        c = self.controllers.get(device_id)
+        return set(self.caps.get(device_id, ())) | {str(x) for x in ((c.welcome if c else None) or {}).get("caps") or []}
+
+    def stream_to(self, device_id: bytes):
+        """The one stream files go on now: the bulk stream, else control. None: not connected."""
+        c = self.controllers.get(device_id)
+        if c is not None and c.connected:
+            return c.bulk or c.ch
+        for s in list(self.target.sessions.values()):
+            if s.device_id == device_id:
+                return s.bulk or s.ch
+        return None
+
+    def bulk_used(self, device_id: bytes):
+        """Files are on their way: not the moment to move to another route."""
+        c = self.controllers.get(device_id)
+        if c is not None:
+            c._bulk_at = time.monotonic()
 
     def _drag_out(self, device_id):
         """Control is about to cross to that laptop (or back to it): files being dragged go along."""

@@ -81,7 +81,7 @@ data class DeckKey(val label: String, val type: String, val value: String, val c
 class Hub(private val ctx: Context) : Sink {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
-    private val files = Executors.newFixedThreadPool(2)
+    private val files = Executors.newFixedThreadPool(4)      // small files spend their time waiting for answers, not on the line
     private val prefs = ctx.getSharedPreferences("syncpad", Context.MODE_PRIVATE)
     private val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

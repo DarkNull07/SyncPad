@@ -16,10 +16,11 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import clipnote
-from .wire import L_CLIP, L_CLIP_GET, M_DATA
+from .wire import L_CLIP, L_CLIP_GET, M_DATA, WireError
 
 EAGER = 1_000_000            # text this size or less is sent with the offer
 MAX_TEXT = 3_000_000         # fits a 4 MiB frame as JSON
@@ -34,6 +35,11 @@ KEEP_OFFERS = 8              # this laptop's newest offers that can still be fet
 FETCH_WAIT = 10.0            # a paste waits this long for the other laptop
 KEEP_PENDING = 32            # other laptops' newest offers that can still be fetched here
 QUIET = 30.0                 # files stop arriving for this long: give up
+STALL = 8.0                  # ... for this long: ask for the rest again (only from laptops that can go on)
+RESUME = 120.0               # a laptop that left has this long to come back before its files are given up
+SMALL = 1024 * 1024          # files up to this size are read ahead, several at once (READERS)
+READERS = 8                  # Windows looks a file over when it is first read, ~10 ms each: too slow one by one
+MAX_FILES = 5000             # in one go, folders included
 
 
 def drop_dir() -> Path:
@@ -92,6 +98,16 @@ class _Blob:
         self.ok = False
 
 
+class Cancelled(Exception):
+    pass
+
+
+def clean_dir(value) -> tuple:
+    """The folders above a file, as another laptop named them: safe names only, never out of the target."""
+    from .server import safe_name
+    return tuple(safe_name(p) for p in str(value or "").replace("\\", "/").split("/") if p.strip())[:40]
+
+
 class LinkClip:
     """link: a link.Link (or anything with config, connected_peers(), send_to(id, data))."""
 
@@ -109,6 +125,9 @@ class LinkClip:
         self._incoming = {}            # (peer, id, i) -> [file, path, got, size, name, job]
         self._jobs = {}                # (peer, id) -> file job
         self._blobs = {}               # (peer, id, fmt) -> _Blob
+        self._runs = {}                # (peer, id) -> the newest run asked for; older ones stop
+        self.sending = {}              # (peer, id) -> server.Transfer, for the window
+        self._closers = ThreadPoolExecutor(8, "syncpad-link-file")      # closing and naming a file takes Windows ~10 ms
         self._lock = threading.Lock()
 
     def start(self):
@@ -179,21 +198,27 @@ class LinkClip:
         oid = secrets.token_hex(3)
         with self._lock:
             self._offers[oid] = (kind, snap)
-            while len(self._offers) > KEEP_OFFERS:
-                self._offers.popitem(last=False)
+            old = [k for k, v in self._offers.items() if v[0] != "send"]       # one being sent stays until it is through
+            for k in old[:-KEEP_OFFERS]:
+                del self._offers[k]
         return oid
+
+    def forget_offer(self, oid):
+        with self._lock:
+            self._offers.pop(oid, None)
 
     def describe(self, oid, snap):
         """The offer JSON for a snapshot."""
         m = {"id": oid, "formats": []}
         if snap.get("files"):
             m["formats"], m["files"] = ["files"], []
-            for p in [Path(p) for p in snap["files"]]:
+            dirs = snap.get("dirs") or [""] * len(snap["files"])
+            for p, d in zip([Path(p) for p in snap["files"]], dirs):
                 try:
                     size = p.stat().st_size
                 except OSError:                     # gone since it was copied; fetching it fails cleanly
                     size = 0
-                m["files"].append({"name": p.name, "size": size})
+                m["files"].append({"name": p.name, "size": size, **({"dir": d} if d else {})})
             m["size"] = sum(f["size"] for f in m["files"])
             return m
         sizes = {}
@@ -228,12 +253,15 @@ class LinkClip:
             return False
         return self._send(peer, bytes([L_CLIP]) + json.dumps(self.describe(self._remember("clip", snap), snap)).encode()) is not False
 
-    def register_files(self, paths):
-        """A drag: these files may be fetched by id (L_CLIP_GET fmt files) without a clipboard offer."""
-        oid = self._remember("drag", {"files": [str(p) for p in paths]})
+    def register_files(self, paths, dirs=None, kind="drag"):
+        """A drag: these files may be fetched by id (L_CLIP_GET fmt files) without a clipboard offer.
+        dirs: for each file the folders it goes in; kind "send": kept until forget_offer()."""
+        oid = self._remember(kind, {"files": [str(p) for p in paths], "dirs": dirs})
         with self._lock:
             kind, snap = self._offers[oid]
-        return oid, self.describe(oid, snap)
+        m = self.describe(oid, snap)
+        snap["sizes"] = [f["size"] for f in m["files"]]
+        return oid, m
 
     # ---- messages from a laptop
     def on_message(self, peer_id, data, reply):
@@ -358,41 +386,87 @@ class LinkClip:
             b.ev.set()
 
     # ---- files in
-    def fetch(self, peer, oid, timeout=600, folder=None, clipboard=True, on_progress=None):
+    def _resumes(self, peer):
+        fn = getattr(self.link, "caps_of", None)
+        return fn is not None and "resume" in fn(peer)
+
+    def _ask_files(self, peer, oid, job):
+        """Asks for what is still missing. A laptop that can go on where it stopped gets a new run id for it:
+        its data carries that id, so anything late from before the connection broke is recognised and dropped."""
+        if not job["resumes"]:
+            return self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": "files"}).encode()) is not False
+        run = secrets.token_hex(3)
+        with job["lock"], self._lock:
+            for i, st in enumerate(job["files"]):
+                self._incoming.pop((peer, job["run"], i), None)
+                if not st[6]:
+                    self._incoming[(peer, run, i)] = st
+            job["run"], job["rx"] = run, time.monotonic()
+            want = {str(i): st[2] for i, st in enumerate(job["files"]) if not st[6]}
+        return self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": "files", "run": run, "from": want}).encode()) is not False
+
+    def fetch(self, peer, oid, timeout=None, folder=None, clipboard=True, on_progress=None, cancelled=lambda: False):
         """Fetches an offer's files into folder (default: the drop folder). Paths or None.
 
-        clipboard: put them on this clipboard as files. on_progress(done bytes, total bytes)."""
+        clipboard: put them on this clipboard as files. on_progress(done bytes, total bytes).
+        Goes on where it stopped when the connection breaks and comes back. Raises Cancelled."""
         peer = bytes.fromhex(peer) if isinstance(peer, str) else peer
         dest = Path(folder) if folder else self.folder
         with self._lock:
             m = self._pending.get((peer, oid))
             if m is None or not m.get("files"):
                 return None
-            files = [(str(f.get("name", "file")), max(0, int(f.get("size", 0) or 0))) for f in m["files"]]
-            job = {"ev": threading.Event(), "paths": [None] * len(files), "dest": dest,
-                   "total": sum(n for _, n in files), "done": 0, "cb": on_progress, "t": 0.0, "rx": time.monotonic()}
+            files = [(str(f.get("name", "file")), max(0, int(f.get("size", 0) or 0)), clean_dir(f.get("dir"))) for f in m["files"]]
+            job = {"ev": threading.Event(), "paths": [None] * len(files), "dest": dest, "tops": {}, "lock": threading.Lock(),
+                   "resumes": self._resumes(peer), "run": oid, "files": [],
+                   "total": sum(f[1] for f in files), "done": 0, "cb": on_progress, "t": 0.0, "rx": time.monotonic()}
             self._jobs[(peer, oid)] = job
-        ok = False
+        ok = stopped = False
         try:
             dest.mkdir(parents=True, exist_ok=True)
-            for i, (name, size) in enumerate(files):
-                part = dest / f".{secrets.token_hex(6)}.syncpad-part"
+            for i, (name, size, sub) in enumerate(files):
+                # the file (opened when its first bytes come), its path, bytes so far, size, name, job, finished, folders
+                st = [None, dest / f".{secrets.token_hex(6)}.syncpad-part", 0, size, name, job, False, sub]
+                job["files"].append(st)
                 with self._lock:
-                    self._incoming[(peer, oid, i)] = [open(part, "wb"), part, 0, size, name, job]
-            if self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": "files"}).encode()) is not False:
-                end = time.monotonic() + timeout
-                while not (ok := job["ev"].wait(0.5)):
+                    self._incoming[(peer, oid, i)] = st
+            if self._ask_files(peer, oid, job):
+                began, asked, gone, seen = time.monotonic(), time.monotonic(), None, 0
+                while not (ok := job["ev"].wait(0.25)):
                     now = time.monotonic()
-                    if now > end or now - job["rx"] > (QUIET if self._there(peer) else 5.0):
-                        break                 # too long, gone quiet, or the laptop left
+                    if cancelled():
+                        stopped = True
+                        break
+                    if timeout and now - began > timeout:
+                        break
+                    if job["done"] != seen:
+                        seen, asked = job["done"], now
+                    if not self._there(peer):
+                        gone = gone or now
+                        if now - gone > (RESUME if job["resumes"] else 5.0):
+                            break             # the laptop left and did not come back
+                    elif job["resumes"] and (gone or now - max(job["rx"], asked) > STALL):
+                        if not gone and now - max(job["rx"], began) > QUIET + STALL:
+                            break             # it is there, and asking again did not help
+                        rx, asked = now if gone else job["rx"], now
+                        gone = None
+                        self._ask_files(peer, oid, job)
+                        job["rx"] = rx
+                    elif gone is None and now - job["rx"] > QUIET:
+                        break
         finally:
-            with self._lock:
+            with job["lock"], self._lock:
                 self._jobs.pop((peer, oid), None)
-                left = [k for k in self._incoming if k[0] == peer and k[1] == oid]
-                stale = [self._incoming.pop(k) for k in left]
+                for k in [k for k, st in self._incoming.items() if st[5] is job]:
+                    del self._incoming[k]
+                stale = [st for st in job["files"] if not st[6]]
             for st in stale:                  # not finished: drop the halves
-                st[0].close()
+                if st[0]:
+                    st[0].close()
                 st[1].unlink(missing_ok=True)
+        if stopped:
+            self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": "files", "stop": True}).encode())
+            raise Cancelled
         if not ok:
             return None
         paths = job["paths"]
@@ -420,13 +494,21 @@ class LinkClip:
             st = self._incoming.get((peer, oid, i))
         if st is None:
             return
-        if st[2] + len(chunk) > st[3]:
-            return
-        st[0].write(chunk)
-        st[2] += len(chunk)
         job = st[5]
+        with job["lock"]:
+            if self._incoming.get((peer, oid, i)) is not st or st[2] + len(chunk) > st[3]:
+                return                        # asked for again meanwhile, or more than was offered
+            try:
+                if st[0] is None:
+                    st[0] = open(st[1], "wb")
+                st[0].write(chunk)
+            except OSError:                   # the disk is full, the folder is gone
+                job["paths"][i] = ""
+                job["ev"].set()
+                return
+            st[2] += len(chunk)
+            job["done"] += len(chunk)
         job["rx"] = time.monotonic()
-        job["done"] += len(chunk)
         now = time.monotonic()
         if job["cb"] and (now - job["t"] > 0.05 or job["done"] >= job["total"]):
             job["t"] = now
@@ -436,18 +518,53 @@ class LinkClip:
                 pass
 
     def _file_end(self, peer, oid, i):
-        from .server import Server, safe_name
         with self._lock:
             st = self._incoming.pop((peer, oid, i), None)
-        if st is None:
-            return
-        f, part, got, size, name, job = st
-        f.close()
-        if got != size:
-            part.unlink(missing_ok=True)
+            if st is not None:
+                st[6] = True
+        if st is not None:
+            st[5]["rx"] = time.monotonic()
+            self._closers.submit(self._finish, st, i)
+
+    @staticmethod
+    def _folder(job, sub):
+        """Where a file of a sent folder goes. The folder itself is new each time, never mixed into an old one."""
+        if not sub:
+            return job["dest"]
+        with job["lock"]:
+            top = job["tops"].get(sub[0])
+            n = 0
+            while top is None:
+                top = job["dest"] / (sub[0] if not n else f"{sub[0]} ({n})")
+                try:
+                    top.mkdir()
+                except FileExistsError:
+                    top, n = None, n + 1
+                    if n > 999:
+                        raise
+            job["tops"][sub[0]] = top
+        to = top.joinpath(*sub[1:])
+        to.mkdir(parents=True, exist_ok=True)
+        return to
+
+    def _finish(self, st, i):
+        from .server import Server, safe_name
+        f, part, got, size, name, job, _, sub = st
+        path = None
+        try:
+            if f:
+                f.close()
+            elif got == size:
+                part.touch()                  # an empty file
+            if got == size:
+                path = Server._place(part, self._folder(job, sub), safe_name(name))
+        except OSError:
             path = None
-        else:
-            path = Server._place(part, job["dest"], safe_name(name))
+        if path is None:
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
         with self._lock:
             job["paths"][i] = path or ""
             if all(p is not None for p in job["paths"]):
@@ -463,12 +580,19 @@ class LinkClip:
                 reply(bytes([L_CLIP]) + json.dumps({"id": oid, "fmt": fmt, "end": True, "ok": False}).encode())
             return
         kind, snap = mine
-        if kind == "drag":
+        if kind in ("drag", "send"):
+            if kind == "send" and (peer, oid) not in self.sending:
+                return                              # these go to one laptop, not to whoever asks
             if fmt != "files" or self.link.config.host_perms(peer).get("files") is False:
                 return
         elif not self._allowed(peer) or (fmt == "files" and not self._allowed(peer, "files")):
             return
-        if fmt == "files" and snap.get("files"):
+        if fmt == "files" and (m.get("stop") or m.get("run")):
+            with self._lock:
+                self._runs[(peer, oid)] = run = str(m.get("run", ""))[:6]
+            if len(run) == 6 and run.isascii() and isinstance(m.get("from"), dict) and snap.get("files"):
+                threading.Thread(target=self._send_run, args=(peer, oid, run, snap, m["from"]), daemon=True, name="syncpad-link-send").start()
+        elif fmt == "files" and snap.get("files"):
             threading.Thread(target=self._send_files, args=(peer, oid, snap["files"], reply), daemon=True).start()
         elif fmt in BLOB:
             threading.Thread(target=self._send_blob, args=(peer, oid, fmt, snap, reply), daemon=True).start()
@@ -500,8 +624,76 @@ class LinkClip:
                 reply(DATA_HEAD.pack(M_DATA, oid.encode(), BLOB[fmt]) + raw[at:at + step])
         reply(bytes([L_CLIP]) + json.dumps({"id": oid, "fmt": fmt, "end": True, "ok": ok}).encode())
 
+    def _send_run(self, peer, oid, run, snap, want):
+        """The missing parts of the files, all on one stream: what arrives is then always a beginning without
+        holes. If the stream breaks this ends, and the other laptop asks for the rest (fetch)."""
+        t = self.sending.get((peer, oid))
+        wanted = {int(i): max(0, int(at)) for i, at in want.items()}
+        paths, stamps = snap["files"], snap.setdefault("stamps", {})
+        sizes = snap.get("sizes") or [0] * len(paths)
+        for _ in range(12):                        # just connected: the stream for files is up in a moment
+            if getattr(self.link, "bulk_up", lambda p: True)(peer):
+                break
+            time.sleep(0.25)
+        ch, step = self.link.stream_to(peer), self._chunk(peer)
+        if ch is None:
+            return
+        if t is not None:
+            t.state, t.done = "active", max(0, t.size - sum(sizes[i] - at for i, at in wanted.items() if i < len(paths)))
+
+        def current():
+            return self._runs.get((peer, oid)) == run and not (t is not None and t.cancelled)
+        order = [i for i in sorted(wanted) if i < len(paths)]
+        ahead, readers = {}, ThreadPoolExecutor(READERS, "syncpad-link-read") if len(order) > 1 else None
+
+        def opened(i):
+            """The file, a small one already in memory, and what it was when it was opened."""
+            f = open(paths[i], "rb")
+            s = os.fstat(f.fileno())
+            if s.st_size > SMALL:
+                return f, s
+            with f:
+                return io.BytesIO(f.read()), s
+        try:
+            for at, i in enumerate(order):
+                if readers:
+                    for j in order[at:at + READERS * 2]:
+                        if j not in ahead:
+                            ahead[j] = readers.submit(opened, j)
+                try:
+                    f, s = ahead[i].result() if readers else opened(i)
+                    ahead[i] = None
+                    with f:
+                        # Changed since the first part went: the halves would not fit together.
+                        same = stamps.setdefault(i, (s.st_size, s.st_mtime_ns)) == (s.st_size, s.st_mtime_ns)
+                        f.seek(wanted[i])
+                        while same and (b := f.read(step)):
+                            if not current():
+                                return
+                            ch.send(DATA_HEAD.pack(M_DATA, run.encode(), i) + b)
+                            self.link.bulk_used(peer)
+                            if t is not None:
+                                t.done += len(b)
+                            if step == SLOW_CHUNK:
+                                time.sleep(0.0005)       # let control frames in
+                except OSError:
+                    if self.link.stream_to(peer) is not ch:
+                        return                           # the stream, not the file
+                ch.send(bytes([L_CLIP]) + json.dumps({"id": run, "i": i, "end": True}).encode())
+        except (OSError, WireError):
+            pass
+        finally:
+            if readers:
+                readers.shutdown(cancel_futures=True)
+                for got in ahead.values():               # stopped half way: what was read ahead is let go
+                    if got is not None and not got.cancelled() and got.exception() is None:
+                        got.result()[0].close()
+
     def _send_files(self, peer, oid, paths, reply):
         step = self._chunk(peer)
+        t = self.sending.get((peer, oid))
+        if t is not None:
+            t.state = "active"
         for i, p in enumerate(paths):
             try:
                 with open(p, "rb") as f:
@@ -511,9 +703,15 @@ class LinkClip:
                             break
                         if not self._there(peer):
                             return                   # nobody left to send to
+                        if t is not None:
+                            if t.cancelled:
+                                return
+                            t.done += len(b)
                         reply(DATA_HEAD.pack(M_DATA, oid.encode(), i) + b)
                         if step == SLOW_CHUNK and getattr(self.link, "current", None):
                             time.sleep(0.0005)       # let control frames in
             except OSError:
                 pass
             reply(bytes([L_CLIP]) + json.dumps({"id": oid, "i": i, "end": True}).encode())
+        if t is not None:
+            t.state = "done"                             # a laptop from before "resume" does not say more

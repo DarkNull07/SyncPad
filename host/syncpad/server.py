@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import cliphist, gamepad, winclip, wire
 from .config import local_ips
-from .fsapi import FsSession
+from .fsapi import FsSession, zip_to
 from .recorder import Recorder
 from .system import tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
@@ -36,6 +36,12 @@ class Transfer:
         self.name, self.size, self.to_phone, self.state = name, size, to_phone, state
         self.done, self.path = 0, None      # state: waiting, active, done, failed
         self.phone = None                   # the one phone it goes to (device id); None: the first that connects
+        self.peer = None                    # the laptop it goes to or comes from (device id), when it is not a phone
+        self.count = 1
+        self.note = ""                      # why it failed, in a few words
+        self.cancelled = self.stalled = False       # stopped by the person; waiting for the connection to come back
+        self.mark = None                    # (time, done) and bytes a second, for the window
+        self.rate = 0.0
 
 
 def safe_name(name: str) -> str:
@@ -992,23 +998,38 @@ class Server:
             return
         t.state, t.done = "active", 0
         try:
-            with open(path, "rb") as f:
-                ch.send(json.dumps({"t": "go", "name": name, "size": size}).encode())
-                while chunk := f.read(CHUNK):
-                    ch.send(bytes([M_DATA]) + chunk)
-                    t.done += len(chunk)
-            ch.send(b'{"t":"done"}')
+            def sent(n):
+                t.done += n
+                if t.cancelled:
+                    raise WireError("cancelled")
+            ch.send(json.dumps({"t": "go", "name": name, "size": size}).encode())
+            if size < 0:                                # a folder, zipped on the way
+                n, _ = zip_to(ch, path, sent)
+                ch.send(json.dumps({"t": "done", "size": n}).encode())
+            else:
+                with open(path, "rb") as f:
+                    while chunk := f.read(CHUNK):
+                        ch.send(bytes([M_DATA]) + chunk)
+                        sent(len(chunk))
+                ch.send(b'{"t":"done"}')
             # The phone confirms it saved the file. Only then is the offer used up.
             if json.loads(ch.recv()).get("t") != "saved":
                 raise WireError("not saved")
         except BaseException:
-            t.state = "waiting" if Path(path).is_file() else "failed"
+            if t.cancelled:
+                self.offers.pop(oid, None)
+                t.note = "Cancelled"
+            t.state = "waiting" if Path(path).exists() and not t.cancelled else "failed"
             raise
         self.offers.pop(oid, None)
         t.state = "done"
         self.on_event(f"Sent {name}")
 
     def withdraw(self, t: Transfer):
+        """Not after all: takes back an offer, or stops a transfer that is under way."""
+        if t.peer is not None or t.state == "active":
+            t.cancelled = True
+            return
         for oid, o in list(self.offers.items()):
             if o[3] is t and t.state == "waiting":
                 self.offers.pop(oid, None)
@@ -1091,12 +1112,13 @@ class Server:
                 ch.send(b'{"t":"go"}')
                 while size < 0 or got < size:
                     data = ch.recv()
-                    if data[:1] != bytes([M_DATA]):
+                    if data[:1] != bytes([M_DATA]) or t.cancelled:
                         break
                     f.write(data[1:])
                     got += len(data) - 1
                     t.done = got
-            if size >= 0 and got != size:
+            if size >= 0 and got != size or t.cancelled:
+                t.note = "Cancelled" if t.cancelled else ""
                 raise WireError("short file")
             final = self._place(part, folder, name)
         except BaseException:
@@ -1121,16 +1143,19 @@ class Server:
                 continue
         raise OSError("too many files with that name")
 
-    def offer(self, path: str) -> bool:
+    def offer(self, path: str, device=None) -> bool:
+        """A file, or a folder as a zip. device: to that phone, else the first one there is."""
         p = Path(path)
         oid = secrets.token_hex(6)
-        t = Transfer(p.name, p.stat().st_size, True, "waiting")
-        self.offers[oid] = (p, p.name, p.stat().st_size, t)
+        name, size = (p.name + ".zip", -1) if p.is_dir() else (p.name, p.stat().st_size)
+        t = Transfer(name, size, True, "waiting")
+        t.phone = device
+        self.offers[oid] = (p, name, size, t)
         self.transfers.appendleft(t)
         live = self.all_sessions()
         for s in live:
             if self._offered_to(t, s.device_id):         # the phone the window names, not every one that is here
-                s.send(t="offer", id=oid, name=p.name, size=p.stat().st_size)
+                s.send(t="offer", id=oid, name=name, size=size)
         return bool(live)
 
     # ---- misc services
