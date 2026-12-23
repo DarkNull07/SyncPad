@@ -26,7 +26,7 @@ from pathlib import Path
 
 import segno
 
-from . import __version__, webframe
+from . import __version__, cliphist, webframe
 from .config import local_ips
 from .fsapi import RUNNABLE
 from .layout import Arrangement, Laptop, Monitor
@@ -220,7 +220,7 @@ def intent_of(v):
     return v if v in ("share", "view") else None
 
 
-class Api:
+class Api(cliphist.PageApi):
     """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
 
     def __init__(self, app: "WebApp"):
@@ -514,6 +514,7 @@ class WebApp:
         self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
         self.keeper = phonehelper.Keeper(usb, config)
         self.mirror.starter = self.keeper.start
+        cliphist.hook(server, self.emit)
         threading.Thread(target=self.keeper.run, daemon=True, name="syncpad-helper-keeper").start()
         tidy()
         self.helper_old = False

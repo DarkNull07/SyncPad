@@ -1,0 +1,44 @@
+/* SyncPad window · Clipboard history (clips.js) */
+.page[data-page=clip]{scroll-padding:76px 0 16px}
+.cl-bar{position:sticky;top:-31px;z-index:3;display:flex;align-items:center;gap:10px;margin:0 -36px 4px;padding:10px 36px;background:var(--bg)}
+.cl-find{flex:1;min-width:150px;display:flex;align-items:center;gap:10px;height:40px;padding:0 14px;border-radius:99px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);color:var(--dim);transition:box-shadow .15s}
+.cl-find:focus-within{box-shadow:inset 0 0 0 2px var(--acc)}
+.cl-find input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:none;font:inherit;color:var(--ink);user-select:text}.cl-find input::placeholder{color:var(--dim);opacity:1}
+.cl-find input::-webkit-search-cancel-button{display:none}
+.cl-kind.seg{grid-template-columns:repeat(4,1fr);min-width:300px;background:var(--card)}.cl-kind .thumb{width:calc((100% - 6px)/4)}.cl-kind button{padding:7px 8px}
+.cl-dev{position:relative;flex:none;display:flex;align-items:center;color:var(--dim)}.cl-dev svg{position:absolute;right:12px;width:14px;height:14px;pointer-events:none}
+.cl-dev select{appearance:none;height:40px;max-width:190px;padding:0 34px 0 16px;border:0;border-radius:99px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);font:inherit;font-weight:600;font-size:12.5px;text-overflow:ellipsis;cursor:pointer}
+.cl-dev select option{background:var(--menu);color:var(--ink)}
+.bare .cl-bar{display:none}
+.cl-fault{margin-bottom:6px}
+.cl-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+.cl-group .k.sect{margin:16px 4px 8px}.cl-group:first-child .k.sect{margin-top:8px}
+.cl-rows{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.cl-rows:has(.open){align-items:start}
+@media (min-width:1500px){.cl-rows{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+.cl-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;transition:border-color .15s,background .2s;content-visibility:auto;contain-intrinsic-size:auto 66px}
+.cl-row:hover,.cl-row:focus-within{border-color:var(--dash)}
+.cl-row.enter{animation:slidein .4s cubic-bezier(.23,1,.32,1)}
+.cl-main{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:10px 6px 10px 12px;border-radius:15px;text-align:left}.cl-main:focus-visible{outline-offset:-2px}.cl-main:active .cl-ic{transform:scale(.94)}
+.cl-ic{flex:none;width:36px;height:36px;border-radius:11px;display:grid;place-items:center;overflow:hidden;background:var(--surf2);color:var(--dim);box-shadow:inset 0 0 0 1px var(--line);transition:transform .12s ease-out,background .2s,color .2s}
+.cl-pic{width:88px;height:56px}.cl-pic img{width:100%;height:100%;object-fit:cover}
+.cl-body{flex:1;min-width:0}.cl-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-weight:500;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.cl-meta{display:block;margin-top:3px;font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl-acts{display:flex;gap:2px;padding-right:10px}
+.cl-acts .ibtn{opacity:0;transition:opacity .12s,background .15s,color .15s,transform .1s}.cl-row:hover .ibtn,.cl-row:focus-within .ibtn,.cl-row.open [data-act=all]{opacity:1}
+.cl-row.pinned [data-act=pin]{opacity:1;color:var(--ink)}.cl-row.pinned [data-act=pin] svg{fill:var(--acc)}
+.cl-acts [data-act=all] svg{transition:transform .25s cubic-bezier(.23,1,.32,1)}.cl-row.open [data-act=all] svg{transform:rotate(180deg)}
+.cl-acts [data-act=delete]:hover{color:var(--bad)}.cl-acts .armed,.cl-acts .armed:hover{background:var(--bad);color:var(--card)}
+.cl-row.done .cl-ic:not(.cl-pic){background:var(--acc);color:var(--accink);box-shadow:none}.cl-row.done{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,var(--card))}
+.cl-row.open .cl-text{-webkit-line-clamp:1}
+.cl-full{grid-column:1/-1;padding:0 12px 12px}.cl-full pre{max-height:min(420px,50vh);overflow:auto;padding:14px 16px;border-radius:12px;background:var(--surf2);box-shadow:inset 0 0 0 1px var(--line);font:13px/1.5 "Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
+.cl-full pre::-webkit-scrollbar{width:10px}.cl-full pre::-webkit-scrollbar-thumb{background:var(--dash);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+
+.cl-empty{display:grid;justify-items:center;align-content:center;gap:12px;text-align:center;max-width:460px;margin:9vh auto 0}.cl-empty h2{font-size:28px;font-weight:800;letter-spacing:-.03em;line-height:1.1}.cl-empty p{color:var(--dim)}.cl-empty .soonic+h2{margin-top:6px}.cl-empty .cl-small{font-size:12.5px}.cl-empty .btn{margin-top:6px}
+.cl-menu{position:fixed;z-index:20;width:240px;padding:8px;border-radius:18px;background:var(--menu);box-shadow:0 24px 50px var(--shadow2),0 0 0 1px var(--line);opacity:0;transform:translateY(-4px) scale(.98);transition:opacity .12s,transform .2s cubic-bezier(.23,1,.32,1)}.cl-menu.on{opacity:1;transform:none}
+.cl-menu .k{padding:6px 8px 8px}.cl-menu p{padding:2px 8px 8px;color:var(--dim);font-size:13px;outline:0}
+.cl-menu button{display:flex;align-items:center;gap:12px;width:100%;padding:7px 8px;border-radius:12px;font-weight:600}.cl-menu button:hover,.cl-menu button:focus-visible{background:var(--hover);outline:0}.cl-menu button:focus-visible{box-shadow:inset 0 0 0 2px var(--acc)}.cl-menu button span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl-look{display:grid;place-items:center;margin-top:16px;border-radius:14px;overflow:hidden;background:var(--surf2);box-shadow:inset 0 0 0 1px var(--line)}.cl-look img{display:block;max-width:100%;max-height:calc(100vh - 300px);object-fit:contain}
+
+@media (max-width:999px){.cl-bar{top:-25px;margin:0 -26px 4px;padding:10px 26px}}
+@media (max-width:860px){.cl-kind.seg{min-width:248px}.cl-kind button{padding:7px 4px;font-size:12px}.cl-dev select{max-width:140px}}

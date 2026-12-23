@@ -14,7 +14,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import gamepad, winclip, wire
+from . import cliphist, gamepad, winclip, wire
 from .config import local_ips
 from .fsapi import FsSession
 from .recorder import Recorder
@@ -101,6 +101,8 @@ class Session:
         self.clipsync = True
         self.cable = False
         self.mirror = False         # this phone's app can show its screen here
+        self.hist = self.hist_open = self.hist_ping = False     # it knows the clipboard history; looks at it now
+        self.hist_asks = 0
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -225,9 +227,11 @@ class Session:
         elif t == "recordstop":
             self.server.recorder.cancel()
         elif t == "clip":
-            self.server.put_clip(str(m.get("s", "")))
+            self.server.put_clip(str(m.get("s", "")), self, m.get("secret") is True)
         elif t == "clipget":
             self.send(t="clip", s=self.server.get_clip() or "", asked=True)
+        elif t == "hist":
+            self.server.hist.told(self, m)
         elif t == "open":
             self.server.open(str(m.get("v", "")), self)
         elif t == "sys":
@@ -314,6 +318,9 @@ class Server:
         self.viewers = 0                     # phones watching the screen right now
         self._ready = None                   # (stream, since): warmed up, for the next look at the screen
         self.clip = winclip.Watcher(self._clip_changed) if clipboard else None
+        self.hist = cliphist.History(config, self, winclip if clipboard else None)
+        if self.clip:
+            self.clip.on_other = self.hist.looked
         self._stop = False
         self._socks = []
         self._cable_socks = {}               # our address on a direct cable -> its discovery socket
@@ -467,6 +474,7 @@ class Server:
             self.link.stop()
         if self.mirror:
             self.mirror.close()
+        self.hist.close()
         for s in [*self._socks, *self._cable_socks.values()]:
             s.close()
         for s in self.all_sessions():
@@ -634,7 +642,7 @@ class Server:
                 self.on_event(f"Paired with {model}")
                 self.on_alert(f"{model} is now paired and can control this laptop")
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True))
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("hist") in (1, True))
             elif kind == KIND_MIRROR:
                 ch.max_recv = wire.MAX_FRAME
                 ch.send(b'{"t":"welcome","mirror":1}')
@@ -666,9 +674,9 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr, mirror=False):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False, hist=False):
         s = Session(self, ch, keys, device_id, model, addr)
-        s.mirror = mirror
+        s.mirror, s.hist = mirror, hist
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
@@ -677,7 +685,7 @@ class Server:
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,
                h=self.config.host_id.hex(), ips=local_ips(),
                r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "",
-               link=self.link_role())
+               link=self.link_role(), hist=1)
         for oid, (path, name, size, _) in list(self.offers.items()):
             s.send(t="offer", id=oid, name=name, size=size)
         self.on_change()
@@ -1084,14 +1092,16 @@ class Server:
         return self._mons[1]
 
     def _clip_changed(self, s):
+        self.hist.copied(s)
         if self.config.settings.get("clipsync", True):
             for x in self.all_sessions():
                 if x.clipsync:
                     x.send(t="clip", s=s[:15000])
 
-    def put_clip(self, s):
+    def put_clip(self, s, session=None, secret=False):
+        self.hist.from_phone(s, session, secret)
         if self.clip and s:
-            self.clip.put(s)
+            self.clip.put(s, secret)
 
     def get_clip(self):
         return (winclip.get_text() or "")[:15000] if self.clip else ""

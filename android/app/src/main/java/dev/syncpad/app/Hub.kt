@@ -237,6 +237,8 @@ class Hub(private val ctx: Context) : Sink {
     /** This phone's screen on the laptop. */
     val mirror = dev.syncpad.app.mirror.Mirror(ctx, this)
     val addon = AddonControl(ctx)
+    /** What the laptop remembers of its clipboard, while its page is open. */
+    val clips = ClipHistory(this)
 
     init {
         val cable = ShellControl(ctx)
@@ -253,6 +255,7 @@ class Hub(private val ctx: Context) : Sink {
             status = s
             if (s.phase != Phase.CONNECTED) { recording = false; toldUnsteady = false; laptopLocked = false }
             if (joined) offerClip()
+            if (joined || s.phase != Phase.CONNECTED) clips.linked(joined)
         } }
         link.onMessage = ::message
         link.onIps = { l -> main.post { saveLaptop(l, makeCurrent = false) } }
@@ -506,6 +509,7 @@ class Hub(private val ctx: Context) : Sink {
                 cancelledRecording = false
             }
             "mirror" -> main.post { mirror.told(m) }
+            "hist" -> main.post { clips.told(m) }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
     }
@@ -531,6 +535,12 @@ class Hub(private val ctx: Context) : Sink {
         if (asked) notice = "Copied from laptop"
     }
 
+    /** An entry of the clipboard history, picked here or sent from the laptop's page. */
+    fun takeClip(s: String, sent: Boolean = false, cut: Boolean = false) {
+        receiveClip(s, asked = false)
+        notice = if (sent) "Copied from the laptop" else if (cut) "Copied the first ${s.length} characters" else "Copied. Paste it in any app"
+    }
+
     /** Android only lets the focused app read the clipboard, so this runs when SyncPad comes to front. */
     fun offerClip() {
         if (!clipSync || status.phase != Phase.CONNECTED) return
@@ -547,7 +557,9 @@ class Hub(private val ctx: Context) : Sink {
         if (auto && s == lastClip) return true
         lastClip = s
         clipText = s.take(400); clipFromLaptop = false
-        link.json(JSONObject().put("t", "clip").put("s", s.take(12_000)))
+        // What an app marked as sensitive, such as a password, may be sent by hand, but the laptop does not remember it.
+        val secret = clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+        link.json(JSONObject().put("t", "clip").put("s", s.take(12_000)).apply { if (secret) put("secret", true) })
         if (!auto) notice = "Sent to laptop"
         return true
     }

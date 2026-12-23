@@ -109,6 +109,9 @@ class Link(
     /** Another number after every reconnect, so a second channel can tell what happened to it. */
     @Volatile var session = 0
         private set
+    /** This laptop has a clipboard history to show. */
+    @Volatile var hist = false
+        private set
     @Volatile private var running = false
     @Volatile private var live: Live? = null
     private var loop: Thread? = null
@@ -245,7 +248,7 @@ class Link(
     private fun channel(r: Raw, to: Laptop): Pair<Channel, SessionKeys> {
         val keys = SessionKeys(Wire.unhex(to.key), r.clientNonce, r.hostNonce)
         val ch = Channel(r.socket, keys.c2s, keys.s2c)
-        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).toString().toByteArray())
+        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).put("hist", 1).toString().toByteArray())
         return ch to keys
     }
 
@@ -253,6 +256,7 @@ class Link(
         val (ch, keys) = channel(r, to)
         val w = JSONObject(String(ch.recv()))
         if (w.optString("t") != "welcome" || w.optString("h") != to.hostId) throw IOException("wrong host")
+        hist = w.optInt("hist") == 1
         val ips = LinkedHashSet<String>()
         if (r.ip != LOOPBACK) ips += r.ip
         w.optJSONArray("ips")?.let { a -> for (i in 0 until a.length()) ips += a.getString(i) }
