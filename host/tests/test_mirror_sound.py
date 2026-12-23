@@ -106,6 +106,42 @@ def test_stops_when_nobody_looks(srv, monkeypatch):
     home.close()
 
 
+def test_an_old_answer_is_not_the_answer_to_a_new_question(srv):
+    """"Ask again" after a no: any news before the phone answers would else show the old no again and switch the sound off."""
+    home, screen, page, _ = live(srv)
+    page.send(t="sound", v=True)
+    screen.expect({"t": "sound", "v": True})
+    screen.send(t="sound", s="denied")
+    assert until(lambda: srv.mirror.state()["sound"] == "denied")
+    page.send(t="sound", v=True)
+    screen.expect({"t": "sound", "v": True})
+    screen.send(t="geom", w=2400, h=1080)
+    assert until(lambda: srv.mirror.state()["w"] == 2400) and srv.mirror.state()["sound"] == "off"
+    page.close()
+    screen.close()
+    home.close()
+
+
+def test_the_picture_may_be_back_before_the_phone_itself(srv):
+    """After the laptop slept: the screen's own connection says whether there is sound, so nobody is told to update."""
+    home, screen, page, _ = live(srv)
+    for x in (page, screen, home):
+        x.close()
+    until(lambda: not srv.all_sessions())
+
+    class Back(Screen):
+        def send(self, **m):
+            super().send(**m, **({"sound": 1} if m["t"] == "hello" else {}))
+
+    back = Back(home, "", srv.port)
+    page = opened(srv, is_(srv, "live"), back)
+    assert srv.mirror.state()["sound"] == "off"
+    page.send(t="sound", v=True)
+    back.expect({"t": "sound", "v": True})
+    page.close()
+    back.close()
+
+
 @pytest.mark.parametrize("sound, says", [(None, "app"), (0, "old"), ([1], "app")])
 def test_a_phone_that_cannot_is_never_asked(srv, sound, says):
     home, screen, page, st = live(srv, sound)

@@ -667,7 +667,7 @@ class Server:
             elif kind == KIND_MIRROR:
                 ch.max_recv = wire.MAX_FRAME
                 ch.send(b'{"t":"welcome","mirror":1,"sound":1}')
-                self.mirror.serve(ch, device_id, model, addr)
+                self.mirror.serve(ch, device_id, model, addr, hello.get("sound"))
             else:
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME

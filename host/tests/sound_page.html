@@ -75,8 +75,24 @@ async function hours(name, src, ppm, h) {
   const s = P.stats(); show(name, !late.length && most < 200 && s.late <= stalls + 2 && sum / N < 90, { hours: h, stalls, late: s.late, cut: s.cut, mean: Math.round(sum / N), most, atEnd: s.ms });
 }
 
+/* the button and the card say what is so: locked, an older phone, the line gone, and no flash of "Click anywhere" on the way back */
+async function words() {
+  now.textContent = 'words'; const root = document.createElement('div'), sent = [], cards = []; document.body.append(root); root.hidden = true;
+  const S = PhoneSound.ui({ save() {}, send: m => sent.push(m.v), toast() {} }); root.innerHTML = S.bar + '<div class="msnd"></div>'; S.mount(root);
+  const q = s => root.querySelector(s), lit = () => q('.msound').classList.contains('on'), title = () => q('.msnd .v')?.textContent || '', no = [], is = (what, ok) => { if (!ok) no.push(what); };
+  const st = (sound, more) => S.state({ state: 'live', locked: false, sound, sound_set: { on: true, volume: 50, mute: false }, ...more });
+  new MutationObserver(() => cards.push(title())).observe(q('.msnd'), { childList: true, subtree: true });
+  st('off'); is('nothing before the line is there', !lit() && !title()); S.joined(); st('on'); await sleep(1200); is('on', lit() && title().startsWith('On,'));
+  cards.length = 0; S.seen(false); await sleep(1000); S.seen(true); await sleep(300); is('back without a flash', !cards.some(c => c.startsWith('Click')));
+  st('on', { locked: true }); is('locked: still on', lit()); S.click('turn'); is('locked: a click turns it off', !lit() && sent.at(-1) === false); S.click('turn'); st('on'); await sleep(300);
+  S.left(); is('the line is gone', !lit() && !title());
+  st('app'); S.joined(); is('an older phone is not on', !lit()); S.click('turn'); is('and says why', title().startsWith('Update'));
+  st('off'); is('another phone', !title().startsWith('Update')); S.left(); root.remove(); show('words', !no.length, { no });
+}
+
 async function all() {
   results.length = 0; t.innerHTML = ''; window.done = false; const pk = await tone(4), src = await (await fetch('../syncpad/webui/sound.js')).text(); let seed = 5; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  await words();
   await hours('five hours, phone 100 ppm fast', src, 100, 5); await hours('five hours, phone 100 ppm slow', src, -100, 5); await hours('two hours, 2000 ppm fast', src, 2000, 2);
   await play('even', pk, { seconds: 8, judge: r => r.late === 0 && r.holes === 0 && r.waiting[1] < 75 });
   await play('uneven by 60 ms', pk, { seconds: 10, plan: () => rnd() * 60, judge: r => r.late <= 2 && r.waiting[2] < 200 });

@@ -383,7 +383,9 @@ class Show:
     def ask_sound(self, on):
         with self.cv:
             was, self.sound_on = self.sound_on, on and self.hears
-            if not on:
+            if on:
+                self.sound = "off"                    # what the phone said before is no answer to this
+            else:
                 self.sounds.clear()
         if self.hears and (on or was):
             self.tell({"t": "sound", "v": on})
@@ -838,7 +840,7 @@ class Mirror:
     def _outcome(self, state, why, last):
         self.outcome, self.last, self.stale = (state, why), last, False
 
-    def serve(self, ch, device_id, name, addr):
+    def serve(self, ch, device_id, name, addr, sound=None):
         """The phone's screen channel, for as long as it lasts. Runs on the connection's own thread."""
         ch.sock.settimeout(10)
         m = json.loads(ch.recv())
@@ -850,7 +852,7 @@ class Mirror:
             mine = a and a.device_id == device_id and hmac.compare_digest(rid.encode("utf-8", "replace"), a.rid.encode())
             if not self.closed and self._known(device_id) and (mine or not rid):
                 s = self._control(device_id)
-                show = Show(ch, device_id, rid, name, addr, m, self._tell, bool(s and s.sound))
+                show = Show(ch, device_id, rid, name, addr, m, self._tell, sound == 1 or bool(s and s.sound))
                 self.live, self.asked, self.outcome = show, None, None
                 self._watch()
         if not show:                                # late, made up, or no longer wanted
