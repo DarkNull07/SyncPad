@@ -156,7 +156,8 @@ class App:
         threading.Thread(target=helper_check, daemon=True).start()
         if autostart_enabled():
             set_autostart(True)              # follows the app if it moved or was updated
-        self.updater = Updater(__version__, lambda: self.q.put("refresh"), lambda: self.config.settings.get("updates", True)).start()
+        self.updater = Updater(__version__, lambda: self.q.put("refresh"), lambda: self.config.settings.get("updates", True),
+                               lambda: self.q.put("update")).start()
         self.root = r = tk.Tk()
         r.withdraw()
         self.k = r.winfo_fpixels("1i") / 96
@@ -532,7 +533,7 @@ class App:
         self.text(p, f"SyncPad {__version__}", size=11).place(x=self.s(4), y=self.s(284))
         self.ver_line = self.text(p, "", size=9, color=DIM)
         self.ver_line.place(x=self.s(4), y=self.s(308), width=self.s(w - 130))
-        self.ver_btn = self.button(p, "Check now", self._version_click, 116, h=36)
+        self.ver_btn = self.button(p, "Check now", self._version_button, 116, h=36)
         self.ver_btn.place(x=self.s(w - 116), y=self.s(286))
         # Internet speed: one line, with its result beside it.
         self.text(p, "Internet speed", size=11).place(x=self.s(4), y=self.s(340))
@@ -660,6 +661,8 @@ class App:
                 m = self.q.get_nowait()
                 if m == "refresh":
                     self.refresh()
+                elif m == "update":
+                    self._show_version()
                 elif m == "speed":
                     try:
                         self.speed_line.config(text=self._speed_text())
@@ -789,6 +792,12 @@ class App:
             self.event.config(text="", cursor="arrow")
             self._event_action = None
 
+    def _version_button(self):
+        if self.ver_btn.cget("text") == "Cancel":
+            self.updater.cancel()
+        else:
+            self._version_click()
+
     def _version_click(self):
         u = self.updater
         if u.state == "ready":
@@ -801,13 +810,13 @@ class App:
     def _show_version(self):
         """Keeps the version line and its button in step with the updater."""
         u = self.updater
-        text = u.describe()
+        text = u.brief()
         news = u.state in ("available", "ready")
         try:
             self.ver.config(text=f"SyncPad {__version__}  ·  {text}", fg=ACCENT if news else DIM)
             self.ver_line.config(text=text, fg=ACCENT if news else DIM)
-            label = {"ready": "Update now", "available": "Get it", "checking": "Checking", "downloading": "Downloading"}.get(u.state, "Check now")
-            self.ver_btn.enable(u.state not in ("checking", "downloading"), label)
+            if (u.state != "checking", u.button()) != (self.ver_btn.enabled, self.ver_btn.cget("text")):      # not every second: it would lose its hover
+                self.ver_btn.enable(u.state != "checking", u.button())
         except tk.TclError:
             pass
 
