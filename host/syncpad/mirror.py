@@ -5,11 +5,13 @@ it hands each picture to the SyncPad window through a WebSocket on loopback, whe
 draws it, and carries acknowledgements, touches and typing back. When the page falls behind, pictures are
 dropped up to the next key picture and never queued, so what shows is always recent.
 
-Nothing that is typed, no picture and no sound is ever written to a log or a file.
+Nothing that is typed, no picture and no sound is ever written to a log or a file, except the picture the person
+takes with the camera button (Mirror.keep_picture).
 """
 import base64
 import hashlib
 import hmac
+import io
 import json
 import math
 import secrets
@@ -29,6 +31,7 @@ WHYS = ("user", "locked", "replaced", "error")
 SOUNDS = ("off", "ask", "denied", "partial", "on", "old", "error")     # what the phone says about its sound
 DOWN, MOVE, UP, CANCEL = range(4)
 CABLE_FIRST = "Connect the phone with a cable first"
+PICTURE_MOST = 48 * 1024 * 1024      # bytes of one picture taken here, as PNG
 BAD = (ValueError, TypeError, KeyError, AttributeError, OverflowError, struct.error, RecursionError)
 
 
@@ -630,6 +633,7 @@ class Mirror:
         self.starter = None
         self.lock = threading.RLock()
         self.emit_lock = threading.Lock()           # taken before `lock`, never while holding it
+        self.picture_path = ""                      # the last one taken here
         self.live = self.asked = None
         self.outcome = None                         # (state, why) of the last session, until the next
         self.stale = False                          # the phone went away since that outcome
@@ -646,7 +650,7 @@ class Mirror:
     def _phones(self):
         c = self.server.config
         with c.lock:
-            return [dict(v) for v in c.devices.values() if v.get("kind") != "host"]
+            return [{**v, "id": k.hex()} for k, v in c.devices.items() if v.get("kind") != "host"]
 
     def _known(self, device_id):
         c = self.server.config
@@ -656,17 +660,17 @@ class Mirror:
         with self.lock:
             live, asked = self.live, self.asked
             out = {"state": "none", "name": "", "via": "", "why": "", "w": 0, "h": 0, "control": "none", "locked": False, "ws": None,
-                   "sound": "off", "sound_set": self.sound_set()}
+                   "sound": "off", "sound_set": self.sound_set(), "id": "", "tips": self.server.config.settings.get("mirror_tips") is not True}
             if live:
                 s = self._control(live.device_id)
                 out["sound"] = live.sound if live.hears else "old" if s and s.sound == 0 else "app"
-                out.update(state="live", name=live.name, via=self._via(live.addr, s), w=live.w, h=live.h, control=live.control, locked=live.locked,
+                out.update(state="live", id=live.device_id.hex(), name=live.name, via=self._via(live.addr, s), w=live.w, h=live.h, control=live.control, locked=live.locked,
                            ws={"port": live.door.port, "key": live.door.key})
                 return out
             s = self._control(asked.device_id if asked else None)
             why = self.outcome[1] if self.outcome else ""
             if s:
-                out.update(state="ready" if s.mirror else "old", name=s.model, via=s.via)
+                out.update(state="ready" if s.mirror else "old", id=s.device_id.hex(), name=s.model, via=s.via)
                 if asked:
                     out["state"] = "asking"
                 elif self.outcome and s.mirror and not self.stale:
@@ -675,7 +679,7 @@ class Mirror:
             phones = self._phones()
             if phones:
                 last = max(phones, key=lambda v: v.get("seen") or 0)
-                out.update(state="asking" if asked else "away", name=str(last["name"]), why="" if asked else why)
+                out.update(state="asking" if asked else "away", id=last["id"], name=str(last["name"]), why="" if asked else why)
             return out
 
     def sound_set(self):
@@ -683,6 +687,15 @@ class Mirror:
         s = self.server.config.settings
         v = s.get("sound_volume")
         return {"on": s.get("sound_on") is True, "volume": v if type(v) is int and 0 <= v <= 100 else 100, "mute": s.get("sound_mute") is True}
+
+    def tips_seen(self):
+        """The three hints on how to use the phone from here are shown once."""
+        c = self.server.config
+        with c.lock:
+            if c.settings.get("mirror_tips") is True:
+                return
+            c.settings["mirror_tips"] = True
+        c.save()
 
     def set_sound(self, m):
         c, new = self.server.config, {}
@@ -699,6 +712,40 @@ class Mirror:
                 return
             c.settings.update(new)
         c.save()
+
+    def keep_picture(self, data):
+        """The picture the page took of the phone (PNG, base64): saved where files from the phone go, and copied.
+        {"name", "copied"}, or None when it is no picture or could not be saved."""
+        from PIL import Image
+
+        from . import winclip
+        try:
+            if not isinstance(data, str) or len(data) > PICTURE_MOST * 4 // 3 + 4:
+                return None
+            png = base64.b64decode(data, validate=True)
+            im = Image.open(io.BytesIO(png), formats=("PNG",))
+            if not 0 < im.width * im.height <= 50_000_000:
+                return None
+            im.load()                                   # whole, so that nothing broken is saved
+            folder, name = self.server.save_dir(), time.strftime("Phone screen %Y-%m-%d %H.%M.%S")
+            for i in range(1, 100):
+                path = folder / f"{name}{f' ({i})' if i > 1 else ''}.png"
+                try:
+                    with open(path, "xb") as f:
+                        f.write(png)
+                    break
+                except FileExistsError:
+                    continue
+            else:
+                return None
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+            return None
+        self.picture_path = str(path)
+        try:
+            copied = bool(winclip.set_picture(png))
+        except (OSError, ValueError, MemoryError):
+            copied = False
+        return {"name": path.name, "copied": copied}
 
     @staticmethod
     def _via(addr, session):

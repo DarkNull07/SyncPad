@@ -22,9 +22,17 @@ def test_frozen_looks_inside_the_bundle(monkeypatch, tmp_path):
 
 
 def test_page_uses_no_network():
-    for name in ("index.html", "app.css", "app.js", "desk.css", "desk.js", "hub.css", "hub.js"):
+    for name in ("index.html", "app.css", "app.js", "desk.css", "desk.js", "hub.css", "hub.js", "mirror.css", "mirror.js", "sound.js", "phones2.css", "phones2.js"):
         text = (webapp.WEBUI / name).read_text("utf-8")
         assert "http://" not in text and "https://" not in text, name
+
+
+def test_the_phone_screen_page_asks_only_for_what_there_is():
+    import re
+    text = "".join((webapp.WEBUI / n).read_text("utf-8") for n in ("mirror.js", "sound.js"))
+    asked = set(re.findall(r"(?:H\.api|call)\('(\w+)'", text))
+    assert {"mirror_start", "mirror_picture", "mirror_picture_open", "mirror_tips_seen", "choose_files", "open_folder"} <= asked
+    assert not [n for n in asked if not callable(getattr(webapp.Api, n, None))]
 
 
 def test_fake_pairing_gives_dashes_then_the_code():

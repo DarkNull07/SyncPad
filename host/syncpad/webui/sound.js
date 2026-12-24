@@ -1,5 +1,5 @@
 /* SyncPad window · the phone's sound on the "Phone screen" page. mirror.js hands over the packets and the places on the page.
-   PhoneSound.player() decodes and plays; PhoneSound.ui() is the speaker button, the volume and the card.
+   PhoneSound.player() decodes and plays; PhoneSound.ui() is the speaker button, its volume, and the words for when something needs the person.
    Played with AudioBufferSourceNodes placed one after the other, not with an AudioWorklet: from file:// the page may load no
    worklet module, and since every packet passes through this thread anyway a worklet would not bridge a longer hiccup. */
 'use strict';
@@ -133,27 +133,24 @@ window.PhoneSound = (() => {
     return { start, stop, rest, set, push, stats, state, playing: () => performance.now() - heardAt < 700, tap: () => ({ ctx, node: edge }) };
   }
 
-  /* ================================================================ the button, the volume and the card */
+  /* ================================================================ the button, the volume and the words */
   const WAVES = '<path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>', NONE = '<path d="M16 9.5l5 5M21 9.5l-5 5"/>';
   const icon = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.5 5L7 9H3.5v6H7l4.5 4z"/>${on ? WAVES : NONE}</svg>`;
-  const WHY = 'Android calls this the microphone. SyncPad uses it only for the sound apps play, never the microphone.';
   const SAY = {
     app: ['Update SyncPad on the phone', 'There: More, Settings, Check now.'],
     old: ['Not with this phone', 'Sound needs Android 10 or newer.'],
     none: ['No sound on this laptop', 'Update Microsoft Edge WebView2, then open SyncPad again.'],
-    ask: ['Look at the phone', `Open SyncPad there and tap <b>Allow</b>. ${WHY}`],
-    denied: ['Not allowed on the phone', 'There: More, Share screen, turn on <b>Play this phone’s sound on my laptop</b>.', 'Ask again'],
-    partial: ['Share the whole screen', 'Only one app is shared, so sound stays on the phone. Press Stop, start again and choose <b>Entire screen</b>.'],
+    ask: ['Look at the phone', 'Tap <b>Allow</b> there. Android calls this the microphone; SyncPad takes only what apps play.'],
+    denied: ['The phone said no to sound', 'Or allow it there: More, Share screen, <b>Play this phone’s sound on my laptop</b>.', 'Ask again'],
+    partial: ['Share the whole screen', 'For sound, press Stop, start again and choose <b>Entire screen</b>.'],
     error: ['The sound stopped', 'The phone could not go on sending it.', 'Try again'],
     broken: ['The sound stopped', 'This laptop could not play it.', 'Try again'],
     deaf: ['No sound from this laptop', 'Windows found no speaker or headphones that work.', 'Try again'],
     blocked: ['Click anywhere to hear it', 'Sound starts with your first click.'],
-    wait: ['Starting', ''],
   };
-  const SILENT = 'Calls and some music and video apps do not allow this and stay silent. Hear it twice? Turn the phone’s volume down.';
 
-  /* save(choice) remembers it on the laptop, send(message) goes to the phone, toast(text) */
-  function ui({ save, send, toast }) {
+  /* save(choice) remembers it on the laptop, send(message) goes to the phone, changed() when say() may say something else */
+  function ui({ save, send, changed = () => {} }) {
     const P = player(() => paint());
     const can = typeof AudioDecoder !== 'undefined' && typeof AudioContext !== 'undefined';
     let set = null, phone = 'off', live = false, joined = false, shown = true, note = '', el = null, wasPlaying = false;
@@ -167,12 +164,12 @@ window.PhoneSound = (() => {
     function turn(want) {
       if (!set) return;
       note = want ? phone === 'app' || phone === 'old' ? phone : can ? '' : 'none' : '';
-      if (note) { paint(); toast(SAY[note][0]); return; }
+      if (note) { paint(); return; }
       keep({ on: want });
       if (want) ask(); else { if (joined) send({ t: 'sound', v: false }); P.stop(); }
       paint();
     }
-    /* what there is to say: a key of SAY, 'on', or nothing */
+    /* how it stands: a key of SAY, 'wait', 'on', or nothing */
     function status() {
       if (!live || !joined) return '';
       if (note) return note;
@@ -181,29 +178,25 @@ window.PhoneSound = (() => {
       if (phone !== 'on') return SAY[phone] ? phone : 'wait';
       const s = P.state(); return s === 'blocked' || s === 'broken' || s === 'deaf' ? s : 'on';
     }
-    function card() {
-      const s = status(); if (!s) return '';
-      const [title, text, button] = s === 'on' ? [set.mute ? 'Muted' : wasPlaying ? 'Playing here' : 'On, nothing is playing', SILENT] : SAY[s];
-      return `<div class="card"><div class="k">Sound</div><div class="v sm">${title}</div>${text ? `<div class="m">${text}</div>` : ''}${button ? `<button class="btn sm primary" data-sound="again">${button}</button>` : ''}</div>`;
-    }
+    /* words for the page's one line, or nothing: while it plays or starts, the button says enough */
+    function say() { const s = status(); return SAY[s] ? { key: s, ic: 'sound', title: SAY[s][0], text: SAY[s][1], button: SAY[s][2] } : null; }
     function paint() {
       if (!el) return;
-      const c = card(), lit = up(), b = el.button, label = lit ? 'Turn the phone’s sound off here' : 'Hear the phone’s sound here';
-      if (el.card._html !== c) { el.card._html = c; el.card.innerHTML = c; }
-      el.card.classList.toggle('first', !!c && status() !== 'on');          // something to do: above the rest
-      b.classList.toggle('on', lit); b.setAttribute('aria-pressed', lit); b.title = label; b.setAttribute('aria-label', label);
-      const i = icon(lit); if (b._html !== i) { b._html = i; b.innerHTML = i; }
+      const lit = up(), b = el.button, label = lit ? 'Turn the phone’s sound off here' : 'Hear the phone’s sound here';
+      b.classList.toggle('on', lit); b.classList.toggle('wait', lit && status() !== 'on'); b.setAttribute('aria-pressed', lit); b.setAttribute('aria-label', label); b.dataset.tip = lit ? '' : label;
+      const i = icon(lit && !(set && set.mute)); if (b._html !== i) { b._html = i; b.innerHTML = i; }
       el.vol.classList.toggle('open', lit); el.vol.inert = !lit;
       if (set) { el.range.value = set.volume; el.range.style.setProperty('--v', set.volume + '%'); el.vol.classList.toggle('muted', set.mute);
         el.mute.textContent = set.mute ? 'Unmute' : 'Mute'; el.mute.setAttribute('aria-pressed', set.mute); }
+      changed();
     }
     const wake = () => { if (on() && live && shown && (P.state() === 'blocked' || P.state() === 'waking')) P.start(); };
     addEventListener('pointerdown', wake, true); addEventListener('pointerup', wake, true);       // a finger counts only once it is lifted
     addEventListener('keydown', wake, true);
 
-    const bar = '<button class="mbtn msound" data-sound="turn"></button><div class="mvol"><input type="range" min="0" max="100" step="1" aria-label="Volume of the phone’s sound"><button class="mmute" data-sound="mute"></button></div>';
+    const bar = '<span class="msndbox"><button class="mbtn msound" data-sound="turn"></button><div class="mvol"><input type="range" min="0" max="100" step="1" aria-label="Volume of the phone’s sound"><button class="mmute" data-sound="mute"></button></div></span>';
     function mount(root) {
-      const q = s => root.querySelector(s); el = { button: q('.msound'), vol: q('.mvol'), range: q('.mvol input'), mute: q('.mmute'), card: q('.msnd') };
+      const q = s => root.querySelector(s); el = { button: q('.msound'), vol: q('.mvol'), range: q('.mvol input'), mute: q('.mmute') };
       el.range.addEventListener('input', () => { if (!set) return; set.volume = +el.range.value; set.mute = false; level(); paint(); });
       el.range.addEventListener('change', () => { if (set) save({ volume: set.volume, mute: set.mute }); });
       el.range.addEventListener('pointerup', () => setTimeout(() => el && el.range.blur(), 0));       // the keys go back to the phone
@@ -214,7 +207,7 @@ window.PhoneSound = (() => {
       else if (what === 'again') { P.stop(); turn(true); } else turn(!up());
     }
     return {
-      bar, mount, unmount() { el = null; }, click,
+      bar, say, mount, unmount() { el = null; }, click,
       state(d) {
         if (d.sound_set && !set) set = { ...d.sound_set };
         const was = live; live = d.state === 'live' && !d.locked;
