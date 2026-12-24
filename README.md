@@ -163,7 +163,9 @@ there first, or Windows will not notice that it is now a mouse.
 ## Security
 
 Every phone has its own 256-bit key, exchanged through the pairing code. All traffic, including
-keystrokes, is AES-256-GCM encrypted and authenticated with fresh keys per connection. A pairing code
+keystrokes, is AES-256-GCM encrypted and authenticated with fresh keys per connection. Direct phone to phone
+and Send with a code are encrypted end to end by [iroh](https://www.iroh.computer) instead. Whoever made a code
+sees the name of the device that looks at it. A pairing code
 works for one phone and expires after 10 minutes. Laptop-side keys are protected with Windows DPAPI.
 There is no forward secrecy: someone who records traffic and later steals the key could read it.
 A paired phone has full control of the laptop, so press *Forget* if you lose it.

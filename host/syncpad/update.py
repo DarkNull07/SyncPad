@@ -418,7 +418,12 @@ class Updater:
             old = exe.with_suffix(".old.exe")
             old.unlink(missing_ok=True)
             exe.rename(old)                      # Windows lets a running exe be renamed, not replaced
-            shutil.move(str(self._staged), exe)
+            try:
+                shutil.move(str(self._staged), exe)
+            except OSError:                      # never leave it without its program
+                exe.unlink(missing_ok=True)
+                old.rename(exe)
+                raise
             subprocess.Popen([str(exe), "--after-update"], close_fds=True)
             return True
         here = exe.parent

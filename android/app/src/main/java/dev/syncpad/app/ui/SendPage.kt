@@ -82,6 +82,7 @@ fun SendPage(shell: Shell) = Page("Send with a code", "Any size, to anyone with 
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { s.files(it) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { s.files(it) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { s.folder(it) }
+    if (s.linked.isNotEmpty()) Linked(s)
     s.views.filter { it.live }.forEach { v -> key(v.id) { if (v.out) Sending(shell, s, v) else Getting(shell, s, v) } }
     if (s.preparing) Body("Getting it ready…")
     Section("Send")
@@ -99,6 +100,17 @@ fun SendPage(shell: Shell) = Page("Send with a code", "Any size, to anyone with 
             trailing = { Small("Remove") { s.stop(v.id) } }) } }
     }
     Body("Keep SyncPad running on both devices until it is done.", modifier = Modifier.padding(horizontal = 4.dp))
+}
+
+/** A link was opened: ask first. */
+@Composable
+private fun Linked(s: SendHub) = Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Text("Files for you", color = Ink, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.4).sp)
+    Body("Code ${SendCode.pretty(s.linked)}. See what it is first. The sender sees this phone's name, and nothing is saved yet.")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Action("No", Modifier.weight(1f)) { s.linked = "" }
+        Action("Look", Modifier.weight(1f), primary = true) { val c = s.linked; s.linked = ""; s.get(c) }
+    }
 }
 
 @Composable

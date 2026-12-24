@@ -241,10 +241,10 @@ def test_waiting_file_can_be_withdrawn(srv, tmp_path):
     assert not srv.offers and not srv.transfers
 
 
-@pytest.mark.parametrize("n", ["../x", "C:\\y", "con.txt", "a\0b", "", "...", "x:stream"])
+@pytest.mark.parametrize("n", ["../x", "C:\\y", "con.txt", "a\0b", "", "...", "x:stream", "a" * 149 + ". b"])
 def test_safe_name(n):
     s = safe_name(n)
-    assert s and not set(s) & set("/\\:\0") and s.split(".")[0].lower() != "con"
+    assert s and s == s.strip(" .") and not set(s) & set("/\\:\0") and s.split(".")[0].lower() != "con"
 
 
 def test_screen_frame(srv):

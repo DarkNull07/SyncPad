@@ -296,3 +296,14 @@ def test_only_cancel_cancels():
     label["text"] = "Cancel"
     ui.App._version_button(old)
     assert did == ["click", "cancel"]
+
+
+def test_an_update_that_cannot_be_put_in_place_leaves_the_program(tmp_path, monkeypatch):
+    exe = tmp_path / "SyncPad.exe"
+    exe.write_bytes(b"running")
+    monkeypatch.setattr(update.sys, "executable", str(exe))
+    u = update.Updater("0.1.0")
+    u.kind, u.state, u.latest, u._staged = "file", "ready", "0.2.0", tmp_path / "gone.exe"
+    with pytest.raises(OSError):
+        u.apply()
+    assert exe.read_bytes() == b"running" and not (tmp_path / "SyncPad.old.exe").exists()

@@ -46,7 +46,7 @@ class Transfer:
 
 def safe_name(name: str) -> str:
     name = str(name).replace("\\", "/").split("/")[-1]
-    name = "".join(c for c in name if c >= " " and c not in '<>:"|?*').strip(" .")[:150]
+    name = "".join(c for c in name if c >= " " and c not in '<>:"|?*').strip(" .")[:150].strip(" .")
     if not name or name.split(".")[0].lower() in RESERVED:
         name = "file_" + name
     return name

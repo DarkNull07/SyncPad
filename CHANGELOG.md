@@ -15,7 +15,7 @@
 
 ## 0.11.0, 23 December 2026
 
-- Through the internet, View and control answers much faster when the two networks allow no direct path: about 0.13 seconds instead of 0.75 in our test. SyncPad now picks the nearest relay itself, it used to end up on one in the USA
+- Through the internet, View and control answers much faster when the two networks allow no direct path: about 0.13 seconds instead of 0.75 in our test. SyncPad now picks the nearest relay itself, it used to end up on one far away
 - Pictures no longer pile up on a slow relay: SyncPad sends only what the relay passes, so what you see is what is there now
 - Fixed: while files or pictures filled the relay, the other laptop could stay on Looking for it
 - Files and clipboard on a relay give way to the pointer and keys

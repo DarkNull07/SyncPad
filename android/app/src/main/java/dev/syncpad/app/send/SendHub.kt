@@ -64,7 +64,16 @@ class SendHub(private val ctx: Context, private val hub: Hub, node: IrohNode?, r
     fun files(uris: List<Uri>) { if (uris.isNotEmpty()) offer { Picked.files(ctx, uris).let { (l, no) -> if (no > 0 && l.isNotEmpty()) main.post { hub.notice = "$no could not be read" }; l to null } } }
     fun folder(tree: Uri?) { if (tree != null) offer { Picked.folder(ctx, tree) } }
 
-    /** Typed, scanned or from a link. Nothing is fetched before the person says so on the page. */
+    /** The code of a link somebody or some app opened. The page asks before anything goes out, since finding the sender tells them this phone's name. */
+    var linked by mutableStateOf("")
+    fun link(text: String): Boolean {
+        val code = SendCode.read(text)
+        if (code.isEmpty()) return false
+        linked = code; wanted = true
+        return true
+    }
+
+    /** Typed or scanned, or yes to a link. Nothing is fetched before the person says so on the page. */
     fun get(text: String): Boolean {
         if (SendCode.read(text).isEmpty()) return false
         wanted = true

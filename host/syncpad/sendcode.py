@@ -434,7 +434,7 @@ class Fetch:
         except Over as e:
             self.why = str(e)
             self.state = "paused" if self.why == "gone" and self.yes.is_set() else "failed"
-            if self.state == "failed":
+            if self.state == "failed" and self.why != "save":      # what has arrived stays for another try
                 await self._clear()
         except asyncio.CancelledError:
             pass
@@ -644,7 +644,14 @@ class Fetch:
     def _finish(self):
         folder, tops = self.stage.parent, []
         for p in sorted((self.stage / "tree").iterdir()):
-            tops.append(Server._place(p, folder, p.name))
+            for left in range(12, -1, -1):           # a virus scanner may still have one of the files open
+                try:
+                    tops.append(Server._place(p, folder, p.name))
+                    break
+                except PermissionError:
+                    if not left:
+                        raise
+                    time.sleep(0.5)
         self.path = tops[0] if len(tops) == 1 else folder
         shutil.rmtree(long(self.stage), ignore_errors=True)
 

@@ -90,7 +90,14 @@ class SendUiTest {
     @Test fun aLinkOpensThePageAndStartsNothing() {
         val a = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse("syncpad://get/ABCDE-FGHJK"))).setup()
         idle()
-        assertNull(hub.pendingPair); assertTrue(hub.codes.views.none { it.state == CodeState.ACTIVE })
+        assertNull(hub.pendingPair); assertTrue("nobody is asked for yet", hub.codes.views.isEmpty()); assertEquals("ABCDEFGHJK", hub.codes.linked)
         a.pause().stop().destroy()
+    }
+
+    @Test fun aLinkIsAskedAbout() {
+        hub.codes.link("syncpad://get/ABCDE-FGHJK")
+        rule.setContent { Root(shell, Tab.MORE, "send") }; shot("linked")
+        rule.onNodeWithText("Files for you").assertExists(); rule.onNodeWithText("No").performClick(); idle()
+        rule.onNodeWithText("Files for you").assertDoesNotExist(); assertTrue(hub.codes.views.isEmpty()); assertEquals("", hub.codes.linked)
     }
 }

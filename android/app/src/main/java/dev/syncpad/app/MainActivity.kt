@@ -88,7 +88,7 @@ class MainActivity : FragmentActivity(), Shell {
     private fun incoming(i: Intent) {
         when (i.action) {
             // Any app can open this link, so it only ever asks.
-            Intent.ACTION_VIEW -> i.dataString?.let { s -> if (hub.codes.get(s)) return; (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
+            Intent.ACTION_VIEW -> i.dataString?.let { s -> if (hub.codes.link(s)) return; (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
             Phones.OPEN -> { hub.phones.byShareId(i.getStringExtra(Phones.PHONE))?.let { hub.phones.picked = it.id }; hub.phones.wanted = true }
             Intent.ACTION_SEND -> if (forPhone(i)) toPhone(i) else {
                 val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
