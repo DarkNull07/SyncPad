@@ -1,11 +1,6 @@
 package dev.syncpad.app.net
 
 import computer.iroh.Connection
-import computer.iroh.Endpoint
-import computer.iroh.EndpointAddr
-import computer.iroh.EndpointId
-import computer.iroh.EndpointOptions
-import computer.iroh.presetN0
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,33 +31,28 @@ import kotlin.concurrent.thread
  *
  * Pure JVM, so the tests run it against the real laptop app.
  */
-class IrohTunnel(private val secret: () -> ByteArray) : Link.Tunnel {
+class IrohTunnel(private val node: IrohNode) : Link.Tunnel {
+    /** With an endpoint of its own. */
+    constructor(secret: () -> ByteArray) : this(IrohNode(secret)) { own = true }
+
+    private var own = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
-    @Volatile private var endpoint: Endpoint? = null
     @Volatile private var conn: Connection? = null
     @Volatile private var peer = ""
     @Volatile private var udpBack: SocketAddress? = null
     private var tcp: ServerSocket? = null
     private var udp: DatagramSocket? = null
 
-    @Volatile override var id = ""
-        private set
+    override val id get() = node.id
     @Volatile var onId: (String) -> Unit = {}
     /** Why the endpoint could not start, for the status line. */
-    @Volatile var error = ""
-        private set
+    val error get() = node.error
+
+    init { node.onId += { onId(it) } }
 
     /** Binds this phone's endpoint, so its id is known before the laptop is ever away. */
-    fun start() {
-        scope.launch { runCatching { bound() }.onFailure { error = it.toString() } }
-    }
-
-    private suspend fun bound(): Endpoint = endpoint ?: Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = secret(), alpns = listOf(ALPN))).also {
-        endpoint = it
-        id = it.id().toString()
-        onId(id)
-    }
+    fun start() = node.start()
 
     override fun open(laptop: String, timeoutMs: Long): Int? = runBlocking {
         withTimeoutOrNull(timeoutMs) { runCatching { connect(laptop) }.getOrNull() }
@@ -70,10 +60,9 @@ class IrohTunnel(private val secret: () -> ByteArray) : Link.Tunnel {
 
     private suspend fun connect(laptop: String): Int = lock.withLock {
         val now = conn
-        if (now != null && peer == laptop && now.closeReason() == null) return listen()
+        if (now != null && peer == laptop && runCatching { now.closeReason() == null }.getOrDefault(false)) return listen()
         drop()
-        val e = bound()
-        val c = e.connect(EndpointAddr(EndpointId.fromString(laptop), null, emptyList()), ALPN)
+        val c = node.connect(laptop, null, emptyList(), ALPN)
         conn = c
         peer = laptop
         val port = listen()
@@ -90,14 +79,12 @@ class IrohTunnel(private val secret: () -> ByteArray) : Link.Tunnel {
         drop()
         runCatching { tcp?.close() }
         runCatching { udp?.close() }
-        val e = endpoint
-        endpoint = null
-        if (e != null) runBlocking { withTimeoutOrNull(2000) { runCatching { e.shutdown() } } }
+        if (own) node.shutdown()
         scope.cancel()
     }
 
     private fun drop() {
-        conn?.let { runCatching { it.close(0, ByteArray(0)) } }
+        conn?.let { runCatching { it.close(0, ByteArray(0)) }; it.destroy() }
         conn = null
     }
 
@@ -186,7 +173,7 @@ class IrohTunnel(private val secret: () -> ByteArray) : Link.Tunnel {
     }
 
     companion object {
-        val ALPN = "syncpad/1".toByteArray()
+        const val ALPN = "syncpad/1"
         /** Control, screen, file, this phone's screen: higher is sent first. */
         private val PRIORITY = mapOf(1 to 10, 2 to 0, 3 to -10, 6 to 0)
         /** Link sees the laptop here. Not 127.0.0.1, which is the USB cable's. */

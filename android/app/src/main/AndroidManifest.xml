@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -24,9 +25,22 @@
     <!-- Updating itself from its GitHub release (see SelfUpdate.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- A direct radio link to another phone when there is no network (peer/WifiDirect.kt). Before Android 13, finding nearby phones counts as location; SyncPad never asks where it is. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" tools:targetApi="31" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32" />
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- The optional add-on "SyncPad Control": finding it, and passing it taps (control/AddonControl.kt). -->
     <uses-permission android:name="dev.syncpad.control.permission.DRIVE" />
     <queries><package android:name="dev.syncpad.control" /></queries>
+    <!-- Phones paired directly: reachable while SyncPad is closed, if the person switches that on, and going on with a transfer after leaving (peer/PeerService.kt).
+         Android wants CHANGE_NETWORK_STATE for a service of that type; nothing is changed. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
@@ -54,6 +68,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:host="pair" android:scheme="syncpad" />
+                <data android:host="phone" android:scheme="syncpad" />
             </intent-filter>
             <intent-filter android:label="Send to laptop">
                 <action android:name="android.intent.action.SEND" />
@@ -61,6 +76,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- A second entry in the share sheet; MainActivity sees which one was tapped. -->
         <activity-alias
@@ -83,6 +99,20 @@
             android:name=".mirror.MirrorService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
+        <service
+            android:name=".peer.PeerService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <!-- Switched on together with "Stay reachable" only. -->
+        <receiver
+            android:name=".peer.PeerBoot"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- The helper started over the cable hands itself in here (ShellControl.kt). Only Android's shell user may. -->
         <provider
             android:name=".control.ShellDoor"

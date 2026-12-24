@@ -43,15 +43,16 @@ class UiTest {
             override fun allowFiles() {}
         }
         rule.mainClock.autoAdvance = true
+        hub.theme = 2
         rule.setContent { Root(shell, tab, sub) }
         rule.waitForIdle()
         then()
         rule.waitForIdle()
-        val v = rule.activity.window.decorView
-        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
-        val f = File(System.getProperty("syncpad.shots")!!, "$name.png").apply { parentFile!!.mkdirs() }
-        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        for (light in listOf(false, true)) {
+            rule.runOnUiThread { hub.theme = if (light) 1 else 2 }           // while it is open: everything has to follow
+            rule.waitForIdle()
+            save(if (light) "light/$name" else name)
+        }
         hub.link.stop()
     }
 
@@ -293,7 +294,7 @@ class UiTest {
         val v = rule.activity.window.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
-        File(System.getProperty("syncpad.shots")!!, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(System.getProperty("syncpad.shots")!!, "$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test fun modeSheet() = shot("mode_sheet", Tab.PAD) {

@@ -242,11 +242,11 @@
         <text class="w-lb" x="72" y="205">One phone</text><text class="w-lb" x="240" y="180">Laptop</text><text class="w-lb" x="408" y="205">The other</text>
       </svg>
       <h3>Phone to phone</h3>
-      <p>Pair both phones with the laptop, and that is all the setup. Then choose Send to another phone in any app's share menu, or pick the files in the SyncPad window. The laptop has to be on.</p>
+      <p>One phone shows a code, the other scans it. From then on photos, files and copied text go straight between them, with no laptop in the middle. They can also send through a laptop both are paired with, and do so by themselves when they cannot reach each other.</p>
     </article>
   </div>
   <dl class="rows">
-    <div><dt>The other phone is asked first</dt><dd>Nothing is saved there until someone accepts, unless that phone chose to always accept from yours. If SyncPad is closed on it, the question waits for up to a day. The laptop holds a file only until it has been passed on.</dd></div>
+    <div><dt>The other phone is asked first</dt><dd>Nothing is saved there until someone accepts, unless that phone chose to always accept from yours. If SyncPad is closed on it, the question waits for up to a day. A transfer that is cut off goes on where it stopped.</dd></div>
     <div><dt>What you copy on the phone</dt><dd>It joins the list when you press Send to laptop, or every time you open SyncPad if you turn on Sync automatically. Android lets no app read the clipboard in the background.</dd></div>
     <div><dt>You decide what is remembered</dt><dd>Only pinned entries stay when SyncPad closes, unless you choose to keep the whole list. <a href="#kept">What is saved, and what never is</a>.</dd></div>
   </dl>
@@ -345,7 +345,8 @@
   <details><summary>Should I control the phone over the cable or with the add-on?</summary><p>The cable way feels best and puts nothing extra on the phone, but wants USB debugging and the cable again after every restart of the phone. The add-on never needs a cable, but it is an accessibility service, which Android guards with a few extra steps. Either one is enough.</p></details>
   <details><summary>Can I have the old laptop window back?</summary><p>Yes: in Settings, turn off &ldquo;Use the new window&rdquo;. The new one is drawn by WebView2, which is part of Windows 11. It resizes, snaps, keeps its size, and <kbd>Ctrl</kbd> <kbd>K</kbd> finds any page or setting. If WebView2 is missing, the old window opens by itself.</p></details>
   <details><summary>Does clipboard history keep my passwords?</summary><p>Not those that a password manager marks as secret. A password you copy from a note or a chat looks like any other text, so it is kept like one: delete that entry, or turn the history off under Clipboard history, Options. Turning it off deletes everything in it.</p></details>
-  <details><summary>How do I send something from one phone to another?</summary><p>Pair both with the same laptop, each with its own code. On the phone, share a file and choose Send to another phone, or open More in SyncPad. On the laptop, open More, Phone to phone; that way needs Phone files turned on, on the phone that sends. The other phone asks, and what it accepts is saved in Downloads/SyncPad.</p></details>
+  <details><summary>How do I send something from one phone to another?</summary><p>On both phones, open More, Phones in SyncPad. One shows its code, the other scans it. Then pick photos or files there, or share from any app and choose SyncPad. No laptop is needed, and the same Wi-Fi is fastest. Without any network, tap &ldquo;No Wi-Fi? Connect the phones directly&rdquo; on both. The other phone asks, and what it accepts is saved in Downloads/SyncPad.</p></details>
+  <details><summary>Why does the phone app ask for nearby devices, or location?</summary><p>Only when you connect two phones without Wi-Fi. Android calls finding a nearby phone &ldquo;nearby devices&rdquo;, and before Android 13 &ldquo;location&rdquo;. SyncPad never asks where you are.</p></details>
   <details><summary>Does SyncPad slow my laptop down while it waits?</summary><p>No. In the tray it sleeps until something happens, and in our test it used almost nothing of the processor. Its window is loaded only while you have it open.</p></details>
   <details><summary>Can the laptop see my phone's files?</summary><p>Only if you turn on Phone files and grant Android's permission. Then it can browse and add files while SyncPad is open. It cannot delete any.</p></details>
 </section>

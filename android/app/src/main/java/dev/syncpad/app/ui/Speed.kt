@@ -1,5 +1,8 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -22,7 +25,7 @@ import kotlin.math.max
 
 /** The dial reads like fast.com's number: big, live, and settling on the result. */
 @Composable
-fun SpeedPage(hub: Hub) = Page {
+fun SpeedPage(hub: Hub) = Page("Internet speed") {
     val s = hub.netSpeed
     val running = hub.testing
     val shown = when (s.phase) { "download", "upload" -> s.live; "done" -> s.down ?: 0.0; else -> 0.0 }
@@ -30,18 +33,18 @@ fun SpeedPage(hub: Hub) = Page {
     val target = (ln(1 + max(0.0, shown)) / ln(1001.0)).toFloat().coerceIn(0f, 1f)
     val sweep by animateFloatAsState(target, tween(450), label = "dial")
     val number by animateFloatAsState(shown.toFloat(), tween(450), label = "number")
-    Box(Modifier.fillMaxWidth().height(250.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(264.dp).clip(R24).background(Hero).border(1.dp, HeroLine, R24), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(230.dp)) {
             val w = 14.dp.toPx()
             val arc = Size(size.width - w, size.height - w)
             val o = Offset(w / 2, w / 2)
-            drawArc(S2, 135f, 270f, false, o, arc, style = Stroke(w, cap = StrokeCap.Round))
-            if (sweep > 0.002f) drawArc(if (s.phase == "upload") Tints[2] else Accent, 135f, 270f * sweep, false, o, arc, style = Stroke(w, cap = StrokeCap.Round))
+            drawArc(Deep3, 135f, 270f, false, o, arc, style = Stroke(w, cap = StrokeCap.Round))
+            if (sweep > 0.002f) drawArc(if (s.phase == "upload") Dark.tints[2] else Accent, 135f, 270f * sweep, false, o, arc, style = Stroke(w, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (running && s.phase == "ping") "\u2026" else "%.0f".format(number), color = Ink, fontSize = 60.sp, fontWeight = FontWeight.Light, style = Numbers)
+            Text(if (running && s.phase == "ping") "\u2026" else "%.0f".format(number), color = HeroInk, fontSize = 60.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-2.5).sp, style = Numbers)
             Text(when (s.phase) { "ping" -> "Measuring ping"; "download" -> "Download, Mbit/s"; "upload" -> "Upload, Mbit/s"; "done" -> "Download, Mbit/s"; "failed" -> s.error; else -> "Mbit/s" },
-                color = Dim, fontSize = 14.sp)
+                color = HeroDim, fontSize = 14.sp)
         }
     }
     Card {

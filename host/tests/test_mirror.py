@@ -569,3 +569,46 @@ def test_a_locked_phone_is_said_and_unsaid(srv):
     assert until(lambda: srv.mirror.state()["locked"] is False)
     screen.close()
     home.close()
+
+
+# ================================================================ what the page keeps on this laptop
+def test_a_picture_taken_here_is_saved_and_copied(srv, tmp_path, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from syncpad import winclip
+    copied = []
+    monkeypatch.setattr(winclip, "set_picture", lambda png: copied.append(png) or True)
+    monkeypatch.setattr(mirror.time, "strftime", lambda *_: "Phone screen now")
+    srv.config.settings["save_dir"] = str(tmp_path / "got")
+    b = io.BytesIO()
+    Image.new("RGB", (108, 240), "teal").save(b, "PNG")
+    data = base64.b64encode(b.getvalue()).decode()
+    one, two = srv.mirror.keep_picture(data), srv.mirror.keep_picture(data)
+    assert one == {"name": "Phone screen now.png", "copied": True} and two["name"] == "Phone screen now (2).png"      # never over another one
+    assert (tmp_path / "got" / one["name"]).read_bytes() == b.getvalue() == copied[0] and srv.mirror.picture_path.endswith(two["name"])
+    monkeypatch.setattr(winclip, "set_picture", lambda png: False)
+    assert srv.mirror.keep_picture(data)["copied"] is False
+
+
+def test_only_a_whole_picture_is_saved(srv, tmp_path):
+    import io
+
+    from PIL import Image
+    srv.config.settings["save_dir"] = str(tmp_path / "got")
+    b, j = io.BytesIO(), io.BytesIO()
+    Image.effect_noise((64, 64), 90).save(b, "PNG")
+    Image.new("RGB", (8, 8)).save(j, "JPEG")
+    for bad in (None, 7, "", "%%%", base64.b64encode(b"MZ" * 40).decode(), base64.b64encode(j.getvalue()).decode(), base64.b64encode(b.getvalue()[:900]).decode()):
+        assert srv.mirror.keep_picture(bad) is None
+    assert not list((tmp_path / "got").glob("*")) and srv.mirror.picture_path == ""
+
+
+def test_the_hints_are_shown_once_and_the_page_knows_the_phone(srv):
+    home, _, st = begin(srv)
+    assert st["tips"] is True and st["id"] == home.id.hex()
+    srv.mirror.tips_seen()
+    assert srv.mirror.state()["tips"] is False
+    assert json.loads(srv.config.path.read_text("utf-8"))["settings"]["mirror_tips"] is True
+    assert srv.mirror._phones()[0]["id"] == home.id.hex()      # also while it is away: files can wait for it

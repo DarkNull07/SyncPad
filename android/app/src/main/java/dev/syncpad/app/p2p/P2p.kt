@@ -28,21 +28,34 @@ import java.util.concurrent.atomic.AtomicInteger
  * State is only written on the main thread; the work is on threads of its own.
  */
 class P2p(private val ctx: Context, private val hub: Hub) {
-    /** One line in the list. */
-    class Row(item: Item, val src: Uri? = null, val text: String? = null, val to: Other? = null, val secret: Boolean = false) {
+    /** One line in the list. [peer]: the phone's own id, when it is paired directly (see peer/PeerShare). */
+    class Row(item: Item, val src: Uri? = null, val text: String? = null, to: Other? = null, val secret: Boolean = false, val peer: String = "") {
+        var to = to; internal set
         var item by mutableStateOf(item)
         var moved by mutableStateOf(0L)
         var uri by mutableStateOf<Uri?>(null)       // received, and can be opened
         var lost by mutableStateOf(false)           // given up for now; goes on with the next connection
         @Volatile var stop = false
-        @Volatile var line: Channel? = null
+        @Volatile var line: AutoCloseable? = null
         var working = false                         // on a thread, or in line for one
-        var toldAt = 0L
+        @Volatile var toldAt = 0L
+        val at = SystemClock.elapsedRealtime()      // when it came, to sort it among those of phones paired directly
+        var born = 0L
         val canResend get() = item.out && (src != null || text != null)
     }
 
     class Question(val batch: String, val who: String, val clip: Boolean, val count: Int, val name: String, val size: Long)
     class Pending(val uris: List<Uri>, val text: String?)
+
+    /** The direct way to some of the same phones (peer/PeerShare). All on the main thread. */
+    internal interface Direct {
+        /** Batch [d] comes through the laptop now, so it does not come directly. What the person here said to it: a state of [Item], [LATER], or "". */
+        fun came(d: String, from: String): String
+        /** What failed on the way through the laptop, once more. */
+        fun resend(list: List<Row>): Boolean
+        /** The laptop said who there is. */
+        fun listed()
+    }
 
     private class Refused(message: String) : Exception(message)
     private class Failed(val why: String) : Exception(why)
@@ -68,15 +81,13 @@ class P2p(private val ctx: Context, private val hub: Hub) {
     private val done = HashSet<String>()                            // saved here, whether or not the laptop heard it
     @Volatile private var laptop: String? = null                    // whose phones and transfers these are
     internal var patience = 60_000L
+    internal var direct: Direct? = null
     internal var save: (String, (OutputStream) -> Unit) -> Uri? = hub::saveTo
 
     /** Something is on its way, so the connection has to stay. */
     val busy get() = jobs.get() > 0
 
-    val questions: List<Question> get() = rows.filter { !it.item.out && it.item.state == Item.ASKING }.groupBy { it.item.batch }.map { (b, r) ->
-        val i = r.map { it.item }
-        Question(b, i[0].who, i[0].clip, i.size, i[0].name, if (i.any { it.size < 0 }) -1 else i.sumOf { it.size })
-    }
+    val questions: List<Question> get() = questions(rows)
     /** The one to show as a dialog. */
     val question get() = questions.firstOrNull { it.batch !in later }
 
@@ -87,6 +98,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
             val (allowed, list) = P2pWire.phones(m) ?: return
             on = allowed; others = list
             if (wantsClip != null && list.none { it.handle == wantsClip?.handle }) wantsClip = null
+            direct?.listed()
             return
         }
         when (m.optString("a")) {
@@ -138,13 +150,27 @@ class P2p(private val ctx: Context, private val hub: Hub) {
         // It ended here while the laptop could not hear it.
         if (r.stop && r.item.over && !i.over) return hub.link.json(P2pWire.cancel(i.id, r.item.why.takeIf { r.item.state == Item.FAILED }.orEmpty()))
         // The name that was picked here is nicer than the one that was made safe for the wire.
-        r.item = if (r.src != null) i.copy(name = r.item.name) else i
+        r.item = i.copy(name = if (r.src != null) r.item.name else i.name, way = r.item.way.ifEmpty { i.way })
+        if (!i.out && i.d.isNotEmpty() && !i.over && i.batch !in later) when (direct?.came(i.d, i.from)) {      // the person here may have answered already
+            Item.ACCEPTED -> if (i.state == Item.ASKING) { later[i.batch] = true; hub.link.json(P2pWire.answer(i.batch, ok = true, always = false)) }
+            Item.DECLINED -> { later[i.batch] = true; if (i.state == Item.ASKING) hub.link.json(P2pWire.answer(i.batch, ok = false, always = false)) else return cancel(r) }
+            LATER -> later[i.batch] = true
+        }
         if (i.over) return halt(r)
         if (!i.out && i.state == Item.ACCEPTED) take(r)
         if (i.out && !i.full && r.src != null) give(listOf(r))
     }
 
     private fun halt(r: Row) { r.stop = true; r.line?.close() }
+
+    /** The other phone was not reached directly: [list], its batch [d], goes through the laptop. [back] when the laptop does not take it. */
+    internal fun instead(to: Other, list: List<Row>, d: String, back: () -> Unit) {
+        list.forEach { it.to = to; it.item = it.item.copy(id = "", batch = "", way = Item.MOVED) }
+        rows.addAll(0, list)
+        val key = UUID.randomUUID().toString().take(32)
+        val one = list[0]
+        announce(list, back) { if (one.text != null) P2pWire.clip(key, to.handle, one.text, one.secret, d) else P2pWire.send(key, to.handle, list.map { it.item.name to it.item.size }, d) }
+    }
 
     private fun trim() { while (rows.size > 200) rows.remove(rows.lastOrNull { it.item.over } ?: return) }
 
@@ -185,6 +211,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
     fun resend(list: List<Row>) {
         val old = list.firstOrNull { it.canResend } ?: return
         val to = others?.firstOrNull { it.handle == old.to?.handle } ?: others?.firstOrNull { it.name == old.item.who }
+        if (old.peer.isNotEmpty() && direct?.resend(list) == true) { rows.removeAll(list.filter { it.item.over }); return }
         if (to == null) { hub.notice = "${old.item.who} is not in the list any more"; return }
         rows.removeAll(list.filter { it.item.over })
         if (old.text != null) sendText(to, old.text, old.secret) else send(to, list.mapNotNull { it.src })
@@ -219,7 +246,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
         val take = uris.take(P2pWire.MAX_FILES)
         val host = laptop
         job(talk) {
-            val new = take.map { u -> val (n, s) = about(u); Row(Item("", "", out = true, clip = false, name = P2pWire.fileName(n), size = s, who = to.name), src = u, to = to) }
+            val new = take.map { u -> val (n, s) = about(ctx, u); Row(Item("", "", out = true, clip = false, name = P2pWire.fileName(n), size = s, who = to.name), src = u, to = to) }
             main.post {
                 if (host != laptop) return@post
                 rows.addAll(0, new)
@@ -236,7 +263,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
     }
 
     /** Tells the laptop what comes, so the other phone is asked at once. The key makes saying it twice harmless. */
-    private fun announce(new: List<Row>, message: () -> JSONObject) {
+    private fun announce(new: List<Row>, back: (() -> Unit)? = null, message: () -> JSONObject) {
         val host = laptop
         job(talk) {
             var err = ""
@@ -255,6 +282,8 @@ class P2p(private val ctx: Context, private val hub: Hub) {
             main.post {
                 if (host != laptop) return@post
                 if (ids == null || ids.size != new.size) {
+                    if (new.all { it.item.over }) return@post                            // cancelled here before the laptop heard of it
+                    if (err.isNotEmpty() && back != null) { rows.removeAll(new.filter { !it.item.over }); return@post back() }
                     if (err.isNotEmpty()) hub.notice = err
                     new.forEach { if (!it.item.over) it.item = it.item.copy(state = Item.FAILED, why = "dropped") }
                     return@post
@@ -262,7 +291,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
                 new.zip(ids).forEach { (r, id) ->
                     val heard = rows.firstOrNull { it.item.id == id && it !== r }        // the control connection was quicker
                     if (r.item.over) { hub.link.json(P2pWire.cancel(id)); r.item = r.item.copy(id = id) }
-                    else r.item = heard?.item?.copy(name = r.item.name) ?: r.item.copy(id = id)
+                    else r.item = heard?.item?.copy(name = r.item.name, way = r.item.way) ?: r.item.copy(id = id)
                     if (heard != null) rows.remove(heard)
                 }
                 give(new.filter { it.src != null && !it.item.over && !it.item.full })
@@ -331,7 +360,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
 
     private fun <T> onLine(r: Row, host: String?, use: (Channel) -> T): T {
         val ch = line(host)
-        r.line = ch
+        r.line = AutoCloseable { ch.close() }
         try { if (r.stop) throw Refused("stopped"); return use(ch) } finally { r.line = null; ch.close() }
     }
 
@@ -419,17 +448,27 @@ class P2p(private val ctx: Context, private val hub: Hub) {
         main.post { r.moved = n }
     }
 
-    private fun about(u: Uri): Pair<String, Long> {
-        var name = u.lastPathSegment ?: "file"
-        var size = -1L
-        runCatching {
-            ctx.contentResolver.query(u, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) ?: name }
-                    c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+    companion object {
+        internal const val LATER = "later"
+
+        internal fun questions(rows: List<Row>) = rows.filter { !it.item.out && it.item.state == Item.ASKING }.groupBy { it.item.batch }.map { (b, r) ->
+            val i = r.map { it.item }
+            Question(b, i[0].who, i[0].clip, i.size, i[0].name, if (i.any { it.size < 0 }) -1 else i.sumOf { it.size })
+        }
+
+        /** Name and size, -1 if nobody says. */
+        internal fun about(ctx: Context, u: Uri): Pair<String, Long> {
+            var name = u.lastPathSegment ?: "file"
+            var size = -1L
+            runCatching {
+                ctx.contentResolver.query(u, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) ?: name }
+                        c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+                    }
                 }
             }
+            return name to size
         }
-        return name to size
     }
 }

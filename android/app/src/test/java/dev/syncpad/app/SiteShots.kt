@@ -69,7 +69,7 @@ class SiteShots {
     }
 
     private fun screen(name: String, tab: Tab, sub: String? = null, via: String = "USB", rtt: Int = 2, then: () -> Unit = {}) {
-        hub.padHint = false
+        hub.theme = 2; hub.padHint = false
         hub.pair(Laptop("0011223344556677", "8899aabbccddeeff", "ab".repeat(32), "Studio laptop", 9, emptyList()))
         idle(); hub.link.stop(); idle()
         hub.link.onStatus(Status(Phase.CONNECTED, via, rtt, via == "Wi-Fi"))
@@ -141,7 +141,7 @@ class SiteShots {
         fun await(ok: () -> Boolean) { val end = System.currentTimeMillis() + 12_000; while (!ok()) { check(System.currentTimeMillis() < end); idle(30) } }
         try {
             hub.pair(Laptop.parse(p.inputStream.bufferedReader().readLine())!!)
-            rule.setContent { Root(shell(), Tab.MORE, "browse") }
+            hub.theme = 2; rule.setContent { Root(shell(), Tab.MORE, "browse") }
             await { hub.status.phase == Phase.CONNECTED && has("Drives") }
             rule.onNodeWithText("SyncPad").performScrollTo().performClick()
             await { has("packing list.txt") }

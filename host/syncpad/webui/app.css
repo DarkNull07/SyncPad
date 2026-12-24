@@ -18,7 +18,7 @@ h1,h2,.v,.title b,.nitem{font-family:"Segoe UI Variable Display","Segoe UI",syst
 .grow{flex:1;min-width:0}
 [hidden]{display:none!important}
 
-.win{position:fixed;inset:0;display:grid;grid-template:40px 58px 1fr/1fr;background:var(--bg);overflow:hidden;isolation:isolate}
+.win{position:fixed;inset:0;display:grid;grid-template:40px 58px 1fr/minmax(0,1fr);background:var(--bg);overflow:hidden;isolation:isolate}
 .title{display:flex;align-items:center;gap:10px;height:40px;padding:0 0 0 16px;background:var(--deep);color:#fff;font-size:12px}
 .title b{font-size:13px;font-weight:700;letter-spacing:-.01em}
 .crumb{color:var(--barfg);font-size:12px;opacity:0;transform:translateX(-4px);transition:opacity .25s,transform .35s cubic-bezier(.23,1,.32,1)}.crumb.on{opacity:1;transform:none}
@@ -335,3 +335,6 @@ html.theming *,html.theming *::before,html.theming *::after{transition:backgroun
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.15s!important;transition-delay:0s!important}
  .page,.page.show,.palbox,.sheetbox,.moremenu,.mcard{transform:none!important;filter:none!important}.pill{transform:translate(-50%,0)!important}
  .seg .thumb,.thm svg{transition:none!important}.check svg{stroke-dashoffset:0}}
+
+/* no room beside the search box: the lit tab says the same */
+@media (max-width:820px){.crumb{display:none}}

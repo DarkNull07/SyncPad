@@ -63,6 +63,11 @@ Not recommended: Qt/PySide6 (a heavier binary, and QML would be a third UI langu
 
 **Chosen:** Direction C, built with pywebview in `host/syncpad/webui` (0.8.0). The tkinter window stays as a fallback and by turning off *Use the new window* in Settings.
 
+## On the phone
+
+Since 0.12 the phone app uses the same tokens (`android/app/src/main/java/dev/syncpad/app/ui/Look.kt`): black bars in both themes, a lime pill that springs between the tabs, paper or charcoal, bordered cards, pill buttons and the same switch.
+The pad, the air mouse, the laptop's screen and the device map are *stages*: black in both themes. Lime cannot be read as text on paper, so text and thin icons use `Mark`, a dark green there. `LookTest` checks the contrast.
+
 ## Direction C: dark theme
 
 C now has Light, Dark and System themes. The top-bar sun/moon button switches between light and dark. Settings → Appearance is a three-way segmented control with a sliding lime thumb. The choice is stored in `localStorage` under `syncpad-theme`, and System follows `prefers-color-scheme` live. A script in the body sets `data-theme` on `<html>` before first paint, so there is no flash. Switching cross-fades colours over 0.4 s (class `theming`); with reduced motion the switch is instant.

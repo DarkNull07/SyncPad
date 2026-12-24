@@ -1,5 +1,5 @@
 <resources>
-    <color name="bg">#0D0E10</color>
+    <color name="bg">#F4F2EC</color>
     <style name="SyncPad" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

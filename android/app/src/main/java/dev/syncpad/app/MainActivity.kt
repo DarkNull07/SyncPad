@@ -25,12 +25,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import dev.syncpad.app.net.Laptop
+import dev.syncpad.app.peer.PeerCodes
+import dev.syncpad.app.peer.Phones
 import dev.syncpad.app.ui.Root
 import dev.syncpad.app.ui.Shell
 
@@ -41,9 +44,7 @@ class MainActivity : FragmentActivity(), Shell {
     private val vibrator by lazy { getSystemService(Context.VIBRATOR_SERVICE) as Vibrator }
 
     private val scanner = registerForActivityResult(ScanContract()) { r ->
-        val text = r.contents ?: return@registerForActivityResult
-        val l = Laptop.parse(text)
-        if (l == null) hub.notice = "That is not a SyncPad code" else hub.pair(l)
+        hub.scanned(r.contents ?: return@registerForActivityResult)
     }
     private val btPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         if (r.values.all { it }) enableBluetooth() else hub.notice = "Bluetooth needs the Nearby devices permission"
@@ -87,7 +88,8 @@ class MainActivity : FragmentActivity(), Shell {
     private fun incoming(i: Intent) {
         when (i.action) {
             // Any app can open this link, so it only ever asks.
-            Intent.ACTION_VIEW -> i.dataString?.let { hub.pendingPair = Laptop.parse(it) }
+            Intent.ACTION_VIEW -> i.dataString?.let { s -> (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
+            Phones.OPEN -> { hub.phones.byShareId(i.getStringExtra(Phones.PHONE))?.let { hub.phones.picked = it.id }; hub.phones.wanted = true }
             Intent.ACTION_SEND -> if (forPhone(i)) toPhone(i) else {
                 val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
                 if (u != null) share(listOf(u)) else i.getStringExtra(Intent.EXTRA_TEXT)?.let { t ->
@@ -100,14 +102,18 @@ class MainActivity : FragmentActivity(), Shell {
     }
 
     /** "Send to another phone" in Android's share sheet is a second name for this activity (see the manifest). */
-    private fun forPhone(i: Intent) = i.component?.className == "dev.syncpad.app.ToPhone"
+    private fun forPhone(i: Intent) = i.component?.className == "dev.syncpad.app.ToPhone" || i.hasExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
 
     private fun toPhone(i: Intent) {
         val uris = if (i.action == Intent.ACTION_SEND) listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
             else IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         val ok = shareable(uris)
         val text = i.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { uris.isEmpty() && it.isNotEmpty() }
-        if (ok.isNotEmpty() || text != null) hub.p2p.pending = dev.syncpad.app.p2p.P2p.Pending(ok, text)
+        if (ok.isEmpty() && text == null) return
+        val what = dev.syncpad.app.p2p.P2p.Pending(ok, text)
+        // One of the paired phones was tapped in the share sheet itself. Otherwise the page asks which.
+        val to = hub.phones.byShareId(i.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID))
+        if (to == null) hub.p2p.pending = what else { hub.phones.send(to, what); hub.phones.wanted = true; hub.notice = "Sending to ${to.name}" }
     }
 
     /** Only content a real app shared: never a path into this app's own private files. */
@@ -138,8 +144,20 @@ class MainActivity : FragmentActivity(), Shell {
         if (hub.haptics) runCatching { vibrator.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE)) }
     }
 
-    override fun scan() = scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
-        .setOrientationLocked(false).setPrompt("Point at the code in the SyncPad window"))
+    override fun scan() = scan("Point at the code in the SyncPad window")
+    override fun scanPhone() = scan("Point at the code on the other phone")
+    private fun scan(prompt: String) = scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
+        .setOrientationLocked(false).setPrompt(prompt))
+
+    private var allowed: ((Boolean) -> Unit)? = null
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> allowed?.invoke(r.values.all { it }); allowed = null }
+
+    override fun allow(needed: List<String>, then: (Boolean) -> Unit) {
+        val missing = needed.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return then(true)
+        allowed = then
+        permissions.launch(missing.toTypedArray())
+    }
 
     override fun paste() {
         val text = (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()

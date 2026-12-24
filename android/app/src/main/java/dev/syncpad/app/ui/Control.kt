@@ -1,5 +1,6 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.foundation.border
 import android.content.Context
 import android.content.res.Configuration
 import android.hardware.Sensor
@@ -123,15 +124,15 @@ private val Shrink = shrinkVertically(tween(120)) + fadeOut(tween(90))
 fun PadPage(shell: Shell) {
     val hub = shell.hub
     val t = rememberTyping(shell)
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(hub.laptopLocked && !t.keyboard, enter = expandVertically(tween(180)) + fadeIn(tween(180)), exit = shrinkVertically(tween(140)) + fadeOut(tween(100))) {
             LockedBar(shell)
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(S1)) {
+        Box(Modifier.weight(1f).fillMaxWidth().stage(RoundedCornerShape(24.dp))) {
             PadSurface(shell, Modifier.fillMaxSize())
             Catcher(t)
             androidx.compose.animation.AnimatedVisibility(hub.padHint, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
-                Text("Swipe to move. Tap to click.\nTwo fingers scroll.\nTap, then drag to select.", color = Dim, fontSize = 16.sp,
+                Text("Swipe to move. Tap to click.\nTwo fingers scroll.\nTap, then drag to select.", color = HeroDim, fontSize = 16.sp,
                     lineHeight = 25.sp, textAlign = TextAlign.Center)
             }
         }
@@ -146,6 +147,9 @@ fun PadPage(shell: Shell) {
     }
 }
 
+/** Where the finger is the pointer: black in both themes, like the stages on the laptop. */
+private fun Modifier.stage(shape: RoundedCornerShape) = clip(shape).background(Hero).border(1.dp, HeroLine, shape)
+
 @Composable
 private fun PadSurface(shell: Shell, modifier: Modifier) {
     val hub = shell.hub
@@ -155,7 +159,7 @@ private fun PadSurface(shell: Shell, modifier: Modifier) {
 /** The same pad with its mouse buttons, for pages that have room for one. */
 @Composable
 fun MiniPad(shell: Shell, modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(S1).semantics { contentDescription = "Mouse pad" }) {
+    Box(Modifier.weight(1f).fillMaxWidth().stage(RoundedCornerShape(24.dp)).semantics { contentDescription = "Mouse pad" }) {
         PadSurface(shell, Modifier.fillMaxSize())
     }
     Row(Modifier.fillMaxWidth().height(60.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -170,7 +174,7 @@ private fun MouseKey(shell: Shell, label: String, b: Int, modifier: Modifier, sh
     Box(modifier.fillMaxHeight()) {
         Key(label, Modifier.fillMaxSize(), size = 0, shape = shape, onUp = { shell.hub.button(b, false) }) { shell.haptic(9); shell.hub.button(b, true) }
         // A notch instead of words: which side is which needs no label.
-        Box(Modifier.align(Alignment.Center).size(if (b == 2) 5.dp else 26.dp, if (b == 2) 18.dp else 5.dp).clip(CircleShape).background(S3))
+        Box(Modifier.align(Alignment.Center).size(if (b == 2) 5.dp else 26.dp, if (b == 2) 18.dp else 5.dp).clip(CircleShape).background(Dim.copy(alpha = .35f)))
     }
 
 private val More = listOf("home" to "Home", "end" to "End", "pageup" to "PgUp", "pagedown" to "PgDn", "insert" to "Ins", "delete" to "Del",
@@ -185,7 +189,7 @@ private fun KeyRows(mods: MutableList<String>, press: (String) -> Unit) {
         Row(Modifier.clip(R12).horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
             val keys = if (fn) (1..12).map { "f$it" to "F$it" } else More
             keys.forEach { (k, l) ->
-                Box(Modifier.tap(R12, color = S1) { press(k) }.height(44.dp).widthIn(min = 56.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.tap(R12, color = S1) { press(k) }.border(1.dp, Edge, R12).height(44.dp).widthIn(min = 56.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                     Text(l, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
@@ -265,7 +269,7 @@ fun AirPage(shell: Shell) {
         onDispose { sm.unregisterListener(l); t.quitSafely() }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Segments(listOf("Pointer", "Slides"), mode) { mode = it }
         if (mode == 0) Pointer(shell, gyro != null, aiming) { aiming = it } else Slides(shell, gyro != null, aiming) { aiming = it }
     }
@@ -287,11 +291,11 @@ private fun ColumnScope.Pointer(shell: Shell, works: Boolean, aiming: Boolean, a
 @Composable
 private fun AimButton(shell: Shell, works: Boolean, aiming: Boolean, modifier: Modifier, aim: (Boolean) -> Unit) {
     val live by animateFloatAsState(if (aiming) 1f else 0f, tween(180), label = "aim")
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier.stage(RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = minOf(size.width, size.height) / 2
             val w = 2.dp.toPx()
-            for (i in 0..2) drawCircle(if (aiming) Accent.copy(alpha = .5f - .14f * i) else S2, r * (.56f + i * .14f + live * .02f * i), Offset(center.x, center.y), style = Stroke(w))
+            for (i in 0..2) drawCircle(if (aiming) Accent.copy(alpha = .5f - .14f * i) else Deep3.copy(alpha = 1f - .25f * i), r * (.56f + i * .14f + live * .02f * i), Offset(center.x, center.y), style = Stroke(w))
         }
         BoxWithConstraints {
             val d = minOf(maxWidth, maxHeight) * .5f
@@ -306,7 +310,7 @@ private fun AimButton(shell: Shell, works: Boolean, aiming: Boolean, modifier: M
 private fun ScrollStrip(shell: Shell, modifier: Modifier) {
     val hub = shell.hub
     Box(
-        modifier.clip(R24).background(S1).semantics { contentDescription = "Scroll strip" }.pointerInput(Unit) {
+        modifier.stage(RoundedCornerShape(22.dp)).semantics { contentDescription = "Scroll strip" }.pointerInput(Unit) {
             detectVerticalDragGestures(onDragStart = { shell.haptic(6) }) { c, dy ->
                 c.consume()
                 hub.scroll(0f, dy * 1.5f * hub.scrollSpeed * if (hub.natural) 1 else -1)
@@ -315,9 +319,9 @@ private fun ScrollStrip(shell: Shell, modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Dim, modifier = Modifier.size(22.dp))
-            repeat(7) { i -> Box(Modifier.size(if (i == 3) 22.dp else if (i == 2 || i == 4) 18.dp else 12.dp, 3.dp).clip(CircleShape).background(S3)) }
-            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Dim, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.KeyboardArrowUp, null, tint = HeroDim, modifier = Modifier.size(22.dp))
+            repeat(7) { i -> Box(Modifier.size(if (i == 3) 22.dp else if (i == 2 || i == 4) 18.dp else 12.dp, 3.dp).clip(CircleShape).background(Deep3)) }
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = HeroDim, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -329,14 +333,14 @@ private fun ColumnScope.Slides(shell: Shell, works: Boolean, aiming: Boolean, ai
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(started) { while (started != 0L) { now = System.currentTimeMillis(); delay(500) } }
     val s = if (started == 0L) 0 else ((now - started) / 1000).coerceAtLeast(0)
-    Row(Modifier.tap(R24) { started = if (started == 0L) System.currentTimeMillis().also { now = it } else 0L }.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+    Row(Modifier.tap(R24, color = S1) { started = if (started == 0L) System.currentTimeMillis().also { now = it } else 0L }.border(1.dp, Edge, R24).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("%d:%02d".format(s / 60, s % 60), color = if (started == 0L) Dim else Ink, fontSize = 40.sp, fontWeight = FontWeight.Light, style = Numbers, modifier = Modifier.weight(1f))
+        Text("%d:%02d".format(s / 60, s % 60), color = if (started == 0L) Dim else Ink, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.4).sp, style = Numbers, modifier = Modifier.weight(1f))
         Text(if (started == 0L) "Start timer" else "Reset", color = Dim, fontSize = 14.sp)
     }
     Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Key("Previous slide", Modifier.weight(1f).fillMaxHeight(), Icons.AutoMirrored.Rounded.ArrowBack, shape = R24, iconSize = 30, caption = "Back") { shell.haptic(16); hub.combo("left") }
-        Key("Next slide", Modifier.weight(1.9f).fillMaxHeight(), Icons.AutoMirrored.Rounded.ArrowForward, shape = R24, iconSize = 48, tint = Accent, caption = "Next slide") { shell.haptic(16); hub.combo("right") }
+        Key("Next slide", Modifier.weight(1.9f).fillMaxHeight(), Icons.AutoMirrored.Rounded.ArrowForward, shape = R24, iconSize = 48, accent = true, caption = "Next slide") { shell.haptic(16); hub.combo("right") }
     }
     if (works) Key("Hold to point", Modifier.fillMaxWidth().height(64.dp), lit = aiming, onUp = { aim(false) }) { shell.haptic(12); aim(true) }
     Row(Modifier.fillMaxWidth().height(60.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -378,13 +382,14 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
         if (monitors > 1) add { Key("Monitor ${monitor + 1}", it, text = "${monitor + 1}/$monitors", shape = R12, size = 14) { shell.haptic(8); monitor = (monitor + 1) % monitors; keep.view?.monitor = monitor } }
     }
     val bar: @Composable (Modifier) -> Unit = { m ->
-        Row(m.widthIn(max = 440.dp).fillMaxWidth().clip(R18).background(S1.copy(alpha = if (full) .86f else 1f)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(m.widthIn(max = 440.dp).fillMaxWidth().clip(R18).background(S1.copy(alpha = if (full) .86f else 0f)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             tools.forEach { it(Modifier.weight(1f).height(46.dp)) }
         }
     }
     val floating = full && !t.keyboard
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // Black around the picture in both themes: it is a stage, like the pad.
+        Box(Modifier.weight(1f).fillMaxWidth().background(Hero)) {
             AndroidView({ c ->
                 keep.take { ScreenView(c, hub, shell::haptic) }.also { v -> v.onMonitors = { monitors = it }; v.onTouch = { hint = false } }
             }, Modifier.fillMaxSize().clip(if (full) RectangleShape else R24), update = {
@@ -393,7 +398,7 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
             })
             Catcher(t)
             androidx.compose.animation.AnimatedVisibility(hint && !sideways, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
-                Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = Dim, fontSize = 14.sp, lineHeight = 21.sp,
+                Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = HeroDim, fontSize = 14.sp, lineHeight = 21.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 46.dp, start = 24.dp, end = 24.dp))
             }
             if (full && folded && !t.keyboard) Handle(sideways, side) { shell.haptic(8); folded = false }
@@ -407,7 +412,7 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
             if (sideways) KeyStrip(t, Modifier.background(Bg).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).padding(horizontal = 8.dp))
             else Box(Modifier.background(Bg).padding(horizontal = 12.dp, vertical = 4.dp)) { KeyRows(t.mods, t::press) }
         }
-        if (!sideways && !floating) bar(Modifier.align(Alignment.CenterHorizontally).padding(start = 12.dp, end = 12.dp, top = 6.dp))
+        if (!sideways && !floating) bar(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 12.dp, vertical = 8.dp))
     }
 }
 
@@ -443,9 +448,9 @@ private fun BoxScope.Handle(sideways: Boolean, side: Alignment, open: () -> Unit
 // ---- media
 
 @Composable
-fun MediaPage(shell: Shell) = Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+fun MediaPage(shell: Shell) = Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     val hub = shell.hub
-    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+    Row(Modifier.weight(1f).fillMaxWidth().stage(RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
         Key("Previous", Modifier.size(76.dp), Icons.Rounded.SkipPrevious, shape = CircleShape, iconSize = 34) { hub.combo("prev") }
         Key("Play or pause", Modifier.size(116.dp), Icons.Rounded.PlayArrow, shape = CircleShape, iconSize = 56, accent = true) { hub.combo("play_pause") }
         Key("Next", Modifier.size(76.dp), Icons.Rounded.SkipNext, shape = CircleShape, iconSize = 34) { hub.combo("next") }
@@ -472,15 +477,15 @@ fun MediaPage(shell: Shell) = Column(Modifier.fillMaxSize().padding(horizontal =
         }
         if (confirm) AlertDialog(onDismissRequest = { confirm = false }, shape = R24, title = { Text("Put the laptop to sleep?") },
             text = { Body("You will need to wake it by hand.") },
-            confirmButton = { TextButton({ confirm = false; hub.system("sleep") }) { Text("Sleep") } },
-            dismissButton = { TextButton({ confirm = false }) { Text("Cancel", color = Dim) } })
+            confirmButton = { Yes("Sleep") { confirm = false; hub.system("sleep") } },
+            dismissButton = { No("Cancel") { confirm = false } })
     }
     Gap(4)
 }
 
 @Composable
 private fun RowScope.Power(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onTap: () -> Unit) = Column(
-    Modifier.weight(1f).fillMaxHeight().tap(R18, onTap = onTap), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    Modifier.weight(1f).fillMaxHeight().tap(R18, onTap = onTap).border(1.dp, Edge, R18), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
 ) {
     Icon(icon, null, tint = Ink, modifier = Modifier.size(24.dp))
     Text(label, color = Dim, fontSize = 13.sp)
@@ -493,8 +498,8 @@ fun GamepadPage(shell: Shell, close: () -> Unit) {
     DisposableEffect(Unit) { shell.landscape(true); onDispose { shell.landscape(false) } }
     Box(Modifier.fillMaxSize()) {
         AndroidView({ GamepadView(it, shell.hub, shell::haptic) }, Modifier.fillMaxSize())
-        Box(Modifier.align(Alignment.TopCenter).size(44.dp).tap(CircleShape, color = Bg, onTap = close), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Close, "Close gamepad", tint = Dim, modifier = Modifier.size(20.dp))
+        Box(Modifier.align(Alignment.TopCenter).size(44.dp).tap(CircleShape, color = Hero, held = Deep3, onTap = close), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Close, "Close gamepad", tint = HeroDim, modifier = Modifier.size(20.dp))
         }
     }
 }

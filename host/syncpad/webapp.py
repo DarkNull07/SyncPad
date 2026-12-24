@@ -436,6 +436,16 @@ class Api(PhonesApi, cliphist.PageApi, hub.PageApi):
     def mirror_setup(self):
         self._app.mirror.setup()                   # returns at once; adb takes seconds
 
+    def mirror_picture(self, data):
+        return self._app.mirror.keep_picture(data)
+
+    def mirror_picture_open(self):
+        if self._app.mirror.picture_path:
+            self._app.open_path(self._app.mirror.picture_path)
+
+    def mirror_tips_seen(self):
+        self._app.mirror.tips_seen()
+
     def link_show_code(self, perms=None, intent=None):
         """This laptop shows a code for one on another network; it arrives as a link_code event."""
         fn = getattr(self._app.link, "show_code", None)

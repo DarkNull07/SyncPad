@@ -255,6 +255,7 @@ class Session:
             self.server.unlock(str(m.get("s", ""))[:128], self)
         elif t == "remote":
             self.server.config.set_remote(self.device_id, m.get("id", ""))
+            self.server.phones.refresh()                # the other phones are told how to know this one
         elif t == "mirror" and self.server.mirror:
             self.server.mirror.told(self, m)
         elif t == "p2p":

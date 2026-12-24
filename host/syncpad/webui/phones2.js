@@ -50,16 +50,16 @@ window.PhonesPage = (() => {
   /* What stands in the way of sending from here, as [title, text, button, action], or null. */
   function blocked(a, b) {
     const e = H.esc;
-    if (!D.on) return ['Sending between phones is off', 'Turn it on, and your phones can send to each other through this laptop.', 'Turn on', 'on'];
-    if (!a) return ['Pair two phones first', 'Install SyncPad on both phones, then scan the code on the Phones page with each of them.', 'Pair a phone', 'pair'];
-    if (!b) return ['One more phone', `${e(a.name)} is paired. Install SyncPad on the other phone and scan the code on the Phones page.`, 'Add a phone', 'pair'];
+    if (!D.on) return ['Sending between phones is off', 'Turn it on to send through this laptop.', 'Turn on', 'on'];
+    if (!a) return ['Pair your two phones', 'Scan the code on the Phones page with SyncPad on each of them.', 'Pair a phone', 'pair'];
+    if (!b) return ['One more phone', `${e(a.name)} is here. Scan the code on the Phones page with the other one.`, 'Add a phone', 'pair'];
     if (b.old) return [`Update SyncPad on ${e(b.name)}`, 'The version on that phone cannot take anything from another phone yet.', '', ''];
     if (!a.live) return [`Open SyncPad on ${e(a.name)}`, 'It connects by itself, and its files show up here.', '', ''];
     return null;
   }
   function files(a, b) {
     const e = H.esc, stop = blocked(a, b);
-    if (stop) return `<div class="p2msg"><div class="p2ic">${H.svg(stop[3] === 'on' ? 'toggle' : 'phone')}</div><h2>${stop[0]}</h2><p>${stop[1]}</p>${stop[2] ? `<button class="btn primary" data-do="${stop[3]}">${stop[2]}</button>` : ''}</div>`;
+    if (stop) return `<div class="p2msg">${!D.on || !b ? `<div class="p2duo"><i class="${a ? 'here' : ''}">${H.svg('phone')}</i>${SWAP}<i class="${b ? 'here' : ''}">${H.svg('phone')}</i></div>` : `<div class="p2ic">${H.svg('phone')}</div>`}<h2>${stop[0]}</h2><p>${stop[1]}</p>${stop[2] ? `<button class="btn primary" data-do="${stop[3]}">${stop[2]}</button>` : ''}</div>`;
     if (F && F.err) return `<div class="p2msg"><div class="p2ic">${H.svg('folder')}</div><h2>${e(F.err)}</h2><p>You can also send from the phone itself: on ${e(a.name)}, open More and tap Send to another phone.</p><button class="btn" data-do="again">Try again</button></div>`;
     if (!F || F.busy && !F.items.length) return '<div class="p2msg"><span class="spin"></span></div>';
     if (!F.items.length) return '<div class="p2msg"><p>This folder is empty</p></div>';
@@ -115,7 +115,8 @@ window.PhonesPage = (() => {
     if (!U) return;
     choose();
     const a = phone(from), b = phone(to), free = !blocked(a, b);
-    U.el.querySelector('.p2').classList.toggle('off', !D.on);
+    const root = $('.p2'); root.classList.toggle('off', !D.on);
+    root.classList.toggle('bare', !D.on || !b); root.classList.toggle('alone', (!D.on || !b) && !D.items.length);       // nothing to send yet: one card is enough
     if (!(document.activeElement && document.activeElement.matches('.p2 select'))) { put($('[data-side=from]'), side('from', a)); put($('[data-side=to]'), side('to', b)); }
     $('[data-side=from]').classList.toggle('none', !a); $('[data-side=to]').classList.toggle('none', !b);
     $('.p2swap').disabled = !a || !b;
@@ -175,7 +176,8 @@ window.PhonesPage = (() => {
   }
 
   const BODY = () => `<div class="p2">
-    <header class="ph"><h1>Phone to phone</h1><p class="sub">Send files and copied text from one phone to the other. They go through this laptop, so it has to be on.</p></header>
+    <header class="ph"><h1>Phone to phone</h1><p class="sub">Files and copied text from one phone to the other, through this laptop</p></header>
+    <p class="p2direct">${H.svg('phone')}<span>Your phones can do this without the laptop too. On one of them: <b>More</b>, <b>Phones</b>, <b>Show my code</b>. Scan it with the other.</span></p>
     <section class="p2pair"><div class="p2side" data-side="from"></div><button class="p2swap" data-do="swap" aria-label="Swap the two phones" title="Swap">${SWAP}</button><div class="p2side" data-side="to"></div></section>
     <div class="p2cols">
       <section class="card p2files"><div class="fhead"><button class="ibtn" data-do="up" aria-label="Up one folder"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><b></b><button class="ibtn" data-do="reload" aria-label="Reload">${H.svg('refresh')}</button></div>

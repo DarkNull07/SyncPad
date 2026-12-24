@@ -8,6 +8,7 @@ page sends is kept, and shown on the drawn phone. By hand or from a script:
 
     /do?state=ready|none|away|old|denied|stopped&why=locked&control=shell|addon|off|none
     /do?live=1  /do?turn=1  /do?still=1  /do?drop=1 (a gap)  /do?break=1 (a spoilt picture)  /do?bye=1  /do?clear=1
+    /do?black=1  /do?tips=1  /do?viewing=1  /do?via=USB  /do?files=active,400
     /do?sound=on|ask|denied|partial|error|old|app      what the phone says about its sound
     /log        what the page sent
 The sound is a tone the browser makes and posts to /tone. It goes the whole way, but is played with no volume.
@@ -78,11 +79,11 @@ class Phone:
     def __init__(self, emit):
         self.emit = emit
         self.state = {"state": "ready", "name": "Test phone", "via": "Wi-Fi", "why": "", "w": 0, "h": 0, "control": "", "ws": None,
-                      "sound": "off", "sound_set": {"on": False, "volume": 80, "mute": False}}
+                      "sound": "off", "sound_set": {"on": False, "volume": 80, "mute": False}, "id": "ab12", "tips": True}
         self.tone, self.sounding, self.lock = [], False, threading.Lock()
         self.size = self.TALL
         self.log, self.dots, self.text = [], [], ""
-        self.still = self.skip = self.spoil = False
+        self.still = self.skip = self.spoil = self.black = False
         self.paused = False
         self.key = None
         self.control = "shell"
@@ -118,6 +119,8 @@ class Phone:
         elif name == "mirror_stop":
             self.bye()
             self.tell(state="ready", ws=None)
+        elif name == "mirror_tips_seen":
+            self.state["tips"] = False
         elif name == "mirror_setup":
             self.control = "shell"
             self.emit("toast", {"text": "Control is ready over the cable", "tone": "ok"})
@@ -214,6 +217,8 @@ class Phone:
 
     def draw(self, base, t):
         w, h = base.size
+        if self.black:
+            return Image.new("RGBA", (w, h), (0, 0, 0))
         im = base.copy()
         d = ImageDraw.Draw(im)
         y = h * .55 + math.sin(t * 2) * h * .2
@@ -234,7 +239,7 @@ class Phone:
         im = Image.new("RGBA", (w, h), (24, 30, 38))
         d = ImageDraw.Draw(im)
         for i in range(0, h, 12):
-            d.rectangle((0, i, w, i + 12), fill=(28 + i * 30 // h, 36 + i * 24 // h, 52 + i * 40 // h))
+            d.rectangle((0, i, w, i + 12), fill=(28 + i * 200 // h, 70 + i * 40 // h, 150 - i * 60 // h))
         d.text((60, 40), "12:30", font=self.small, fill="white")
         for (x, y) in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, h // 2)):     # places to tap
             d.line((x - 60, y, x + 60, y), fill="white", width=4)
@@ -300,8 +305,8 @@ SHIM = """<script>
   const a=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:960,numberOfChannels:2,timestamp:k*20000,data:d});e.encode(a);a.close()}
  await e.flush();fetch('/tone',{method:'POST',body:JSON.stringify(o)})})();
 window.pywebview={api:new Proxy({},{get:(_,n)=>n==='then'?undefined:(...a)=>n==='init'?Promise.resolve({version:'demo',settings:{},
- status:{paired:true,connected:true,phone:'Test phone',via:'Wi-Fi',address:'127.0.0.1',port:0,away:'off'},devices:[],transfers:[],update:{},link:{peers:[],arrangement:[],options:{}},qr:''})
- :fetch('/api/'+n,{method:'POST',body:JSON.stringify(a)}).then(()=>null)})};
+ status:{paired:true,connected:true,phone:'Test phone',via:'Wi-Fi',address:'127.0.0.1',port:0,away:'off'},devices:[{id:'ab12',name:'Test phone',live:true,via:'Wi-Fi'}],transfers:[],update:{},link:{peers:[],arrangement:[],options:{}},qr:''})
+ :fetch('/api/'+n,{method:'POST',body:JSON.stringify(a)}).then(r=>r.json())})};
 addEventListener('load',()=>{new EventSource('/events').onmessage=e=>{const{k,d}=JSON.parse(e.data);SP.recv([{k,d}])}});
 </script>"""
 LATE = """<script>
@@ -344,8 +349,9 @@ def serve(port=8791):
                 phone.state["sound_set"].update(json.loads(body)[0])
                 phone.log.append({"t": "sound_set", **phone.state["sound_set"]})
             else:
+                phone.log.append({"t": "api", "name": self.path.rsplit("/", 1)[-1], "args": [str(a)[:80] for a in json.loads(body or b"[]")]})
                 phone.api(self.path.rsplit("/", 1)[-1])
-            self.reply(b"null")
+            self.reply(b'{"name":"Phone screen.png","copied":true}' if self.path == "/api/mirror_picture" else b"null")
 
         def do_GET(self):
             url = urlsplit(self.path)
@@ -402,6 +408,18 @@ def serve(port=8791):
                     phone.size = phone.size[::-1]
                 if "still" in q:
                     phone.still = q["still"] == "1"
+                if "black" in q:
+                    phone.black = q["black"] == "1"
+                if "tips" in q:
+                    phone.tell(tips=q["tips"] == "1")
+                if "via" in q:
+                    phone.tell(via=q["via"])
+                if "files" in q:              # state,done of a file of 1000 on its way to the phone
+                    st, done = q["files"].split(",")
+                    emit("transfers", [{"dev": "ab12", "laptop": False, "with": "phone", "note": "", "stalled": False, "count": 1, "rate": "", "left": "", "id": 5, "name": "holiday.jpg",
+                                        "state": st, "done": int(done), "size": 1000, "to_phone": True, "has_path": False, "sdone": done + " B", "ssize": "1 kB"}])
+                if "viewing" in q:
+                    emit("status", {"paired": True, "connected": True, "phone": "Test phone", "via": "Wi-Fi", "address": "", "port": 0, "away": "off", "viewing": q["viewing"] == "1"})
                 if "drop" in q:
                     phone.skip = True
                 if "break" in q:

@@ -1,5 +1,6 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.foundation.border
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
@@ -132,13 +133,13 @@ fun FilesPage(hub: Hub) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             if (path.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                     Tool(Icons.Rounded.ArrowUpward, "Up one folder") { up() }
                     if (searching) SearchField(query, { query = it }) {
                         val q = query; val at = path
                         busy = true
                         hub.fs.go(work = { search(at, q) }) { r -> Main.post { busy = false; if (path == at) r.fold({ folder = it }) { error = it.message } } }
-                    } else Text(path.trimEnd('\\').substringAfterLast('\\').ifEmpty { path }, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                    } else Text(path.trimEnd('\\').substringAfterLast('\\').ifEmpty { path }, color = Ink, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.7).sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
                     if (!searching) {
                         Tool(Icons.Rounded.Search, "Search here") { searching = true }
@@ -147,10 +148,10 @@ fun FilesPage(hub: Hub) {
                     } else Tool(Icons.Rounded.Close, "Close search") { searching = false; query = ""; tick++ }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(3.dp)) { if (busy && net) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = S1) }
+            Box(Modifier.fillMaxWidth().height(3.dp)) { if (busy && net) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark, trackColor = S1) }
             when {
-                !net -> Notice("Connect over Wi-Fi, USB or the internet to see your laptop's files.")
-                error != null -> Notice(error!!) { tick++ }
+                !net -> Told(Icons.Rounded.LinkOff, "Not connected", "Connect over Wi-Fi, USB or the internet to see your laptop's files.")
+                error != null -> Told(Icons.Rounded.FolderOff, "That did not open", error, "Try again") { tick++ }
                 path.isEmpty() -> roots?.let { Roots(it) { e -> go(e.path) } }
                 else -> folder?.let { f ->
                     val list = remember(f, sort) {
@@ -164,8 +165,9 @@ fun FilesPage(hub: Hub) {
                     LaunchedEffect(f.path) { state.scrollToItem(0) }
                     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${list.size}${if (f.more) "+" else ""} items", color = Dim, fontSize = 13.sp, style = Numbers, modifier = Modifier.padding(start = 6.dp).weight(1f))
-                        TextButton({ hidden = !hidden }) { Text(if (hidden) "Hide hidden" else "Show hidden", color = Dim, fontSize = 13.sp) }
-                        TextButton({ sort = Sort.entries[(sort.ordinal + 1) % 3] }) { Text(sort.label, color = Ink, fontSize = 13.sp) }
+                        Small(if (hidden) "Hide hidden" else "Show hidden", color = Dim) { hidden = !hidden }
+                        Gap(6)
+                        Small(sort.label) { sort = Sort.entries[(sort.ordinal + 1) % 3] }
                     }
                     if (list.isEmpty() && !busy) Notice(if (searching) "Nothing found here." else "This folder is empty.")
                     LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = if (picked.isEmpty()) 16.dp else 96.dp)) {
@@ -185,21 +187,21 @@ fun FilesPage(hub: Hub) {
 
         AnimatedVisibility(picked.isNotEmpty(), Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(140)) { it } + fadeIn(), exit = slideOutVertically(tween(110)) { it } + fadeOut()) {
             val chosen = folder?.items.orEmpty().filter { it.path in picked }
-            Row(Modifier.padding(12.dp).clip(R24).background(S3).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${chosen.size}", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, style = Numbers, modifier = Modifier.padding(horizontal = 14.dp))
-                Tool(Icons.Rounded.Download, "Save to phone") { chosen.forEach { hub.fetch(it) }; hub.notice = "Saving ${chosen.size} to your phone"; picked.clear() }
-                if (chosen.size == 1) Tool(Icons.Rounded.DriveFileRenameOutline, "Rename") { chosen[0].let { e -> ask = Ask("Rename", e.name, "Rename") { n -> run({ rename(e.path, n) }) { picked.clear(); tick++ } } } }
-                Tool(Icons.Rounded.DeleteOutline, "Delete") { ask = deleteAsk(chosen) { run({ chosen.forEach { trash(it.path) } }) { picked.clear(); tick++ } } }
-                Tool(Icons.Rounded.Close, "Clear selection") { picked.clear() }
+            Row(Modifier.padding(12.dp).clip(Pill).background(Accent).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${chosen.size}", color = OnAccent, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, style = Numbers, modifier = Modifier.padding(horizontal = 14.dp))
+                Tool(Icons.Rounded.Download, "Save to phone", OnAccent) { chosen.forEach { hub.fetch(it) }; hub.notice = "Saving ${chosen.size} to your phone"; picked.clear() }
+                if (chosen.size == 1) Tool(Icons.Rounded.DriveFileRenameOutline, "Rename", OnAccent) { chosen[0].let { e -> ask = Ask("Rename", e.name, "Rename") { n -> run({ rename(e.path, n) }) { picked.clear(); tick++ } } } }
+                Tool(Icons.Rounded.DeleteOutline, "Delete", OnAccent) { ask = deleteAsk(chosen) { run({ chosen.forEach { trash(it.path) } }) { picked.clear(); tick++ } } }
+                Tool(Icons.Rounded.Close, "Clear selection", OnAccent) { picked.clear() }
             }
         }
 
         var last by remember { mutableStateOf<Entry?>(null) }
         sheet?.let { last = it }
         AnimatedVisibility(sheet != null, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
-            Box(Modifier.fillMaxSize().background(Bg.copy(alpha = .7f)).clickable(remember { MutableInteractionSource() }, null) { sheet = null })
+            Box(Modifier.fillMaxSize().background(Scrim).clickable(remember { MutableInteractionSource() }, null) { sheet = null })
         }
-        AnimatedVisibility(sheet != null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(170)) { it }, exit = slideOutVertically(tween(120)) { it }) {
+        AnimatedVisibility(sheet != null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(320, easing = Ease)) { it }, exit = slideOutVertically(tween(120)) { it }) {
             last?.let { e ->
                 Sheet(hub, e,
                     open = { run({ open(e.path) }) { note -> hub.notice = note.ifEmpty { "Opened on the laptop" } }; sheet = null },
@@ -225,27 +227,26 @@ private fun AskDialog(a: Ask, close: () -> Unit) {
     AlertDialog(onDismissRequest = close, shape = R24, title = { Text(a.title) },
         text = {
             if (a.start == null) Body(a.note) else BasicTextField(text, { text = it.take(200) }, Modifier.fillMaxWidth().clip(R12).background(Bg).padding(14.dp),
-                textStyle = TextStyle(color = Ink, fontSize = 16.sp), cursorBrush = SolidColor(Accent), singleLine = true)
+                textStyle = TextStyle(color = Ink, fontSize = 16.sp), cursorBrush = SolidColor(Mark), singleLine = true)
         },
-        confirmButton = { TextButton({ close(); a.act(text.trim()) }, enabled = a.start == null || text.isNotBlank()) { Text(a.yes, color = if (a.start == null) Warn else Accent) } },
-        dismissButton = { TextButton(close) { Text("Cancel", color = Dim) } })
+        confirmButton = { Yes(a.yes, bad = a.start == null, enabled = a.start == null || text.isNotBlank()) { close(); a.act(text.trim()) } },
+        dismissButton = { No("Cancel", close) })
 }
 
 @Composable
-private fun Tool(icon: ImageVector, label: String, onTap: () -> Unit) = Box(Modifier.size(44.dp).tap(CircleShape, color = androidx.compose.ui.graphics.Color.Transparent, onTap = onTap),
-    contentAlignment = Alignment.Center) { Icon(icon, label, tint = Ink, modifier = Modifier.size(22.dp)) }
+private fun Tool(icon: ImageVector, label: String, tint: androidx.compose.ui.graphics.Color = Ink, onTap: () -> Unit) = Box(Modifier.size(44.dp).tap(CircleShape, color = androidx.compose.ui.graphics.Color.Transparent, held = tint.copy(alpha = .12f), onTap = onTap),
+    contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp)) }
 
 @Composable
 private fun RowScope.SearchField(value: String, set: (String) -> Unit, go: () -> Unit) = Box(Modifier.weight(1f).clip(R12).background(S1).padding(horizontal = 14.dp, vertical = 11.dp)) {
     if (value.isEmpty()) Text("Search this folder", color = Dim, fontSize = 16.sp)
-    BasicTextField(value, set, Modifier.fillMaxWidth().semantics { contentDescription = "Search this folder" }, textStyle = TextStyle(color = Ink, fontSize = 16.sp), cursorBrush = SolidColor(Accent), singleLine = true,
+    BasicTextField(value, set, Modifier.fillMaxWidth().semantics { contentDescription = "Search this folder" }, textStyle = TextStyle(color = Ink, fontSize = 16.sp), cursorBrush = SolidColor(Mark), singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { if (value.isNotBlank()) go() }))
 }
 
 @Composable
-private fun Notice(text: String, retry: (() -> Unit)? = null) = Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Notice(text: String) = Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     Text(text, color = Dim, fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    if (retry != null) { Gap(14); Action("Try again", onTap = retry) }
 }
 
 @Composable
@@ -253,10 +254,10 @@ private fun Roots(r: Pair<List<Entry>, List<Entry>>, open: (Entry) -> Unit) = Pa
     r.first.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { e ->
-                Row(Modifier.weight(1f).tap(R18) { open(e) }.height(64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(when (e.kind) { "desktop" -> Icons.Rounded.DesktopWindows; "download" -> Icons.Rounded.Download; "document" -> Icons.Rounded.Description
-                        "picture" -> Icons.Rounded.Image; "video" -> Icons.Rounded.Movie; "music" -> Icons.Rounded.MusicNote; else -> Icons.Rounded.Folder }, null, tint = Accent, modifier = Modifier.size(24.dp))
-                    Text(e.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.weight(1f).tap(R18) { open(e) }.border(1.dp, Edge, R18).height(68.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Badge(when (e.kind) { "desktop" -> Icons.Rounded.DesktopWindows; "download" -> Icons.Rounded.Download; "document" -> Icons.Rounded.Description
+                        "picture" -> Icons.Rounded.Image; "video" -> Icons.Rounded.Movie; "music" -> Icons.Rounded.MusicNote; else -> Icons.Rounded.Folder }, size = 38)
+                    Text(e.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -304,20 +305,20 @@ private fun preview(hub: Hub, path: String, width: Int, on: Boolean): State<Imag
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Line(hub: Hub, e: Entry, picked: Boolean, onLong: () -> Unit, onTap: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(R18).background(if (picked) S2 else Bg).combinedClickable(onClick = onTap, onLongClick = onLong).padding(horizontal = 6.dp, vertical = 8.dp),
+    Modifier.fillMaxWidth().clip(R18).background(if (picked) Accent.copy(alpha = if (look.dark) .18f else .35f) else Bg).combinedClickable(onClick = onTap, onLongClick = onLong).padding(horizontal = 6.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {
     val pic by preview(hub, e.path, 132, !e.dir && ext(e.name) in Pictures)
-    Box(Modifier.size(44.dp).clip(R12).background(S1), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(44.dp).clip(R12).background(if (picked) Accent else S1).border(1.dp, if (picked) Accent else Edge, R12), contentAlignment = Alignment.Center) {
         val p = pic
         when {
-            picked -> Icon(Icons.Rounded.Check, "Selected", tint = Accent, modifier = Modifier.size(24.dp))
+            picked -> Icon(Icons.Rounded.Check, "Selected", tint = OnAccent, modifier = Modifier.size(24.dp))
             p != null -> Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else -> Icon(iconFor(e), null, tint = if (e.dir) Accent else Ink, modifier = Modifier.size(23.dp))
+            else -> Icon(iconFor(e), null, tint = if (e.dir) Mark else Ink, modifier = Modifier.size(23.dp))
         }
     }
     Column(Modifier.weight(1f)) {
-        Text(e.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        Text(e.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         val when_ = if (e.time > 0) Stamp.format(Date(e.time)) else ""
         Text(listOf(if (e.dir) "" else fileSize(e.size), e.inside.ifEmpty { when_ }).filter { it.isNotEmpty() }.joinToString(", "),
             color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis, style = Numbers)
@@ -326,9 +327,10 @@ private fun Line(hub: Hub, e: Entry, picked: Boolean, onLong: () -> Unit, onTap:
 
 @Composable
 private fun Sheet(hub: Hub, e: Entry, open: () -> Unit, save: () -> Unit, view: () -> Unit, reveal: () -> Unit, rename: () -> Unit, delete: () -> Unit) = Column(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(S1).clickable(remember { MutableInteractionSource() }, null) {}.padding(16.dp),
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Menu).clickable(remember { MutableInteractionSource() }, null) {}.padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
 ) {
+    Grip()
     val big by preview(hub, e.path, 1080, ext(e.name) in Pictures)
     val text by produceState<String?>(null, e.path) {
         if (ext(e.name) !in Texts) return@produceState
@@ -336,11 +338,11 @@ private fun Sheet(hub: Hub, e: Entry, open: () -> Unit, save: () -> Unit, view: 
         hub.fs.go(wanted = { alive }, work = { text(e.path) }) { r -> Main.post { if (alive) value = r.getOrNull() } }
         awaitDispose { alive = false }
     }
-    big?.let { Image(it, e.name, Modifier.fillMaxWidth().heightIn(max = 340.dp).clip(R18).background(Bg), contentScale = ContentScale.Fit) }
+    big?.let { Image(it, e.name, Modifier.fillMaxWidth().heightIn(max = 340.dp).clip(R18).background(S2), contentScale = ContentScale.Fit) }
     text?.let { Text(it, color = Ink, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(R18).background(Bg).verticalScroll(rememberScrollState()).padding(14.dp)) }
+        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(R18).background(S2).verticalScroll(rememberScrollState()).padding(14.dp)) }
     Column(Modifier.padding(horizontal = 4.dp)) {
-        Text(e.name, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+        Text(e.name, color = Ink, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.4).sp, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
         Text("${fileSize(e.size)}, ${Stamp.format(Date(e.time))}", color = Dim, fontSize = 14.sp, style = Numbers)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -356,7 +358,7 @@ private fun Sheet(hub: Hub, e: Entry, open: () -> Unit, save: () -> Unit, view: 
 }
 
 @Composable
-private fun RowScope.Small(label: String, icon: ImageVector, onTap: () -> Unit) = Column(Modifier.weight(1f).tap(R18, color = S1, onTap = onTap).padding(vertical = 10.dp),
+private fun RowScope.Small(label: String, icon: ImageVector, onTap: () -> Unit) = Column(Modifier.weight(1f).tap(R18, color = Menu, onTap = onTap).padding(vertical = 10.dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Icon(icon, null, tint = Ink, modifier = Modifier.size(22.dp))
     Text(label, color = Dim, fontSize = 12.sp, maxLines = 1)
