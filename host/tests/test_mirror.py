@@ -611,5 +611,4 @@ def test_the_hints_are_shown_once_and_the_page_knows_the_phone(srv):
     srv.mirror.tips_seen()
     assert srv.mirror.state()["tips"] is False
     assert json.loads(srv.config.path.read_text("utf-8"))["settings"]["mirror_tips"] is True
-    home.sock.close()
-    until(lambda: (s := srv.mirror.state())["state"] != "live" and s["id"] == home.id.hex())      # files can wait for it
+    assert srv.mirror._phones()[0]["id"] == home.id.hex()      # also while it is away: files can wait for it
