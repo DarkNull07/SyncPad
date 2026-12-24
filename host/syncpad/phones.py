@@ -226,16 +226,17 @@ class Phones:
         others = [d for d in phones if d != viewer and self.able.get(d) is not False][:30]
         live = {s.device_id for s in self.server.all_sessions()}
         return {"t": "phones", "on": True, "list": [{"h": self._tag(viewer, d), "name": phones[d], "live": d in live,
-                                                     "auto": self._trusted(viewer, d), "r": self._hint(d)} for d in others]}
+                                                     "auto": self._trusted(viewer, d), **self._hint(d)} for d in others]}
 
     def _hint(self, device):
-        return hint(self.server.config.devices.get(device, {}).get("remote"))
+        r = hint(self.server.config.devices.get(device, {}).get("remote"))
+        return {"r": r} if r else {}
 
     def _view(self, i, device, phones):
         out = i.src == device
         return {"id": i.id, "b": i.batch, "dir": "out" if out else "in", "kind": i.kind, "name": i.name, "size": i.size,
                 "who": phones.get(i.dst if out else i.src, "Phone"), "state": i.state, "why": i.why, "full": i.full, "given": i.given,
-                **({"d": i.d, "r": self._hint(i.src)} if i.d and not out else {})}
+                **({"d": i.d, **self._hint(i.src)} if i.d and not out else {})}
 
     # ---- a new send
     def _add(self, src, dst, things, secret=False, d=""):
