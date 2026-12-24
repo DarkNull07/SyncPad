@@ -47,7 +47,7 @@ class PeerService : Service() {
         if (!shown) { stopSelf(); return START_NOT_STICKY }        // Android does not allow it now. Opening SyncPad starts it again
         now = this
         movedAt = SystemClock.elapsedRealtime()
-        if (intent == null) phones.network(phones.wifi)            // Android ended SyncPad and brought it back: says hello again
+        if (!(application as App).hub.inFront) phones.network(phones.wifi)        // after a restart nobody has said hello yet
         look()
         return if (phones.staying) START_STICKY else START_NOT_STICKY
     }

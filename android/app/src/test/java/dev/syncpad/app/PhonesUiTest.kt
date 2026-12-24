@@ -150,7 +150,7 @@ class PhonesUiTest {
         phones.book.put(two); net.onWay(two.id, Way.RELAY); phones.picked = one.id
         await("two") { phones.there(two.id) }; laptop("Old tablet", "Spare phone"); idle(300); save("several$tag")
         rule.onNodeWithText("Through your laptop").performScrollTo(); idle()
-        rule.onNodeWithText("Old tablet").performScrollTo(); tap("Old tablet"); idle(500); rule.onNodeWithText("Clipboard", useUnmergedTree = false).assertExists(); save("laptop$tag")
+        rule.onNodeWithText("Old tablet").performScrollTo(); tap("Old tablet"); idle(500); assertEquals("one for each way", 2, rule.onAllNodes(hasText("Clipboard")).fetchSemanticsNodes().size); rule.onNodeWithText("Spare phone").performScrollTo(); save("laptop$tag")
         hub.p2p.pending = P2p.Pending(listOf(Uri.parse("content://a/b"), Uri.parse("content://a/c")), null); idle(400); save("send_to$tag")
         hub.p2p.pending = null; phones.share.rows.clear(); idle(400)
         for ((name, stage) in listOf("radio_search" to Radio.Stage.SEARCHING, "radio_on" to Radio.Stage.ON, "radio_failed" to Radio.Stage.FAILED)) {
@@ -289,6 +289,11 @@ class PhonesUiTest {
         tap("Cancel"); assertEquals(Radio.Stage.OFF, radio.stage)
         net.onWay(one.id, Way.NEARBY); await("there") { phones.there(one.id) }
         assertFalse(has("No Wi-Fi?"))
+    }
+
+    @Test fun radioStopsSearchingWhenLeft() {
+        phones.book.put(one); phones.stay(true); hub.foreground(); page()
+        radio.start(""); idle(); hub.background(); idle(); assertEquals(Radio.Stage.OFF, radio.stage)
     }
 
     @Test fun radioIsHiddenWhereItCannotWork() { radio.possible = false; phones.book.put(one); phones.network(false); page(); assertFalse(has("No Wi-Fi?")) }

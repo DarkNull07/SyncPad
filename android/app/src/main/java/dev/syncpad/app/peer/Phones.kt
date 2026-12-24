@@ -140,7 +140,11 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
         settle(); shortcuts()
     }
 
-    fun left() { pairing.left(); settle() }
+    fun left() {
+        pairing.left()
+        if (radio.stage == Radio.Stage.SEARCHING || radio.stage == Radio.Stage.CONNECTING) radio.stop()        // searching takes power, and nobody looks
+        settle()
+    }
 
     /** SyncPad is not in front. Nothing is held open that nobody needs. */
     fun rest() {
