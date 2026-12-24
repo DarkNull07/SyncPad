@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0, 24 December 2026
+
+- The phone app has a new look, the same as the window on the laptop: light, dark, or as Android has it
+- More on the phone starts with a map of your devices: how each is connected, its delay and this phone's battery, with quick actions below
+- Search on the phone finds pages, settings, your deck keys and things to do on the laptop
+- Phone to phone without a laptop: one phone shows a code, the other scans it, and photos, files and copied text go straight between the two
+- Two phones find each other on the same Wi-Fi or a hotspot, and over the internet when they are apart. Without any network they can connect by radio (Wi-Fi Direct)
+- A transfer between two phones goes on where it stopped after a break, and a file is kept only if it arrived whole
+- Phones that are paired directly and also know the same laptop use it by themselves when they cannot reach each other
+- Stay reachable: receive from your other phones while SyncPad is closed. Off from the start, and it needs a little battery
+- The Phone screen page on the laptop is much calmer: the phone is the page, with one small bar beside it. Take a picture of the phone's screen, or drop files on the phone to send them
+- Good to know: direct phone to phone is new and not widely tested on real phones yet, above all the radio link. Both phones need this version. Android asks for nearby devices (location before Android 13) only for the radio link
+
 ## 0.11.0, 23 December 2026
 
 - Through the internet, View and control answers much faster when the two networks allow no direct path: about 0.13 seconds instead of 0.75 in our test. SyncPad now picks the nearest relay itself, it used to end up on one in the USA
