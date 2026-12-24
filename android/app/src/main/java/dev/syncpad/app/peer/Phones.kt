@@ -61,8 +61,26 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
         val line = net.onLine
         net.onLine = { p, l -> main.post { settle(true) }; line(p, l) }
         // Once the radio link is up the phones can find each other there.
-        radio.onLink = { _, _ -> greet() }
+        radio.onLink = { mine, other -> linked = true; hint(mine, other); greet() }
+        told = null
     }
+
+    // For the real PeerNet, which wants to know more than its interface says. Set where it is made (Hub.kt).
+    /** This phone's and the other's address on the radio link. "" once it is gone: IrohPeers.hint. */
+    var hint: (mine: String, other: String?) -> Unit = { _, _ -> }
+    /** Whether SyncPad is in front, and if not, whether others may still reach it: IrohPeers.state. */
+    var tell: (front: Boolean, keep: Boolean) -> Unit = { _, _ -> }
+    private var told: Pair<Boolean, Boolean>? = null
+    private fun tellNet() { val now = hub.inFront to needed; if (now != told) { told = now; work.execute { tell(now.first, now.second) } } }
+
+    // ---- the radio link
+    val offersRadio get() = radio.possible && radio.stage == Radio.Stage.OFF
+    private var linked = false
+    fun radioOff() { radio.stop(); unlinked() }
+    /** The link can also end by itself, when the other phone goes. */
+    private fun unlinked() { if (linked && radio.stage != Radio.Stage.ON) { linked = false; hint("", null) } }
+    /** Searching takes power, so it ends when nobody looks. A link that is up stays. */
+    fun stopSearch() { if (radio.stage == Radio.Stage.SEARCHING || radio.stage == Radio.Stage.CONNECTING) radio.stop() }
 
     // ---- the phones
     val all get() = book.all
@@ -129,6 +147,7 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
 
     /** Starts the service if it is needed and tells one that runs to look again. */
     fun settle(coming: Boolean = false) {
+        tellNet(); unlinked()
         val s = PeerService.now
         if (s != null) s.look(coming) else if (needed) PeerService.start(ctx)
     }
@@ -142,7 +161,7 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
 
     fun left() {
         pairing.left()
-        if (radio.stage == Radio.Stage.SEARCHING || radio.stage == Radio.Stage.CONNECTING) radio.stop()        // searching takes power, and nobody looks
+        stopSearch()
         settle()
     }
 
@@ -152,7 +171,7 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
         if (needed) return
         if (choosing != null) return                               // only looking for a photo to send
         val ids = all.map { it.id }
-        if (radio.stage != Radio.Stage.OFF) radio.stop()
+        if (radio.stage != Radio.Stage.OFF) radioOff()
         work.execute { ids.forEach { if (!hub.inFront && !needed) net.drop(it) } }
     }
 
@@ -288,7 +307,7 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
             val m = next(Step.Done(p))
             save(p)
             main.postDelayed({ if (m == turn) step = null }, 2600)
-        } else if (step is Step.Showing && (why == "late" || why.isEmpty()) && SystemClock.elapsedRealtime() - shownAt > 5000) invite()      // simply a new one
+        } else if (step is Step.Showing && (why == "late" || why == "old" || why.isEmpty()) && SystemClock.elapsedRealtime() - shownAt > 5000) invite()      // simply a new one
         else if (why.isEmpty() && step !is Step.Showing) next(null)                 // called off
         else fail(why)
     }

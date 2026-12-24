@@ -294,6 +294,27 @@ class PhonesUiTest {
         assertFalse(has("No Wi-Fi?"))
     }
 
+    /** Not paired yet and no network: first the link, then the code. */
+    @Test fun radioBeforePairing() {
+        page(); phones.network(false); phones.pairing.show()
+        await("code") { (phones.pairing.step as? Step.Showing)?.link != null }; save("code_no_wifi")
+        tap("No Wi-Fi? Connect the phones directly first"); idle(400)
+        assertNull(phones.pairing.step); assertTrue(has("It can take a minute"))
+        radio.why = "Accept the question on the other phone."; idle(); assertTrue(has("Accept the question on the other phone."))
+        val heard = ArrayList<String>(); phones.hint = { m, o -> heard += "$m $o" }
+        radio.stage = Radio.Stage.ON; radio.why = ""; radio.onLink("192.168.49.1", null); idle()
+        assertTrue(has("Now show the code")); save("radio_unpaired")
+        tap("Disconnect"); assertEquals(listOf("192.168.49.1 null", " null"), heard)
+    }
+
+    @Test fun theNetworkSideHearsWhetherAnyoneIsReachable() {
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        phones.tell = { f, k -> heard += "$f $k" }
+        phones.book.put(one); hub.foreground(); await("front") { heard.lastOrNull() == "true false" }
+        hub.background(); await("left") { heard.last() == "false false" }
+        hub.foreground(); phones.stay(true); hub.background(); await("stays") { heard.last() == "false true" }
+    }
+
     @Test fun radioStopsSearchingWhenLeft() {
         phones.book.put(one); phones.stay(true); hub.foreground(); page()
         radio.start(""); idle(); hub.background(); idle(); assertEquals(Radio.Stage.OFF, radio.stage)

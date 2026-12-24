@@ -91,10 +91,8 @@ fun PhonesPage(shell: Shell) {
             var adding by rememberSaveable { mutableStateOf(false) }
             Opens("Pair another phone", null, Icons.Rounded.Add, adding) { adding = !adding }
             Folds(adding) {
-                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Action("Show my code", Modifier.weight(1f)) { adding = false; phones.pairing.show() }
-                    Action("Scan a code", Modifier.weight(1f)) { adding = false; shell.scanPhone() }
-                }
+                RowItem("Show my code", null, Icons.Rounded.QrCode2, onTap = { adding = false; phones.pairing.show() })
+                RowItem("Scan a code", null, Icons.Rounded.QrCodeScanner, onTap = { adding = false; shell.scanPhone() })
             }
             Toggle("Stay reachable", "Receives even while SyncPad is closed, for a little more battery.", phones.book.stay) { on ->
                 if (on) shell.allow(noteRight) { phones.stay(true) } else phones.stay(false)
@@ -261,25 +259,30 @@ private fun LaptopPhones(hub: Hub, others: List<Other>) = Card {
     }
 }
 
+/** Asks Android for everything it needs at once, then searches. Both people tap this. */
+internal fun radio(shell: Shell) = shell.hub.phones.radio.let { r ->
+    shell.allow(r.missing()) { ok -> if (ok) r.start(shell.hub.phoneName) else shell.hub.notice = "Android needs your permission to find phones nearby" }
+}
+
 /** Two phones without any network between them. Quiet: most people never need it. */
 @Composable
 private fun RadioRow(shell: Shell, to: Peer?) {
     val phones = shell.hub.phones
     val r = phones.radio
     // It searches only while somebody looks at it.
-    DisposableEffect(r) { onDispose { if (r.stage == Radio.Stage.SEARCHING || r.stage == Radio.Stage.CONNECTING) r.stop() } }
+    DisposableEffect(r) { onDispose { phones.stopSearch() } }
     if (!r.possible) return
     val off = r.stage == Radio.Stage.OFF
     if (off && if (to == null) phones.wifi else phones.there(to.id)) return
-    val go = { shell.allow(r.missing()) { ok -> if (ok) r.start(shell.hub.phoneName) else shell.hub.notice = "Android needs your permission to find phones nearby" } }
+    val go = { radio(shell) }
     if (off) return Row(Modifier.fillMaxWidth().tap(R18, color = Bg, onTap = go).heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Rounded.WifiOff, null, tint = Dim, modifier = Modifier.size(20.dp))
         Text("No Wi-Fi? Connect the phones directly", color = Dim, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
     }
     val (title, note) = when (r.stage) {
-        Radio.Stage.SEARCHING -> "Looking for the other phone" to "Tap the same there too, and keep the phones close."
-        Radio.Stage.CONNECTING -> "Connecting the phones" to "If one of them asks, allow it."
-        Radio.Stage.ON -> "The phones are connected directly" to "No Wi-Fi needed."
+        Radio.Stage.SEARCHING -> "Looking for the other phone" to "Tap the same there too and keep them close. It can take a minute."
+        Radio.Stage.CONNECTING -> "Connecting the phones" to "It can take a minute."
+        Radio.Stage.ON -> "The phones are connected directly" to if (to == null) "Now show the code on one and scan it with the other." else "No Wi-Fi needed."
         else -> "That did not work" to "Keep the phones close and try again on both."
     }
     Column(Modifier.fillMaxWidth().clip(R24).background(S1).padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
@@ -287,7 +290,7 @@ private fun RadioRow(shell: Shell, to: Peer?) {
             when (r.stage) { Radio.Stage.ON -> Accent; Radio.Stage.FAILED -> Warn; else -> Ink }) 
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (r.stage == Radio.Stage.FAILED) Action("Try again", Modifier.weight(1f)) { go() }
-            Action(when (r.stage) { Radio.Stage.ON -> "Disconnect"; Radio.Stage.FAILED -> "Close"; else -> "Cancel" }, Modifier.weight(1f)) { r.stop() }
+            Action(when (r.stage) { Radio.Stage.ON -> "Disconnect"; Radio.Stage.FAILED -> "Close"; else -> "Cancel" }, Modifier.weight(1f)) { phones.radioOff() }
         }
     }
 }
@@ -342,14 +345,6 @@ private fun Transfers(hub: Hub) {
     if (all.any { !it.row.item.out && !it.row.item.clip && it.row.item.state == Item.DONE }) Body("Received files are in Downloads/SyncPad.", modifier = Modifier.padding(horizontal = 4.dp))
 }
 
-/** What [P2pWire] says for both kinds, without the laptop where there is none. */
-private fun directWords(i: Item, there: Boolean) = when {
-    i.state == Item.ASKING && i.out && !there -> "It gets it when SyncPad is opened there"
-    i.state == Item.FAILED && i.why == "restarted" -> "${i.who} does not have it any more"
-    i.state == Item.FAILED && i.why == "full" -> "There is no free space left"
-    else -> P2pWire.words(i, there, online = true)
-}
-
 /** Straight to the other phone there is one way only, not one to the laptop and one from it. */
 private fun directPart(i: Item, moved: Long) =
     if (i.over || i.clip || i.size <= 0 || i.state != Item.ACCEPTED) null else (maxOf(moved, i.given).toFloat() / i.size).coerceIn(0f, 1f)
@@ -375,7 +370,7 @@ private fun PhoneRow(hub: Hub, l: Line) {
             val part = if (l.direct) directPart(i, r.moved) else P2pWire.part(i, r.moved)
             if (part != null) Bar(part)
             val words = if (r.lost && !i.over) "Goes on when the connection is back" else if (r.uri != null) "Saved, tap to open"
-                else (if (l.direct) directWords(i, there) else P2pWire.words(i, there, online)) + if (part != null && online) ", ${(part * 100).toInt()}%" else ""
+                else P2pWire.words(i, there, online) + if (part != null && online) ", ${(part * 100).toInt()}%" else ""
             Text(words, color = if (bad) Warn else Dim, fontSize = 13.sp, lineHeight = 17.sp, style = Numbers)
         }
         when {
