@@ -1,58 +1,106 @@
-/* SyncPad window · the "Phone screen" section (mirror.js). Colours and shapes come from app.css. */
-.page.mirpage{padding-bottom:18px;overflow:hidden auto}
-.mir{display:grid;grid-template:"head main" auto "side main" 1fr/minmax(260px,312px) minmax(0,1fr);gap:0 28px;height:100%;min-height:380px}
-.mir>.ph{grid-area:head}.mir .mmain{grid-area:main;display:flex;flex-direction:column;align-items:center;gap:10px;min-width:0;min-height:0}
-.mir .mside{grid-area:side;display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.mcards{display:flex;flex-direction:column;gap:12px}.mcards .card{padding:16px 18px}
-.mir.below{grid-template:"head" auto "main" minmax(0,1fr) "side" auto/minmax(0,1fr);gap:0}.mir.below .ph{margin-bottom:14px}
-.mir.below .mside{margin-top:12px;overflow:visible;gap:8px}.mir.below .mcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));align-items:start}.mir.below .mnote{grid-column:1/-1}
+/* SyncPad window · the "Phone screen" section (mirror.js). Colours and shapes come from app.css.
+   fit() in mirror.js puts the phone, the bar and the light in their places and says how much room there is beside the phone. */
+.page.mirpage{padding:0;overflow:hidden auto}
+.mir{--ease:cubic-bezier(.23,1,.32,1);position:relative;height:100%;min-height:380px;overflow:clip}
+.mir.exp{position:fixed;inset:40px 0 0;z-index:8;height:auto;min-height:0;background:var(--bg);app-region:no-drag}
 
-.mview{flex:1;width:100%;min-height:0;display:grid;place-items:center}
-.mframe{background:var(--deep);box-shadow:0 0 0 1px var(--heroline),0 24px 50px var(--shadow);flex:none;transition:box-shadow .2s}
+/* the light around the phone, in the colours of its picture */
+.mglow{position:absolute;pointer-events:none;opacity:0;transition:opacity 1.2s}.mir.shown.lit .mglow{opacity:.5}[data-theme=dark] .mir.shown.lit .mglow{opacity:.42}
+.mglow canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .95s linear}.mglow canvas.on{opacity:1}
+
+/* the phone */
+.mframe{position:absolute;background:var(--deep);box-shadow:0 0 0 1px var(--heroline),0 24px 50px var(--shadow);transition:box-shadow .2s}
 .mframe.typing{box-shadow:0 0 0 2px var(--acc),0 24px 50px var(--shadow)}
-.mscreen{position:relative;width:100%;height:100%;overflow:hidden;background:linear-gradient(160deg,#2c3e50,#0f1418 60%,#1d2b1a);touch-action:none}
+.mscreen{position:relative;width:100%;height:100%;overflow:hidden;background:radial-gradient(120% 60% at 85% 108%,rgba(200,242,80,.34),transparent 70%),radial-gradient(90% 50% at 5% 0%,rgba(96,132,150,.4),transparent 75%),linear-gradient(170deg,#202a2c,#10140f 70%);touch-action:none}
 .mscreen canvas{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .25s}
 .mir.shown .mscreen canvas{opacity:1}.mir.shown .mscreen{background:#000}
 .mtype{position:absolute;left:12px;bottom:8px;width:1px;height:1.4em;padding:0;border:0;opacity:0;resize:none;outline:0;pointer-events:none;user-select:text;overflow:hidden}
 .mover{position:absolute;inset:0;display:grid;place-items:center;padding:14px;overflow:auto;color:#fff;transition:opacity .2s}
 .mir.shown .mover{opacity:0;pointer-events:none}
-.mmsg{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;max-width:300px;animation:rise .45s cubic-bezier(.23,1,.32,1) both}
-.mmsg b{font:700 17px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;text-wrap:balance}.mmsg p{font-size:12.5px;color:rgba(255,255,255,.74);text-wrap:balance}
+.mmsg{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;max-width:300px;animation:rise .45s var(--ease) both}
+.mmsg b{font:700 19px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:anywhere}.mmsg p{font-size:13px;color:rgba(255,255,255,.78);text-wrap:balance}
 .mic{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:rgba(255,255,255,.12);margin-bottom:6px}.mic svg{width:22px;height:22px}.mic .spin{border-color:rgba(255,255,255,.25);border-top-color:var(--acc)}
-.mmsg .btn{margin-top:12px;padding:11px 26px;font-size:15px}.mmsg .mquiet{background:rgba(255,255,255,.16);color:#fff;font-size:14px;padding:9px 20px}.mmsg .mquiet:hover{background:rgba(255,255,255,.24)}
+.mmsg .btn{margin-top:14px;padding:11px 28px;font-size:15px}.mmsg .mquiet{background:rgba(255,255,255,.16);color:#fff;font-size:14px;padding:9px 20px}.mmsg .mquiet:hover{background:rgba(255,255,255,.24)}
 .mframe.tight .mic{display:none}.mframe.tight .mmsg .btn{margin-top:6px;padding:8px 20px}
+.mflash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 
-.mbar{position:relative;display:flex;align-items:center;gap:2px;padding:4px;border-radius:99px;background:var(--card);border:1px solid var(--line);flex:none;transition:opacity .2s}
-.mir:not(.live) .mbar{opacity:0;pointer-events:none}
-.mbtn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--ink);transition:background .15s,color .15s,transform .1s ease-out,opacity .2s}
-.mbtn:hover:not(:disabled){background:var(--hover)}.mbtn:active:not(:disabled){transform:scale(.92)}.mbtn:disabled{opacity:.35}
-.mbtn.mstop{color:var(--bad)}.msep{width:1px;height:18px;background:var(--line);margin:0 4px}
-.mlive{display:none;font-size:12px;color:var(--dim);padding:0 12px 0 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* files are over the window: the phone is the place to let them go */
+.mland{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;text-align:center;color:#fff;background:rgba(14,15,12,.5);opacity:0;pointer-events:none;transition:opacity .18s,background .18s;border-radius:inherit}
+.mland::after{content:"";position:absolute;inset:8px;border:2px dashed rgba(255,255,255,.5);border-radius:18px;transition:border-color .18s,inset .3s var(--ease)}
+.mland span{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.16);transition:background .18s,color .18s,transform .4s cubic-bezier(.34,1.3,.64,1)}.mland svg{width:26px;height:26px}
+.mland b{font-weight:600;text-wrap:balance;overflow-wrap:anywhere}
+.dragging .mir.takes .mland{opacity:1}.mframe.over .mland{background:rgba(14,15,12,.74)}.mframe.over .mland::after{border:3px solid var(--acc);inset:4px}.mframe.over .mland span{background:var(--acc);color:var(--accink);transform:scale(1.14)}
+body:has(.mir.takes) .dock.on{transform:translate(-50%,calc(100% + 40px));visibility:hidden}
 
-.mdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--dotok);margin-right:8px;vertical-align:1px}
-.mcards [data-line]{font-variant-numeric:tabular-nums;min-height:1.45em}
-.mcards .m b{color:var(--ink);font-weight:600}
-.mkeys{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin-top:8px}.mkeys span{color:var(--ink)}.mkeys i{font-style:normal;text-align:right}
-.mctl .masked{margin-top:10px}.mctl>.btn{margin-top:12px}
-.mway{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}.mway b{display:block;font-weight:600;font-size:13px}.mway small{display:block;font-size:12px;margin-top:1px}.mway .btn{margin-top:8px}
-.mir .mnote{margin:0 4px}
-.mother{display:flex;align-items:center;gap:8px;margin:0 4px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}.mother svg{width:14px;height:14px}
-.mctl.nudge{animation:nudge .6s cubic-bezier(.23,1,.32,1)}@keyframes nudge{30%{box-shadow:0 0 0 3px var(--acc);transform:scale(1.015)}}
+/* the corner: the page's name, or while it is live the phone's */
+.mcorner{position:absolute;left:22px;top:18px;z-index:3;display:flex;align-items:center;gap:8px}
+.mhead{padding:12px 0 0 14px}.mhead h1{font-size:30px}.mhead .sub{margin-top:6px}
+.mchip,.mlook{display:inline-flex;align-items:center;height:32px;padding:0 13px;border-radius:99px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line),0 4px 14px var(--shadow);font-size:13px;white-space:nowrap;transition:background .15s,transform .1s ease-out}
+.mchip b{font-weight:600;max-width:200px;overflow:hidden;text-overflow:ellipsis}.mchip:active,.mlook:active{transform:scale(.97)}
+.mdot{width:8px;height:8px;border-radius:50%;background:var(--dotok);margin-right:8px;flex:none}
+.mfacts{display:grid;grid-template-columns:0fr;opacity:0;color:var(--dim);font-variant-numeric:tabular-nums;transition:grid-template-columns .3s var(--ease),opacity .2s}.mfacts>span{overflow:hidden;min-width:0}
+.mchip:hover .mfacts,.mchip:focus-visible .mfacts,.mchip.open .mfacts{grid-template-columns:1fr;opacity:1}.mfacts>span::before{content:"";display:inline-block;width:10px}
+.meye{display:inline-flex;align-items:center;gap:6px;margin-left:10px;padding-left:10px;border-left:1px solid var(--line)}.meye svg{width:14px;height:14px}
+.mlook{gap:7px;font-weight:600}.mlook:hover{background:var(--acc);color:var(--accink)}.mlook[aria-expanded=true]{background:var(--ink);color:var(--bg)}
+.mlook.nudge{animation:nudge .6s var(--ease)}@keyframes nudge{30%{box-shadow:0 0 0 4px var(--acc);transform:scale(1.06)}}
 
-.mir.exp{position:absolute;inset:0;z-index:3;display:block;padding:10px 12px;background:var(--bg);min-height:0;height:auto}
-.mir.exp>.ph,.mir.exp .mside{display:none}.mir.exp .mmain{height:100%;gap:8px}.mir.exp .mlive{display:block}
-.mir.exp .mframe{box-shadow:0 0 0 1px var(--heroline)}.mir.exp .mframe.typing{box-shadow:0 0 0 2px var(--acc)}
+/* the bar */
+.mbar{position:absolute;z-index:3;display:flex;align-items:center;gap:2px;padding:5px;border-radius:99px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 10px 28px var(--shadow);transform:translate(-50%,0);transition:opacity .25s,visibility 0s}
+.rail .mbar{flex-direction:column;transform:translate(0,-50%)}.mnav{display:contents}
+.mir:not(.live) .mbar{opacity:0;visibility:hidden;transition:opacity .15s,visibility 0s .15s}
+.mbtn{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--ink);transition:background .15s,color .15s,scale .1s ease-out,opacity .2s}.mbtn svg{width:17px;height:17px}
+.mbtn:hover:not(:disabled),.mbtn[aria-expanded=true]{background:var(--hover)}.mbtn:active:not(:disabled){scale:.92}.mbtn:disabled{opacity:.35}
+[data-theme=light] .mbtn:hover:not(:disabled){background:rgba(14,15,12,.08)}[data-theme=dark] .mbtn:hover:not(:disabled){background:rgba(255,255,255,.09)}
+.mbtn.mstop{color:var(--bad)}.msep{width:1px;height:18px;background:var(--line);margin:0 4px}.rail .msep{width:18px;height:1px;margin:4px 0}
+.mbtn[data-tip]:not([data-tip=""])::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 11px);transform:translate(-50%,3px);padding:4px 10px;border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap;background:var(--hero);color:var(--herofg);box-shadow:0 0 0 1px var(--heroline);opacity:0;pointer-events:none;transition:opacity .12s,transform .2s var(--ease)}
+.rail .mbtn[data-tip]:not([data-tip=""])::after{left:calc(100% + 11px);bottom:auto;top:50%;transform:translate(-3px,-50%)}
+.mbtn[data-tip]:is(:hover,:focus-visible)::after{opacity:1;transform:translate(-50%,0);transition-delay:.25s,.25s}.rail .mbtn[data-tip]:is(:hover,:focus-visible)::after{transform:translate(0,-50%)}
+.mbtn[aria-expanded=true]::after{display:none}
 
-@media (prefers-reduced-motion:reduce){.mmsg,.mctl.nudge{animation:none}.mscreen canvas,.mover,.mbar,.mframe{transition:none}}
-
-/* the phone's sound (sound.js) */
-.msnd:empty{display:none}.msnd.first{order:-1}.msnd .btn{margin-top:12px}.msnd .m b{color:var(--ink);font-weight:600}
-.mbtn.msound.on{background:var(--acc);color:var(--accink)}.mbtn.msound.on:hover:not(:disabled){background:var(--acc);filter:brightness(1.05)}
-.mvol{display:flex;align-items:center;gap:8px;width:0;opacity:0;overflow:hidden;transition:width .3s cubic-bezier(.23,1,.32,1),opacity .2s}.mvol.open{width:152px;opacity:1}
-.mvol input{appearance:none;width:78px;height:24px;margin:0 0 0 10px;background:none;flex:none;cursor:pointer;border-radius:8px}
+/* the phone's sound (sound.js): the button, and its volume while the pointer or the keys are on it */
+.msndbox{position:relative;display:grid}
+.mbtn.msound.on,[data-theme] .mbtn.msound.on:hover{background:var(--acc);color:var(--accink)}.mbtn.msound.wait svg{animation:blink 1.2s ease-in-out infinite}
+.mvol{position:absolute;left:50%;bottom:100%;padding-bottom:12px;transform:translate(-50%,4px);opacity:0;visibility:hidden;transition:opacity .15s .1s,transform .25s var(--ease),visibility 0s .25s}
+.rail .mvol{left:100%;bottom:auto;top:50%;padding:0 0 0 12px;transform:translate(-4px,-50%)}
+.msndbox:is(:hover,:focus-within) .mvol.open{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .15s,transform .25s var(--ease),visibility 0s}.rail .msndbox:is(:hover,:focus-within) .mvol.open{transform:translate(0,-50%)}
+.mvol::before{content:"";position:absolute;inset:0 0 12px;border-radius:99px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 10px 28px var(--shadow)}.rail .mvol::before{inset:0 0 0 12px}
+.mvol{display:flex;align-items:center;gap:8px}.mvol>*{position:relative}
+.mvol input{appearance:none;width:104px;height:38px;margin:0 0 0 16px;background:none;flex:none;cursor:pointer;border-radius:8px}
 .mvol input::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--ink) var(--v,100%),var(--line) var(--v,100%))}
 .mvol input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--ink);transition:transform .15s}.mvol input:active::-webkit-slider-thumb{transform:scale(1.2)}
 .mvol.muted input{opacity:.45}
-.mmute{font-size:12px;font-weight:600;color:var(--dim);padding:5px 4px;border-radius:8px;transition:color .15s}.mmute:hover{color:var(--ink)}
-@media (prefers-reduced-motion:reduce){.mvol{transition:none}}
-@media (max-width:860px){.mir:not(.exp):not(.below) .mvol.open{width:98px}.mir:not(.exp):not(.below) .mmute{display:none}}
+.mmute{width:58px;margin-right:8px;font-size:12px;font-weight:600;color:var(--dim);padding:6px 4px;border-radius:8px;text-align:center;transition:color .15s}.mmute:hover{color:var(--ink)}
+
+/* the small sheets: "more", and how to control the phone */
+.mpop{position:absolute;z-index:6;width:300px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);overflow:auto;scrollbar-width:thin;padding:10px;border-radius:22px;background:var(--menu);box-shadow:0 0 0 1px var(--line),0 24px 60px var(--shadow2);outline:0;opacity:0;transform:scale(.95);transition:opacity .14s,transform .16s ease-in}
+.mpop.open{opacity:1;transform:none;transition:opacity .14s,transform .32s var(--ease)}.mpop[data-kind=control]{width:330px;padding:20px}
+.mpop h2{font-size:20px;font-weight:700;letter-spacing:-.025em;line-height:1.15}.mpop p{margin-top:6px;color:var(--dim);font-size:13px;text-wrap:pretty}.mpop p b{color:var(--ink);font-weight:600}.mpop p.msmall{font-size:12px}
+.mpop[data-kind=control]>.btn{margin-top:16px;padding:9px 18px}
+.mrow{display:flex;align-items:center;gap:12px;width:100%;padding:8px 10px;border-radius:13px;font-weight:600;font-size:13.5px;transition:background .15s}.mrow:hover{background:var(--hover)}.mrow svg{width:18px;height:18px;color:var(--dim)}.mrow small{display:block;font-weight:400;font-size:12px;line-height:1.35}
+.mkeys{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;margin:8px 10px 0;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px}.mkeys dt{font-weight:600}.mkeys dd{margin:0;color:var(--dim);text-align:right}
+.mpop[data-kind=more] .msmall{margin:12px 10px 0;padding:10px 0 4px;border-top:1px solid var(--line)}
+.mseg{grid-template-columns:1fr 1fr;margin-top:16px}.mseg .thumb{width:calc((100% - 6px)/2)}
+.msteps{list-style:none;counter-reset:s;margin:16px 0 0;padding:0;display:grid;gap:12px}.msteps li{counter-increment:s;display:grid;grid-template-columns:24px 1fr;gap:12px;font-size:13.5px;line-height:1.4}.msteps b{font-weight:600}.msteps small{display:block;font-size:12px;margin-top:2px}
+.msteps li::before{content:counter(s);width:24px;height:24px;margin-top:-2px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:var(--surf2);box-shadow:inset 0 0 0 1px var(--line)}
+.mwait{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:600}.mdone{display:flex;align-items:center;gap:12px}.mdone b{font-weight:600}.mdone i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--acc);color:var(--accink);flex:none;animation:pop .5s cubic-bezier(.34,1.4,.64,1) both}
+
+/* one line of words, only when something needs the person; three hints, once */
+.msay{position:absolute;z-index:4;display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:12px 12px 12px 16px;border-radius:18px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 10px 28px var(--shadow);opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .18s,transform .3s var(--ease),visibility 0s .2s}
+.msay.on{opacity:1;visibility:visible;transform:none;transition:opacity .18s,transform .3s var(--ease),visibility 0s}
+.msay>svg{width:18px;height:18px;color:var(--dim)}.msay>div{flex:1;min-width:120px;font-size:13px;line-height:1.35}.msay b{display:block;font-weight:600}.msay small{display:block;font-size:12px;overflow-wrap:anywhere}.msay small b{display:inline;color:var(--ink)}.msay q{quotes:none}
+.msay .ibtn{order:1;align-self:flex-start;margin:-4px -4px 0 0;width:26px;height:26px}.msay .btn{order:2;flex-basis:100%}
+.aside .msay{left:22px;top:var(--top);width:min(300px,var(--free))}.mir:not(.aside) .msay{left:50%;translate:-50%;bottom:var(--foot);width:max(min(100% - 32px,320px),min(var(--pw),380px))}
+.mtips{list-style:none;margin:0;padding:0;position:absolute;z-index:3;display:grid;gap:8px;pointer-events:none}
+.mtips li{display:flex;align-items:center;gap:10px;padding:9px 16px 9px 13px;border-radius:99px;background:var(--hero);color:var(--herofg);box-shadow:0 0 0 1px var(--heroline),0 10px 24px var(--shadow);font-size:13px;font-weight:500;transition:opacity .35s,transform .35s;animation:mtip .5s var(--ease) both;animation-delay:calc(var(--i)*90ms)}
+.mtips li.gone{opacity:0;transform:scale(.94)}@keyframes mtip{from{opacity:0;transform:translateX(10px)}}
+.mtips svg{color:var(--acc)}
+.aside .mtips{right:var(--edge);top:var(--mid);transform:translateY(-50%);justify-items:end}.mir:not(.aside) .mtips{left:50%;transform:translateX(-50%);bottom:var(--foot);justify-items:center;width:max-content}
+
+/* the picture that was just taken */
+.mthumb{position:absolute;z-index:4;left:22px;bottom:20px;display:grid;justify-items:start;gap:8px;opacity:0;visibility:hidden;transform:translateX(-12px);transition:opacity .25s,transform .3s,visibility 0s .3s}
+.mthumb.on{opacity:1;visibility:visible;transform:none;transition:opacity .1s,visibility 0s}
+.mthumb img{display:block;border-radius:12px;cursor:grab;box-shadow:0 0 0 3px var(--card),0 0 0 4px var(--line),0 16px 34px var(--shadow2);transform-origin:0 0;transition:scale .2s var(--ease)}.mthumb img:hover{scale:1.03}
+.mthumb span{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--card);box-shadow:0 0 0 1px var(--line)}.mthumb span:empty{visibility:hidden}
+
+@media (max-width:700px){.meye>span{display:none}.mchip b{max-width:130px}}
+@media (prefers-reduced-motion:reduce){.mmsg,.mlook.nudge,.mtips li{animation:none}.mglow{display:none}.mscreen canvas,.mover,.mbar,.mframe,.mpop,.msay,.mthumb{transition-duration:.01s}.mpop,.msay,.mthumb{transform:none}}

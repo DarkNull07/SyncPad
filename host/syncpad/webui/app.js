@@ -758,7 +758,7 @@ const R = {
     // phone screen page
     this.watching(); R.event();
   },
-  watching() { const n = $('#s-now'); if (n) n.textContent = S.status.viewing ? `${S.status.phone} is viewing this laptop` : 'Your phone is not viewing this laptop'; },
+  watching() { MirrorPage.viewing(S.status.viewing ? S.status.phone || 'A phone' : ''); },
   event() {
     const e = $('#h-event'); if (!e) return; const u = S.update; let html = '';
     if (S.status.helper_old) html = 'The lock-screen helper is from another version. <b>Update it</b> (Windows asks first)';
@@ -772,7 +772,7 @@ const R = {
     put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}</small></div><button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
       : '<div class="empty">No phone paired yet. Scan the code with SyncPad on the phone.</div>');
   },
-  transfers() { Desk.transfers(); },
+  transfers() { Desk.transfers(); MirrorPage.files(S.transfers); },
   update() {
     const u = S.update; if (!$('#ver-line')) return;
     $('#ver-name').textContent = `SyncPad ${S.version}`; $('#ver-line').textContent = u.text || ''; $('#set-sub').textContent = `SyncPad ${S.version} · ${u.text || ''}`;
