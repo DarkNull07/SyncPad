@@ -39,7 +39,7 @@ import kotlin.random.Random
 class PeerShareTest {
     private val app get() = ApplicationProvider.getApplicationContext<App>()
     private val hub get() = app.hub
-    private val air = Air()
+    private val air = Ether()
 
     inner class Phone(val id: String, val name: String, val p2p: P2p = P2p(app, hub)) {
         val net = FakeNet(id, air)

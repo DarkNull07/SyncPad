@@ -601,7 +601,7 @@ A stream is a row of frames: length u32 big endian, then at most 1 MiB. The firs
 ### Files and copied text
 
 Code: `android/.../peer/PeerShare.kt`, `PeerWire.kt`. Every exchange is a short stream, and either phone opens one when it has something
-to say. A message is a JSON frame of at most 128 KiB with `a`; file bytes are frames `20 | bytes` of up to 512 KiB, 32 KiB through a
+to say. A message is a JSON frame of at most 128 KiB with `a`; file bytes are frames `20 | bytes` of up to 256 KiB, 32 KiB through a
 relay. Several exchanges may follow each other on one stream; who opened it closes it, after the last answer. Everything may be said
 twice: the second time changes nothing and gets the same answer. Ids are 32 random hex digits (8 to 32 are taken).
 

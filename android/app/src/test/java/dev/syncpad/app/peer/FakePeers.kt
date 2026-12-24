@@ -10,7 +10,7 @@ import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
 /** What is between two made-up phones. It can be cut, also after a number of bytes, and what is under way is lost then. */
-class Air {
+class Ether {
     @Volatile var up = true; private set
     val lines = CopyOnWriteArrayList<Pipe>()
     val budget = AtomicLong(Long.MAX_VALUE)
@@ -41,7 +41,7 @@ class Pipe {
 }
 
 /** One phone's end. Closing a stream loses what the other side did not read yet, which is the worst a real one may do. */
-class FakeNet(override val me: String, private val air: Air) : PeerNet {
+class FakeNet(override val me: String, private val air: Ether) : PeerNet {
     lateinit var other: FakeNet
     @Volatile var patience = 300L
     val opened = AtomicInteger()

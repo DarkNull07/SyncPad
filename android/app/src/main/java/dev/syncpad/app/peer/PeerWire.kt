@@ -10,7 +10,7 @@ import java.security.MessageDigest
 object PeerWire {
     const val DATA: Byte = 0x20
     /** File bytes in one frame. Small through a relay, so that a slow line still says something every second or two. */
-    const val FRAME = 512 * 1024 - 1
+    const val FRAME = 256 * 1024 - 1
     const val FRAME_SLOW = 32 * 1024 - 1
     /** Text goes as UTF-8, at most three bytes for each of its characters. */
     const val TEXT_BYTES = 3L * P2pWire.MAX_TEXT
