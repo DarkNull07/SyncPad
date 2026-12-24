@@ -47,6 +47,8 @@
   <symbol id="i-cur" viewBox="0 0 24 30"><path d="M2 2v21.5l5.4-5 3.7 8.6 4-1.7-3.7-8.4h7.6z"/></symbol>
 </defs></svg>
 
+<canvas class="field page" aria-hidden="true"></canvas>
+
 <header class="top">
   <a class="brand" href="#top"><i class="logo" aria-hidden="true"></i>SyncPad</a>
   <nav class="nav" aria-label="Main">
@@ -67,7 +69,7 @@
 <main id="top">
 
 <section class="hero">
-  <h1>Your phone is the trackpad.</h1>
+  <h1><span class="ln"><i>Your</i></span> <span class="ln"><i>phone</i></span> <span class="ln"><i>is</i></span> <span class="ln"><i>the</i></span> <span class="ln"><i>trackpad.</i></span></h1>
   <div class="say">
     <p class="lead">A precise trackpad, a full keyboard, an air mouse and your laptop's files, in your hand. And the phone's screen on the laptop, when you want it the other way round.</p>
     <div class="acts">
@@ -78,6 +80,7 @@
   </div>
 
   <div class="stage play">
+    <canvas class="field" aria-hidden="true"></canvas>
     <div class="laptop" aria-hidden="true">
       <div class="lcd">
         <svg class="wall" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop class="s0" offset="0"/><stop class="s1" offset=".8"/></linearGradient></defs><rect width="1600" height="1000" fill="url(#g)"/><circle class="orb" cx="1290" cy="250" r="92"/><path class="m1" d="M0 640C180 560 330 690 520 600S860 500 1030 610s340 60 570-60v450H0z"/><path class="m2" d="M0 740c220-110 380 70 600-20s420-120 620 10 240 40 380-20v290H0z"/><path class="m3" d="M0 860c260-90 470 60 760-30s520-60 840 40v130H0z"/></svg>
@@ -109,6 +112,7 @@
 <section class="connect" id="connect">
   <header class="split"><h2>Near or far, it finds the way.</h2><p class="lead">Drag the phone away from the laptop. On Automatic, SyncPad uses the cable first, then Wi-Fi, then the internet.</p></header>
   <div class="stage reach">
+    <div class="word" aria-hidden="true"><span>USB</span><span>Bluetooth</span><span>Wi-Fi</span><span>Anywhere</span></div>
     <canvas class="wire" aria-hidden="true"></canvas>
     <div class="dv lapdv" aria-hidden="true"></div>
     <div class="dv phdv" aria-hidden="true"><img src="/img/pad.webp" width="540" height="1110" alt="" loading="lazy" draggable="false"></div>

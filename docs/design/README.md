@@ -111,10 +111,13 @@ Every text pair passes AA, which is 4.5:1 for normal text.
 
 ## On the website
 
-`web/` uses the same tokens. On a computer it wears the window (black bar, lime pill, `Ctrl K` search, sun and moon); at 880 px and below it wears the phone app (a black tab bar at the bottom).
+`web/` uses the same tokens. On a computer a bar of dark glass floats at the top (lime pill, `Ctrl K` search, sun and moon); at 880 px and below a second one floats at the bottom, with the phone app's tabs.
 
 - The opening demo is one idea: the phone's pad moves the pointer on the laptop, and the sun in that small window is the page's own theme switch. The new theme spreads from the place that was pressed.
 - `theme.js` runs before the first paint. The choice is kept under `syncpad-theme`; without one the page follows the system.
 - Every app picture exists twice (`pad.webp`, `pad-light.webp`), from `SiteShots`, and follows the theme.
 - Moving things are springs (`spring(x, damping, response)` in `app.js`) that can be caught at any moment. They run only while they are on screen, and the opening demo rests after two rounds.
 - Detail is folded into `<details>`. Search builds its list from the page itself, so new sections, answers and versions are found without a second list.
+- The pad's dot grid lies behind the whole page. Its dots light up around the mouse, and a press sends a wave through them. The page has its own pointer: an exact arrow, and a ring that wraps what can be pressed. Both step aside for the demos, the search and text fields.
+- A mouse wheel glides; touchpads, touch and keys are left as they are.
+- With reduced motion there is no own pointer, no gliding, no waves and no little scenes on the feature phones.
