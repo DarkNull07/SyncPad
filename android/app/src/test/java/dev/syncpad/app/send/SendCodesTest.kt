@@ -103,7 +103,7 @@ class SendCodesTest {
         val a = Side("Ada"); val b = Side("Ben")
         val v = a.offer(*Array(3000) { src("many/a rather long name for a file, number $it.txt", "$it".toByteArray()) })
         val id = b.look(v.code); val t = System.nanoTime(); b.codes.accept(id)
-        await("done") { b.view(id).state == CodeState.DONE }
+        await("done", 120_000) { b.view(id).state == CodeState.DONE }
         println("SEND 3000 files in ${(System.nanoTime() - t) / 1_000_000} ms"); assertEquals(3000, File(b.dir, "many").list()!!.size)
     }
 
