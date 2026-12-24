@@ -30,7 +30,7 @@ class FakeNet : PeerNet {
         if (!ready) return null
         this.ask = ask; this.done = done
         codes++
-        return PeerCode(me, "s3cret_${codes}_" + "x".repeat(24), "Käthe's phone", "https://relay.example.org./", listOf("192.168.1.23:41230", "[2001:db8::7]:41231"), System.currentTimeMillis() + 120_000)
+        return PeerCode(me, "%032x".format(codes), "Käthe's phone", "https://relay.example.org./", listOf("192.168.1.23:41230", "[2001:db8::7]:41231"), System.currentTimeMillis() + 120_000)
     }
     override fun join(code: PeerCode, done: (Peer?, String) -> Unit) { did += "join ${code.name}"; this.done = done }
     override fun cancelPairing() { did += "cancel" }
