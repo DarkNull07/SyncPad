@@ -217,9 +217,20 @@ window.MirrorPage = (() => {
      and only what would lie under the chip in the corner costs room at the top. */
   function fit() {
     if (!U) return;
+    // While there is no picture the words stand on the left and the phone, in its natural size, on the right.
+    const idle = !live() && U.root.clientWidth >= 740; U.root.classList.toggle('idle', idle);
+    const home = idle ? U.root : U.screen; if (U.over.parentNode !== home) { const had = U.over.contains(document.activeElement); home === U.root ? U.frame.before(U.over) : U.lock.after(U.over); if (had) U.over.querySelector('button')?.focus(); }
     const W = U.root.clientWidth, Ht = U.root.clientHeight; if (!W || !Ht) return;
     const pad = expanded ? 6 : 8, m = expanded ? 10 : 18, c = U.corner, cw = c.offsetLeft + c.offsetWidth + 14, ch = c.offsetTop + c.offsetHeight + 12;
     const long = [...U.bar.querySelectorAll('.mbtn')].filter(b => !b.closest('[hidden]')).length * 38 + 28;
+    if (idle) {
+      const gw = Math.min(geo.w, geo.h), gh = Math.max(geo.w, geo.h), tw = Math.round(clamp(W * .33, 260, 420)), from = 36 + tw, p = 7;
+      const k = Math.min((Math.min(Ht - 72, 760) - 2 * p) / gh, (W - from - 80 - 2 * p) / gw, 400 / gw), w = Math.floor(gw * k), h = Math.floor(gh * k), x = Math.round(from + (W - from - w) / 2 - p), y = Math.round((Ht - h) / 2 - p);
+      box(x, y, w, h, p, w * .13);
+      for (const [n, v] of Object.entries({ '--tw': tw + 'px', '--top': ch + 'px', '--free': tw + 'px', '--foot': '18px', '--pw': w + 'px' })) U.root.style.setProperty(n, v);
+      U.root.classList.remove('rail', 'inward'); U.root.classList.add('aside');
+      return sharpen(true);
+    }
     const place = rail => {
       const aw = W - 2 * m - (rail ? 2 * 62 : 0) - 2 * pad, room = Ht - 2 * m - (rail ? 0 : 58) - 2 * pad;
       for (const top of [0, Math.max(0, ch - m)]) {
@@ -228,10 +239,8 @@ window.MirrorPage = (() => {
         if (top || x >= cw || y >= ch) return { rail, k, w, h, x, y };
       }
     };
-    const a = place(true), b = place(false), t = long < Ht - 2 * m && a.k * 1.02 > b.k ? a : b, r = clamp(Math.min(t.w, t.h) * .1, 12, 30), s = U.frame.style;
-    U.sw = t.w;
-    s.left = t.x + 'px'; s.top = t.y + 'px'; s.width = t.w + pad * 2 + 'px'; s.height = t.h + pad * 2 + 'px'; s.padding = pad + 'px'; s.borderRadius = r + pad + 'px'; U.screen.style.borderRadius = r + 'px';
-    U.frame.classList.toggle('tight', t.h < 330);
+    const a = place(true), b = place(false), t = long < Ht - 2 * m && a.k * 1.02 > b.k ? a : b, r = clamp(Math.min(t.w, t.h) * .1, 12, 30);
+    box(t.x, t.y, t.w, t.h, pad, r);
     const right = t.x + t.w + pad * 2, foot = t.y + t.h + pad * 2, over = Math.round(Math.min(t.w, t.h) * .3) + 40;
     U.root.classList.toggle('rail', t.rail); U.root.classList.toggle('inward', t.rail && W - right - 64 < 230);      // no room for the volume beside the bar
     U.bar.style.left = (t.rail ? right + 14 : Math.round(W / 2)) + 'px'; U.bar.style.top = (t.rail ? Math.round(t.y + t.h / 2 + pad) : foot + 12) + 'px';
@@ -243,6 +252,32 @@ window.MirrorPage = (() => {
     if (U.pop) popAt();
     sharpen(true);
   }
+  function box(x, y, w, h, pad, r) {
+    const s = U.frame.style; U.sw = w;
+    s.left = x + 'px'; s.top = y + 'px'; s.width = w + pad * 2 + 'px'; s.height = h + pad * 2 + 'px'; s.padding = pad + 'px'; s.borderRadius = r + pad + 'px'; U.screen.style.borderRadius = r + 'px';
+    U.frame.classList.toggle('tight', h < 330); U.frame.classList.toggle('wide', w > h);
+  }
+
+  /* ---------- the lock screen: the time, and wallpapers that take turns (docs/design/wallpapers.py) */
+  const WALLS = ['sand', 'water', 'silk', 'snow', 'copper'], TURN = 15;
+  let wall = Math.floor(Math.random() * WALLS.length);
+  function clock() {
+    const d = new Date(), t = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }).formatToParts(d).filter(p => p.type !== 'dayPeriod').map(p => p.value).join('').trim();
+    put(U.clock, `${t}<small>${H.esc(d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }))}</small>`);
+  }
+  async function nextWall() {
+    const u = U, i = (wall + 1) % WALLS.length, [a, b] = u.walls, to = a.classList.contains('on') ? b : a;
+    to.src = `walls/${WALLS[i]}.webp`;
+    try { await to.decode(); } catch (e) { return; }
+    if (U !== u) return;
+    wall = i; for (const w of u.walls) w.classList.toggle('on', w === to);
+  }
+  function lockTick() {
+    if (!U || !seen() || shows()) return;
+    clock();
+    if (++U.wallAge >= TURN) { U.wallAge = 0; nextWall(); }
+  }
+
   function expand(on) {
     if (!U || expanded === on) return;
     if (on && !U.root.classList.contains('shown')) return;
@@ -561,7 +596,7 @@ window.MirrorPage = (() => {
     U.root.dataset.state = D.state; U.root.classList.toggle('live', on); U.root.classList.toggle('shown', shown); U.root.classList.toggle('drives', drives());
     if (!shown) {
       const [ic, title, text, button, act, quiet] = screenText(), had = U.over.contains(document.activeElement);
-      const changed = put(U.over, `<div class="mmsg"><span class="mic">${ic ? icon(ic) : '<span class="spin"></span>'}</span><b>${e(title)}</b>${text ? `<p>${e(text)}</p>` : ''}${button ? `<button class="btn ${quiet ? 'mquiet' : 'primary'}" data-do="${act}">${e(button)}</button>` : ''}</div>`);
+      const changed = put(U.over, `<div class="mmsg">${ic ? '' : '<span class="spin"></span>'}<b>${e(title)}</b>${text ? `<p>${e(text)}</p>` : ''}${button ? `<button class="btn ${quiet ? 'mquiet' : 'primary'}" data-do="${act}">${e(button)}</button>` : ''}</div>`);
       if (changed) { U.busy = false; if (had) U.over.querySelector('button')?.focus(); }
     }
     U.over.inert = shown;
@@ -607,14 +642,14 @@ window.MirrorPage = (() => {
         <button class="mchip" aria-expanded="false" hidden><i class="mdot"></i><b></b><span class="meye" hidden>${icon('eye')}<span>sees this laptop</span></span><span class="mfacts"><span data-line></span></span></button><button class="mlook" aria-haspopup="dialog" aria-expanded="false" hidden>${icon('eye')}View only</button></div>
       <div class="mbar" role="toolbar" aria-label="Phone buttons"><span class="mnav">${barButton('data-nav="back"', 'back', 'Back')}${barButton('data-nav="home"', 'home', 'Home')}${barButton('data-nav="recents"', 'recents', 'Recent apps')}${barButton('data-nav="notifications"', 'bell', 'Notifications')}<span class="msep"></span></span>
         ${sound.bar}${barButton('data-snap', 'camera', 'Take a picture')}${barButton('data-expand', 'expand', 'Fill the window (F11)')}${barButton('data-pop aria-haspopup="dialog" aria-expanded="false"', 'more', 'More and help')}<span class="msep"></span>${barButton('data-do="stop"', 'stop', 'Stop', 'mstop')}</div>
-      <div class="mframe"><div class="mscreen"><canvas width="2" height="2" role="img"></canvas><div class="mover" role="status"></div><div class="mflash"></div>
+      <div class="mframe"><div class="mscreen"><canvas width="2" height="2" role="img"></canvas><div class="mlock" aria-hidden="true"><img class="on" alt="" draggable="false" src="walls/${WALLS[wall]}.webp"><img alt="" draggable="false"><i class="mcam"></i><div class="mclock"></div><i class="mhome"></i></div><div class="mover" role="status"></div><div class="mflash"></div>
         <textarea class="mtype" aria-label="Phone screen. What you type goes to the phone. Shift Tab leaves." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" disabled></textarea>
         <div class="mland" aria-hidden="true"><span>${icon('down')}</span><b></b></div></div></div>
       <ul class="mtips" role="status"></ul><div class="msay" role="status" inert></div>
       <div class="mthumb" role="status" inert><img alt="The picture you took. Open it." role="button" tabindex="0" draggable="true"><span></span></div>
     </div>`;
     const q = s => el.querySelector(s), root = q('.mir'), probe = document.createElement('canvas'); probe.width = probe.height = 8;
-    U = { el, root, page: el.closest('.page'), sub: q('[data-sub]'), frame: q('.mframe'), screen: q('.mscreen'), canvas: q('.mscreen canvas'), over: q('.mover'), type: q('.mtype'), flash: q('.mflash'), land: q('.mland b'),
+    U = { el, root, page: el.closest('.page'), sub: q('[data-sub]'), frame: q('.mframe'), screen: q('.mscreen'), canvas: q('.mscreen canvas'), over: q('.mover'), lock: q('.mlock'), clock: q('.mclock'), walls: [...root.querySelectorAll('.mlock img')], wallAge: 0, type: q('.mtype'), flash: q('.mflash'), land: q('.mland b'),
       corner: q('.mcorner'), head: q('.mhead'), chip: q('.mchip'), name: q('.mchip b'), eye: q('.meye'), line: q('[data-line]'), look: q('.mlook'), bar: q('.mbar'), nav: q('.mnav'), tips: q('.mtips'), say: q('.msay'), thumb: q('.mthumb'),
       glow: q('.mglow'), lights: [...root.querySelectorAll('.mglow canvas')], lamp: 0, litAt: 0, probe: probe.getContext('2d', { willReadFrequently: true }), black: false, blackAt: 0, shoot: null, box: null, timers: [],
       pop: null, popBy: null, asked: false, way: '', ctx: null, pic: false, raf: 0, sw: 0, vw: 0, vh: 0, drawnAt: 0, byHover: false, busy: false, off: [] };
@@ -655,6 +690,7 @@ window.MirrorPage = (() => {
     const ro = new ResizeObserver(() => fit()); ro.observe(root); U.off.push(() => ro.disconnect());
     if (U.page) { const mo = new MutationObserver(watchPause); mo.observe(U.page, { attributes: true, attributeFilter: ['class'] }); U.off.push(() => mo.disconnect()); }
     if (!noVideo) VideoDecoder.isConfigSupported({ codec: 'avc1.64002A' }).then(r => { if (!r.supported) { noVideo = true; render(); } }).catch(() => {});
+    clock(); const beat = setInterval(lockTick, 1000); U.off.push(() => clearInterval(beat));
     render();
     if (P) { P.needKey = true; watchPause(); sync(); }        // the session goes on; this new page needs a whole picture
   }
