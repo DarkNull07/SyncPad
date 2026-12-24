@@ -91,6 +91,17 @@ On the laptop: More > *Phone to phone* (choosing files there needs *Phone files*
 
 Phone to phone is new and not yet widely tested on two real phones, above all the radio link.
 
+## Send with a code (0.13)
+
+Files or whole folders of any size to anybody who has SyncPad, without pairing, an account or an upload. On the laptop it is on the *Files* page, on the phone under *More > Send with a code* or in the share menu.
+
+- Choose files and SyncPad shows a code, a QR code and a link. The other person scans, types or pastes it, sees what it is and who sends it, and nothing is saved before they press *Download*.
+- For one person or for anyone with the code; for an hour, a day, or until you stop it. Whoever has the code can get the files, so only give it to people who should have them.
+- The files go from device to device, end-to-end encrypted, so SyncPad has to keep running on both until it is done. After a dropout or a restart it goes on where it stopped.
+- Where two networks allow no direct path it goes through a free public relay at about 0.4 Mbit/s, which is too slow for large files. SyncPad says so when that happens.
+
+It is new and not yet tested between two real devices on different networks. Wire format: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
 ## The phone app
 
 Since 0.12 it looks like the laptop window: light, dark, or as Android has it (More > Settings, or the sun and moon under More). *More* opens with a map of your devices: how each is connected,
