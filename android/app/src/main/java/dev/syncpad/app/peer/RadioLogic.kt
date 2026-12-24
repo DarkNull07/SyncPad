@@ -71,7 +71,10 @@ class RadioLogic(private val me: String, private var quick: Boolean, private val
     private var turn = 0
     private var fails = 0          // how often the quick way came to nothing
     private var misses = 0         // searches refused in a row
+    private var hidden = 0         // how often Android refused to show the word
+    private var show = false       // it still has to be shown
     private var ours = false       // a group may be up that this search made or went into
+    private var calls = 0
     private var hosted = false     // the group of this turn was up
     private var late = false       // the time is up; only what is running may still finish
     private var linked: Pair<String, String?>? = null
@@ -105,7 +108,7 @@ class RadioLogic(private val me: String, private var quick: Boolean, private val
             is Event.Refused -> refused(e)
             is Event.Failed -> when (at) {
                 At.HOST, At.JOIN, At.ANSWER -> again()
-                At.DIAL -> fail(DECLINED)
+                At.DIAL -> unanswered()
                 else -> {}
             }
             is Event.Ring -> clocks.entries.firstOrNull { it.value == e.id }?.key?.let { clocks.remove(it); ring(it) }
@@ -125,12 +128,12 @@ class RadioLogic(private val me: String, private var quick: Boolean, private val
             Clock.STEP -> when (at) {
                 At.CHECK -> begin()
                 At.SEARCH -> decide()
-                At.HOST, At.JOIN -> again()
-                At.DIAL, At.ANSWER -> fail(DECLINED)
+                At.HOST, At.JOIN, At.ANSWER -> again()
+                At.DIAL -> unanswered()
                 else -> {}
             }
             Clock.ROUND -> when (at) {
-                At.SEARCH -> { out += Do.Search; wait(Clock.ROUND, ROUND_MS); if (Clock.STEP !in clocks) decide() }
+                At.SEARCH -> { if (show) show(); out += Do.Search; wait(Clock.ROUND, ROUND_MS); if (Clock.STEP !in clocks) decide() }
                 // A broadcast may be missed, and the address comes a moment after the group.
                 At.HOST, At.JOIN, At.DIAL, At.ANSWER -> { out += Do.Look; wait(Clock.ROUND, LOOK_MS) }
                 else -> {}
@@ -138,7 +141,8 @@ class RadioLogic(private val me: String, private var quick: Boolean, private val
         }
     }
 
-    private fun begin() { out += Do.Show(me, quick); search() }
+    private fun begin() { show(); search() }
+    private fun show() { show = false; out += Do.Show(me, quick) }
 
     private fun search() {
         at = At.SEARCH; stage = Stage.SEARCHING; why = ""
@@ -193,14 +197,17 @@ class RadioLogic(private val me: String, private var quick: Boolean, private val
         out += Do.Leave
         if (late) return fail(NO_LINK)
         fails += weight
-        if (quick && fails >= 3) { quick = false; out += Do.Show(me, false) }        // some phones cannot do it although their Android could
+        if (quick && fails >= 3) { quick = false; show() }        // some phones cannot do it although their Android could
         if (at == At.HOST) seen.clear()                                              // it did not come: it may be gone
         search()
     }
 
+    /** A glitch looks the same as a No, so the other person is asked once more, not again and again. */
+    private fun unanswered() { if (++calls >= 2) fail(DECLINED) else again() }
+
     private fun refused(e: Event.Refused) {
         val current = when (e.task) {
-            Task.SHOW, Task.SEARCH -> at == At.SEARCH
+            Task.SHOW, Task.SEARCH -> at == At.SEARCH || e.no == No.UNABLE
             Task.HOST -> at == At.HOST && e.turn == turn
             Task.JOIN -> at == At.JOIN && e.turn == turn
             Task.DIAL -> at == At.DIAL && e.turn == turn
@@ -208,7 +215,7 @@ class RadioLogic(private val me: String, private var quick: Boolean, private val
         if (!current) return
         if (e.no == No.UNABLE) return fail(UNABLE)
         when (e.task) {
-            Task.SHOW -> { if (++misses >= 6) fail(BUSY) else out += Do.Show(me, quick) }
+            Task.SHOW -> if (++hidden >= 4) fail(BUSY) else { show = true; wait(Clock.ROUND, RETRY_MS) }
             Task.SEARCH -> if (++misses >= 6) fail(BUSY) else wait(Clock.ROUND, RETRY_MS)
             else -> again(if (e.no == No.ERROR) 2 else 1)
         }

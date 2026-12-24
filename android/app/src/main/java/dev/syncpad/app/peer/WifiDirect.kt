@@ -67,7 +67,8 @@ class WifiDirect(ctx: Context) : Radio {
     /** [name] is not used: nobody nearby needs to know it, and the phones tell each other once iroh has connected them. */
     override fun start(name: String) = onMain {
         if (run?.logic?.over == false) return@onMain
-        run = Run().also { it.begin() }
+        run = Run()
+        run?.begin()
     }
 
     override fun stop() = onMain { run?.stop(); run = null }
@@ -120,7 +121,7 @@ class WifiDirect(ctx: Context) : Radio {
             try {
                 while (true) {
                     val d = todo.removeFirstOrNull() ?: break
-                    if (d is Do.End) end(d.leave) else if (!logic.over) act(d)
+                    if (d is Do.End) end(d.leave) else if (logic.over) continue else if (d is Do.Linked) onLink(d.mine, d.other) else act(d)
                 }
             } finally { working = false }
         }
@@ -135,7 +136,6 @@ class WifiDirect(ctx: Context) : Radio {
 
         private fun doIt(d: Do) {
             if (d is Do.Wait) { ui.postDelayed({ feed(Event.Ring(d.id)) }, this, d.ms); return }
-            if (d is Do.Linked) { onLink(d.mine, d.other); return }
             val m = p2p ?: return
             val c = channel ?: open(m) ?: return feed(Event.CutOff)
             when (d) {
@@ -167,8 +167,8 @@ class WifiDirect(ctx: Context) : Radio {
                     feed(Event.Seen(text["w"].orEmpty(), from.deviceAddress.orEmpty(), text["q"] == "1"))
             }
             // Only Android itself can send these two.
-            ContextCompat.registerReceiver(ctx, receiver, IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION).apply { addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION) },
-                ContextCompat.RECEIVER_NOT_EXPORTED)
+            val f = IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION).apply { addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION) }
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED) else ctx.registerReceiver(receiver, f)
             listening = true
             return c
         }
