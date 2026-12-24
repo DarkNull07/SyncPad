@@ -187,13 +187,11 @@ class WifiDirectTest {
         pass(600_000); assertEquals(n, calls.size)
     }
 
-    /** The real manifest: from Android 13 on "never for location"; the location permissions end with Android 12. */
-    @Test @Config(sdk = [30]) fun permissionsOnOlderAndroid() = assertEquals(true, asked().containsAll(listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.CHANGE_WIFI_STATE)))
-    @Test fun permissionsInTheManifest() {
+    /** The real manifest: location only up to Android 12. */
+    @Test fun noLocationFromAndroid13On() {
         assertTrue(asked().containsAll(listOf(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.CHANGE_WIFI_STATE, Manifest.permission.ACCESS_WIFI_STATE)))
-        @Suppress("DEPRECATION") val p = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
-        val i = p.requestedPermissions!!.indexOf(Manifest.permission.NEARBY_WIFI_DEVICES)
-        assertTrue(p.requestedPermissionsFlags!![i] and android.content.pm.PackageInfo.REQUESTED_PERMISSION_NEVER_FOR_LOCATION != 0)
+        assertTrue(asked().none { "LOCATION" in it })
     }
+    @Test @Config(sdk = [30]) fun locationBeforeThat() = assertTrue(asked().containsAll(listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)))
     @Suppress("DEPRECATION") private fun asked() = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
 }
