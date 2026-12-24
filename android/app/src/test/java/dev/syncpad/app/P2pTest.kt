@@ -255,9 +255,11 @@ class P2pTest {
     @Test fun pages(): Unit = FakeLaptop().use { pc ->
         connect(pc)
         rule.setContent { Root(shell, Tab.MORE) }
-        rule.onNodeWithText("Send to another phone").performScrollTo(); save("p2p_more")
-        rule.onNodeWithText("Send to another phone").performClick(); rule.waitForIdle()
-        rule.onNodeWithText("Second phone").performClick()
+        rule.onNodeWithText("Phones").performScrollTo(); save("p2p_more")
+        rule.onNodeWithText("Phones").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Through your laptop").performScrollTo()
+        rule.onNodeWithText("Second phone").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Clipboard").assertExists()
         save("p2p")
         items(pc, item("1", "out", "accepted", "Trip to the lake.mp4", 512_000_000, given = 210_000_000), item("2", "out", "done", kind = "clip"),
             item("3", "out", "declined"), item("4", "in", "failed", why = "space"), item("5", "out", "asking", "notes.pdf"))
@@ -277,18 +279,18 @@ class P2pTest {
         say(pc, """{"t":"phones","on":false,"list":[]}""")
         await("off") { !p.on }
         rule.waitForIdle()
-        rule.onNodeWithText("Turned off on the laptop").assertExists()
-        say(pc, """{"t":"phones","on":true,"list":[]}""")
-        await("nobody") { p.on }
-        rule.waitForIdle()
-        rule.onNodeWithText("No other phone yet").assertExists()
+        rule.onNodeWithText("Through your laptop").assertDoesNotExist()
+        rule.onNodeWithText("Show my code").assertExists()
     }
 
+    /** It cannot pass anything on, which nobody needs to know: two phones pair without it. */
     @Test @Config(qualifiers = "w340dp-h620dp-320dpi", fontScale = 1.3f) fun aLaptopThatIsTooOld(): Unit = FakeLaptop().use { pc ->
         hub.pair(pc.laptop)
         await("connect") { hub.status.phase == Phase.CONNECTED }
         rule.setContent { Root(shell, Tab.MORE, "p2p") }
-        await("said") { rule.mainClock.advanceTimeBy(300); rule.waitForIdle(); rule.onAllNodes(hasText("Update SyncPad on the laptop")).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Show my code").assertExists()
+        rule.onNodeWithText("Through your laptop").assertDoesNotExist()
         save("small_p2p")
     }
 
