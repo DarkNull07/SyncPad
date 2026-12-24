@@ -177,7 +177,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
             ModeSheet(shell, { choosing = false }) { choosing = false; tab = Tab.MORE; sub = "connect" }
         }
         if (choosing) BackHandler { choosing = false }
-        PairSheet(shell) { tab = Tab.MORE; sub = "settings" }
+        PairSheet(shell)
         var shown by remember { mutableStateOf("") }
         hub.notice?.let { shown = it }
         AnimatedVisibility(hub.notice != null, Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp, start = 24.dp, end = 24.dp),

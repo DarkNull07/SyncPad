@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -140,6 +141,8 @@ class PhonesUiTest {
         idle(3000); assertNull(phones.pairing.step)
         save("one_away$tag")
         rule.onNodeWithText("Stay reachable").performScrollTo(); idle(); save("one_away_end$tag")
+        phones.stay(true); idle(300); rule.onNodeWithText("Allow it in the background").performScrollTo(); save("stay_on$tag"); phones.stay(false); idle(300)
+        rule.onNodeWithText("Pair another phone").performScrollTo(); tap("Pair another phone"); idle(500); rule.onNodeWithText("Scan a code").performScrollTo(); save("another$tag"); tap("Pair another phone"); idle(500)
         rule.onNodeWithText("Kitchen phone").performScrollTo()
         net.onWay(one.id, Way.NEARBY); await("there") { phones.there(one.id) }; save("one$tag")
         tap("Kitchen phone"); idle(500); save("one_options$tag")
@@ -151,7 +154,7 @@ class PhonesUiTest {
         await("two") { phones.there(two.id) }; laptop("Old tablet", "Spare phone"); idle(300); save("several$tag")
         rule.onNodeWithText("Through your laptop").performScrollTo(); idle()
         rule.onNodeWithText("Old tablet").performScrollTo(); tap("Old tablet"); idle(500); assertEquals("one for each way", 2, rule.onAllNodes(hasText("Clipboard")).fetchSemanticsNodes().size); rule.onNodeWithText("Spare phone").performScrollTo(); save("laptop$tag")
-        hub.p2p.pending = P2p.Pending(listOf(Uri.parse("content://a/b"), Uri.parse("content://a/c")), null); idle(400); save("send_to$tag")
+        hub.p2p.pending = P2p.Pending(listOf(Uri.parse("content://a/b"), Uri.parse("content://a/c")), null); idle(400); rule.onNodeWithText("Send 2 files to").assertIsDisplayed(); save("send_to$tag")
         hub.p2p.pending = null; phones.share.rows.clear(); idle(400)
         for ((name, stage) in listOf("radio_search" to Radio.Stage.SEARCHING, "radio_on" to Radio.Stage.ON, "radio_failed" to Radio.Stage.FAILED)) {
             radio.stage = stage; radio.why = if (stage == Radio.Stage.FAILED) "The other phone was not found. Tap the same there too." else ""

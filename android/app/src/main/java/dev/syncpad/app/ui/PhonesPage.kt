@@ -72,7 +72,8 @@ fun PhonesPage(shell: Shell) {
     val p = hub.p2p
     val others = p.others.orEmpty()
     val shared = p.pending
-    Page {
+    // A page of its own while something waits for a phone: it starts at the top, wherever the other one was.
+    key(shared != null) { Page {
         if (shared != null) SendTo(hub, shared, others)
         val to = phones.current
         if (to == null) { if (shared == null || others.isEmpty()) First(shell) }
@@ -100,7 +101,7 @@ fun PhonesPage(shell: Shell) {
             }
             if (phones.book.stay) RowItem("Allow it in the background", "Some phones close apps to save power.", Icons.Rounded.BatterySaver, onTap = { shell.openBatterySettings() })
         }
-    }
+    } }
 }
 
 private val noteRight = if (android.os.Build.VERSION.SDK_INT >= 33) listOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyList()

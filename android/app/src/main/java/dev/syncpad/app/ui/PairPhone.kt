@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,12 +70,12 @@ fun pairWords(why: String, name: String, showing: Boolean): Pair<String, String>
     val who = name.ifEmpty { "the other phone" }
     val again = if (showing) "Show a new code" else "Scan again"
     return when (why) {
-        "late" -> (if (showing) "The code ran out before the phones were connected." else "That code has run out. Scan the new one on $who.") to again
+        "late" -> (if (showing) "It took too long, so the code ran out." else "Nobody tapped Pair on $who in time.") to again
         "declined" -> (if (showing) "It was called off on $who." else "It was not accepted on $who.") to again
         "unreachable" -> "The phones cannot reach each other. Put both on the same Wi-Fi." to again
         "used" -> "That code was used already. Show a new one on $who and scan it." to again
         "self" -> "That is this phone's own code. Scan the one on the other phone." to "Scan again"
-        "old" -> "One of the phones has an old SyncPad. Update it on both." to "Look for an update"
+        "old" -> (if (showing) "That code does not work any more." else "That code is not valid any more. Scan the new one on $who.") to again
         Pairing.NO_START -> "This phone's connection could not start." to "Try again"
         else -> "That did not work. Please try it once more." to "Try again"
     }
@@ -82,7 +83,7 @@ fun pairWords(why: String, name: String, showing: Boolean): Pair<String, String>
 
 /** Pairing two phones, over whatever page is open. One step at a time, each with one thing to do. */
 @Composable
-fun BoxScope.PairSheet(shell: Shell, update: () -> Unit) {
+fun BoxScope.PairSheet(shell: Shell) {
     val pairing = shell.hub.phones.pairing
     val step = pairing.step
     var last by remember { mutableStateOf<Step?>(null) }           // still there while the sheet leaves
@@ -100,7 +101,9 @@ fun BoxScope.PairSheet(shell: Shell, update: () -> Unit) {
                 AnimatedContent(last, contentKey = { it?.let { s -> s::class } }, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(80)) }, label = "pair") { s ->
                     Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 20.dp)) {
                         when (s) {
-                            is Step.Showing -> Code(shell.hub.phoneName, s, wide, (tall - 330.dp).coerceIn(190.dp, 290.dp))
+                            is Step.Showing -> Code(shell.hub.phoneName, s, wide, (tall - 330.dp).coerceIn(190.dp, 290.dp),
+                                // Without any network the two could not hear each other: the direct link comes first, then the code.
+                                if (shell.hub.phones.offersRadio && !shell.hub.phones.wifi) ({ pairing.close(); shell.hub.phones.wanted = true; radio(shell) }) else null)
                             is Step.Asking -> Ask("Pair with ${s.name}?", "Only if it is the phone that has just scanned this code.", "Pair", { pairing.answer(true) }, "Not now", { pairing.answer(false) }) { TwoPhones(false) }
                             is Step.Finishing -> Ask("Pairing with ${s.name}", "This takes a moment.") { TwoPhones(true) }
                             is Step.Offered -> Ask("Pair with ${s.code.name}?", "Only if you have just scanned the code on that phone.", "Pair", { pairing.join(s.code) }, "Not now", { pairing.close() }) { TwoPhones(false) }
@@ -109,11 +112,7 @@ fun BoxScope.PairSheet(shell: Shell, update: () -> Unit) {
                             is Step.Failed -> {
                                 val (words, button) = pairWords(s.why, s.name, s.showing)
                                 Ask("Not paired", words, button, {
-                                    when {
-                                        s.why == "old" -> { pairing.close(); update() }
-                                        s.showing -> pairing.show()
-                                        else -> { pairing.close(); shell.scanPhone() }
-                                    }
+                                    if (s.showing) pairing.show() else { pairing.close(); shell.scanPhone() }
                                 }) { Box(Modifier.size(72.dp).clip(CircleShape).background(S2), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.ErrorOutline, null, tint = Warn, modifier = Modifier.size(34.dp)) } }
                             }
                             null -> {}
@@ -147,7 +146,7 @@ private fun Ask(title: String, note: String, main: String? = null, onMain: () ->
     }
 
 @Composable
-private fun Code(me: String, s: Step.Showing, wide: Boolean, side: androidx.compose.ui.unit.Dp) {
+private fun Code(me: String, s: Step.Showing, wide: Boolean, side: androidx.compose.ui.unit.Dp, noWifi: (() -> Unit)?) {
     @Composable fun words(modifier: Modifier) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Title("Scan this with the other phone")
         Gap(6)
@@ -160,6 +159,7 @@ private fun Code(me: String, s: Step.Showing, wide: Boolean, side: androidx.comp
     @Composable fun foot() = Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(me, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         Countdown(s.until)
+        if (noWifi != null) TextButton(noWifi) { Text("No Wi-Fi? Connect the phones directly first", color = Dim, textAlign = TextAlign.Center) }
     }
     if (wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         picture(side)
