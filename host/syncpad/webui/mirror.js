@@ -493,12 +493,12 @@ window.MirrorPage = (() => {
   }
   function tipsOver() { if (tipsDone) return; tipsDone = true; H.api('mirror_tips_seen'); U.timers.push(setTimeout(() => { if (U) U.tips.innerHTML = ''; }, 500)); }
 
-  /* ---------- once a second, and only when a new picture came: the light around the phone, and whether the picture is black.
+  /* ---------- every other second, and only when a new picture came: the light around the phone, and whether the picture is black.
      The picture is drawn very small onto a canvas of its own, which stays on the graphics chip; only that one is ever read. */
   function around(p) {
     if (p !== P || !U || !shows() || p.paused) return;
     const now = performance.now();
-    if (U.drawnAt > U.litAt) {
+    if (U.drawnAt > U.litAt && now - U.litAt > 1900) {
       U.litAt = now;
       const b = U.box, full = Math.max(b.w, b.h) + 2 * b.over, k = 72 / full, w = Math.round((b.w + 2 * b.over) * k), h = Math.round((b.h + 2 * b.over) * k), o = b.over * k;
       const c = U.lights[U.lamp ^= 1], x = c.getContext('2d');

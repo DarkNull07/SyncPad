@@ -23,6 +23,11 @@
 .p2files.plain .fhead,.p2files.plain .p2hint{display:none}.p2files.plain [data-do=send]{display:none}.p2files.plain .p2acts:has([data-do=clip]:disabled){display:none}
 .p2msg{height:100%;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:14px;color:var(--dim)}
 .p2msg h2{font-size:20px;letter-spacing:-.02em;color:var(--ink);text-wrap:balance}.p2msg p{max-width:360px;text-wrap:balance}.p2msg .btn{margin-top:12px}
+.p2direct{display:flex;align-items:center;gap:10px;margin-bottom:14px;padding:10px 16px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--dim);font-size:13px;flex:none}.p2direct b{color:var(--ink);font-weight:600}.p2direct svg{color:var(--ink)}
+/* nothing to send yet: one small card instead of the whole page */
+.p2.bare .p2pair{display:none}.p2.bare .p2cols{flex:none;min-height:0}.p2.alone .p2cols{grid-template-columns:minmax(0,1fr)}.p2.alone .p2right{display:none}.p2.bare .p2direct{order:3;margin:12px 0 0;background:none;border-color:transparent;justify-content:center}
+.p2.bare .p2list{flex:none;min-height:0;max-height:none}.p2.bare .p2msg{height:auto;min-height:0;padding:34px 14px 38px}
+.p2duo{display:flex;align-items:center;gap:14px;margin-bottom:14px;color:var(--dim)}.p2duo>svg{width:20px;height:20px}.p2duo i{width:42px;height:66px;border-radius:12px;display:grid;place-items:center;border:1.5px dashed var(--dash)}.p2duo i.here{border:0;background:var(--acc);color:var(--accink)}
 .p2ic{width:52px;height:52px;border-radius:17px;display:grid;place-items:center;background:var(--surf2);color:var(--ink);border:1px solid var(--line);margin-bottom:6px}.p2ic svg{width:24px;height:24px}
 .p2items{flex:1 1 0;min-height:0;overflow:auto;margin:0 -6px;padding:0 6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}.p2items .li{background:var(--surf2);flex:none}.p2items .li:hover{transform:none}
 .p2items .fi.muted{background:var(--card)}.p2items .empty{margin:auto}

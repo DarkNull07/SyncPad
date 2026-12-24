@@ -8,7 +8,7 @@ page sends is kept, and shown on the drawn phone. By hand or from a script:
 
     /do?state=ready|none|away|old|denied|stopped&why=locked&control=shell|addon|off|none
     /do?live=1  /do?turn=1  /do?still=1  /do?drop=1 (a gap)  /do?break=1 (a spoilt picture)  /do?bye=1  /do?clear=1
-    /do?black=1  /do?viewing=1  /do?via=USB  /do?files=active,400
+    /do?black=1  /do?tips=1  /do?viewing=1  /do?via=USB  /do?files=active,400
     /do?sound=on|ask|denied|partial|error|old|app      what the phone says about its sound
     /log        what the page sent
 The sound is a tone the browser makes and posts to /tone. It goes the whole way, but is played with no volume.
@@ -239,7 +239,7 @@ class Phone:
         im = Image.new("RGBA", (w, h), (24, 30, 38))
         d = ImageDraw.Draw(im)
         for i in range(0, h, 12):
-            d.rectangle((0, i, w, i + 12), fill=(28 + i * 30 // h, 36 + i * 24 // h, 52 + i * 40 // h))
+            d.rectangle((0, i, w, i + 12), fill=(28 + i * 200 // h, 70 + i * 40 // h, 150 - i * 60 // h))
         d.text((60, 40), "12:30", font=self.small, fill="white")
         for (x, y) in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, h // 2)):     # places to tap
             d.line((x - 60, y, x + 60, y), fill="white", width=4)
@@ -410,6 +410,8 @@ def serve(port=8791):
                     phone.still = q["still"] == "1"
                 if "black" in q:
                     phone.black = q["black"] == "1"
+                if "tips" in q:
+                    phone.tell(tips=q["tips"] == "1")
                 if "via" in q:
                     phone.tell(via=q["via"])
                 if "files" in q:              # state,done of a file of 1000 on its way to the phone
