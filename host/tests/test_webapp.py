@@ -35,6 +35,12 @@ def test_the_phone_screen_page_asks_only_for_what_there_is():
     assert not [n for n in asked if not callable(getattr(webapp.Api, n, None))]
 
 
+def test_every_wallpaper_of_the_phone_screen_page_is_there():
+    import re
+    names = re.search(r"const WALLS = \[(.*?)\]", (webapp.WEBUI / "mirror.js").read_text("utf-8")).group(1).replace("'", "").split(", ")
+    assert len(names) > 1 and sorted(names) == sorted(p.stem for p in (webapp.WEBUI / "walls").glob("*.webp"))
+
+
 def test_fake_pairing_gives_dashes_then_the_code():
     b = FakeBackend(paired=False)
     got = []

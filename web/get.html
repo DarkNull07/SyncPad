@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Files for you, with SyncPad</title>
+<meta name="description" content="Somebody sends you files straight from their device. Open the link in SyncPad to get them.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0D0E10">
+<meta property="og:title" content="Files for you, with SyncPad">
+<meta property="og:description" content="Straight from the sender's device. No account, nothing uploaded.">
+<meta property="og:image" content="https://syncpad-dark.vercel.app/img/og.png">
+<link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/get.css">
+<script src="/get.js" defer></script>
+</head>
+<body>
+<main class="getpage">
+  <a class="getbrand" href="/">SyncPad</a>
+  <h1>Files for you</h1>
+  <div id="has" hidden>
+    <p class="getcode" id="code"></p>
+    <p class="getacts"><a class="btn main" id="open">Open in SyncPad</a><button class="btn" id="copy" type="button">Copy code</button></p>
+    <p id="how">In SyncPad on your laptop, open Files, then Send with a code, and paste it.</p>
+    <p>SyncPad shows you what it is first. Nothing is saved until you say so.</p>
+  </div>
+  <p id="none">This link has no code in it. Ask the sender to send it again.</p>
+  <h2>No SyncPad yet?</h2>
+  <p>It is free. Install it, then open this link again, or type the code under Send with a code.</p>
+  <p class="getacts"><a class="btn" href="/download/windows">Get it for Windows</a><a class="btn" href="/download/android">Get it for Android</a></p>
+  <p class="getnote">The files come straight from the sender's device, so SyncPad has to stay open there. This website never sees the code or the files.</p>
+</main>
+</body>
+</html>

@@ -69,6 +69,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:host="pair" android:scheme="syncpad" />
                 <data android:host="phone" android:scheme="syncpad" />
+                <data android:host="get" android:scheme="syncpad" />
             </intent-filter>
             <intent-filter android:label="Send to laptop">
                 <action android:name="android.intent.action.SEND" />

@@ -133,13 +133,13 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
     }
 
     /** Ends everything that is moving now. What waits for an answer stays. */
-    fun stopMoving() = moving.forEach { share.cancel(it) }
+    fun stopMoving() { moving.forEach { share.cancel(it) }; hub.codes.stopAll() }
     val moving get() = share.rows.filter { it.item.state == dev.syncpad.app.p2p.Item.ACCEPTED }
 
     // ---- when the connections may rest
     val staying get() = book.stay && all.isNotEmpty()
     /** The service is needed: the person wants to be reachable, or left while something is on its way. */
-    val needed get() = staying || share.busy && !hub.inFront
+    val needed get() = staying || (share.busy || hub.codes.live) && !hub.inFront
 
     fun stay(on: Boolean) {
         book.stay(on)

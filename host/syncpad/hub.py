@@ -258,7 +258,7 @@ def report(name, checks, version=""):
 
 # ======================================================================== all of it, for the window
 class Hub:
-    ACTIONS = ("send", "clip", "view", "screen", "folder", "speed", "pause", "p2p")
+    ACTIONS = ("send", "clip", "view", "screen", "folder", "speed", "pause", "p2p", "code")
     FIRST = ("send", "clip", "view", "screen")
     WORDS = {"start": "started using this laptop", "end": "stopped using this laptop", "look": "opened this screen", "looked": "closed this screen"}
 

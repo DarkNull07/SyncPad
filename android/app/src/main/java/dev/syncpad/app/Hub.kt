@@ -279,6 +279,8 @@ class Hub(private val ctx: Context) : Sink {
     /** What the other phone calls this one: the name the person gave it, or the model. */
     val phoneName: String get() = dev.syncpad.app.p2p.P2pWire.line(runCatching { android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
         .orEmpty(), 40).ifEmpty { model.take(40) }
+    /** Files to and from somebody who is not paired, with a code. */
+    val codes = dev.syncpad.app.send.SendHub(ctx, this, node) { prefs.getString(it, null) }
     /** What the laptop remembers of its clipboard, while its page is open. */
     val clips = ClipHistory(this)
 
@@ -522,6 +524,7 @@ class Hub(private val ctx: Context) : Sink {
 
     /** What the scanner read. Both kinds of codes work wherever it was opened. */
     fun scanned(text: String) {
+        if (codes.get(text)) return
         when (val r = PeerCodes.read(text)) {
             is PeerCodes.Read.Phone -> phones.pairing.join(r.code)
             PeerCodes.Read.Newer -> notice = "Update SyncPad on this phone first"

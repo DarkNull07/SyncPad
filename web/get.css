@@ -1,0 +1,11 @@
+.getpage { max-width: 640px; margin: 0 auto; padding: clamp(28px, 8vh, 90px) 22px 60px; }
+.getpage h1 { font-size: clamp(2.6rem, 11vw, 4.6rem); margin: 34px 0 26px; }
+.getpage h2 { font-size: 1.5rem; margin: 52px 0 8px; }
+.getpage p { margin: 0 0 16px; text-wrap: pretty; }
+.getbrand { font-weight: 650; text-decoration: none; color: inherit; }
+.getcode { font: 700 clamp(1.7rem, 8.6vw, 3.1rem)/1.2 ui-monospace, Consolas, monospace; white-space: nowrap; padding: 24px 0; text-align: center; background: var(--s2); border-radius: 22px; user-select: all; }
+.getacts { display: flex; flex-wrap: wrap; gap: 10px; }
+.getacts .btn { flex: 1 1 200px; justify-content: center; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.getacts .btn.main { color: var(--on); }
+.getnote { opacity: .66; font-size: .92em; margin-top: 26px !important; }
+.getpage [hidden] { display: none; }

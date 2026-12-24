@@ -78,6 +78,7 @@ fun MorePage(shell: Shell, ways: Ways) = Page {
         Place("Gamepad", if (hub.usingBt) "Real controller" else "Sends keyboard keys", Icons.Rounded.SportsEsports) { open("gamepad") },
         Place("Share screen", if (hub.mirror.sharing) "Your laptop sees it now" else "This phone on the laptop", Icons.Rounded.MobileScreenShare, hub.mirror.sharing) { open("mirror") },
         Place("Phones", if (hub.phones.all.isEmpty()) "Send to another phone" else hub.phones.all.joinToString(", ") { it.name }, Icons.Rounded.SendToMobile) { open("p2p") },
+        Place("Send with a code", if (hub.codes.live) "Going on now" else "Any size, to anyone", Icons.Rounded.QrCode2, hub.codes.live) { open("send") },
         Place("Clipboard history", "What you copied", Icons.Rounded.ContentPasteSearch) { open("clips") },
         Place("Internet speed", hub.netSpeed.down?.let { "Last: %.0f Mbit/s".format(it) } ?: "Download, upload, ping", Icons.Rounded.Speed) { open("speed") },
     )
@@ -308,6 +309,7 @@ internal fun places(shell: Shell, tab: (Tab) -> Unit, sub: (String) -> Unit, set
     page("Gamepad", Icons.Rounded.SportsEsports, "controller games joystick") { sub("gamepad") }
     page("Share screen", Icons.Rounded.MobileScreenShare, "mirror cast show control this phone") { sub("mirror") }
     page("Phones", Icons.Rounded.SendToMobile, "pair another phone show my code scan nearby") { sub("p2p") }
+    page("Send with a code", Icons.Rounded.QrCode2, "big large file link qr download get receive friend anyone") { sub("send") }
     page("Clipboard history", Icons.Rounded.ContentPasteSearch, "copied paste") { sub("clips") }
     page("Internet speed", Icons.Rounded.Speed, "speed test download upload ping") { sub("speed") }
     page("Connection", Icons.Rounded.Cable, "wifi usb bluetooth pair laptop scan code hotspot internet") { sub("connect") }

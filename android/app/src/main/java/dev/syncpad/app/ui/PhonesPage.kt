@@ -107,7 +107,7 @@ fun PhonesPage(shell: Shell) {
     } }
 }
 
-private val noteRight = if (android.os.Build.VERSION.SDK_INT >= 33) listOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+internal val noteRight = if (android.os.Build.VERSION.SDK_INT >= 33) listOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyList()
 
 /** Nothing paired yet: two choices, one for each phone. */
 @Composable
@@ -237,6 +237,7 @@ private fun SendTo(hub: Hub, what: P2p.Pending, others: List<Other>) {
         Text(if (any) "Send $words to" else "Pair a phone to send $words", color = Ink, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp, modifier = Modifier.weight(1f))
         Small("Cancel") { hub.p2p.pending = null }
     }
+    if (what.text == null) Card { RowItem("Someone else, with a code", "They need SyncPad, but no pairing", Icons.Rounded.QrCode2, onTap = { hub.p2p.pending = null; hub.codes.files(what.uris); hub.codes.wanted = true }) }
     if (!any) return
     @Composable fun line(name: String, note: String, there: Boolean, go: () -> Unit) = RowItem(name, note, Icons.Rounded.PhoneAndroid, if (there) Accent else Dim, { hub.p2p.pending = null; go() },
         { Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = Mark, modifier = Modifier.size(22.dp)) })
