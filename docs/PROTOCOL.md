@@ -596,4 +596,57 @@ A stream is a row of frames: length u32 big endian, then at most 1 MiB. The firs
 
 ### Pairing and finding each other
 
+One iroh endpoint per phone serves this and the way to laptops (`net/IrohNode.kt`). It offers only the ALPNs in use, so any other is refused
+in the handshake. It keeps its UDP port over restarts, and calls the nearest relay home, timed on the TLS greeting at start and after a change of network.
+
+**The code** is the text `syncpad://phone/` and base64url without padding of:
+
+| Field | Size | |
+|---|---|---|
+| version | 1 | 1. Higher: "made by a newer SyncPad" |
+| id | 32 | endpoint id of the phone that shows it |
+| secret | 16 | random, for this code only |
+| until | u32 | seconds since 1970; two minutes ahead |
+| relay | u8 length, text | without `https://` and the last `/`; `*` at the end stands for `.relay.n0.iroh.link.` |
+| name | u8 length, UTF-8 | |
+| addresses | u8 count, each IPv4 (4) and port (2) | at most 3, on the networks the phone is in |
+
+**Pairing**, ALPN `syncpad-pair-phone/1`, offered only while a code is shown. The phone that scanned connects to the id, which iroh proves, and opens one stream:
+
+1. Scanner: `{"t":"join","proof":hex,"name","relay","addrs":[...]}`. `proof` = HMAC-SHA256(secret, `"syncpad-pair-phone/1 " + shower's id + " " + scanner's id`), ids in hex.
+2. The one who shows it checks the proof and asks its person. Yes: `{"t":"paired","name","relay","addrs"}`. Otherwise `{"t":"no","why"}`.
+3. The scanner keeps the other phone and sends `{"t":"saved"}`; then the other keeps it too.
+
+The first right proof uses the code up, whatever the person says. Five wrong ones end it. A code lasts two minutes; once scanned, the person has at least one more to answer.
+`why`: `declined`, `late`, `used` (somebody was faster), `old` (the proof belongs to another code). A phone that shows no code (any more) does not offer the ALPN.
+
+**Connections**, ALPN `syncpad-phone/1`. An id that is not paired gets close code 1, "not paired", before a stream is accepted; a phone that was forgotten learns it that way.
+Messages are JSON frames of at most 4096 bytes on the first stream, opened by the one who dials, which stays open:
+
+- `{"t":"hello","relay","addrs","front"}` from the dialler, then from the other. The connection counts from here on. `front`: SyncPad is on the screen.
+- `{"t":"at",...}` with the same fields, when one of them changed. A relay is used only if it is one of iroh's own; at most 6 addresses, only numeric ones.
+- `{"t":"ping"}`, `{"t":"pong"}`: sent before a new stream if nothing was heard for 5 s. No answer and no packet within 3 s: the connection is given up.
+  A phone that vanishes while nobody asks is missed after 30 s, by iroh.
+- `{"t":"rest","opened":n,"accepted":n}`, see below.
+
+Every further stream belongs to "Files and copied text"; at most 32 are open at a time in each direction.
+
+There is one connection between two phones, used by both. If both dial at once, the one dialled by the phone with the smaller id stays (of two by the same
+phone, the newer). No new streams are opened on the other; once all of a phone's streams there have ended it sends `rest` with how many it opened and
+accepted, and when both counts match on both sides it is closed. So no stream is cut off.
+
+With SyncPad in front on neither phone, a connection without streams is closed after a minute.
+
+**The same network without internet.** The remembered addresses are tried first. If they changed: with SyncPad in front, or when a phone is to be reached,
+a phone sends a few UDP packets within five seconds to port 47813, by broadcast and to 239.255.83.80: kind u8 (1 call, 2 answer), iroh's port u16, and 8 tags of
+8 bytes, unused ones random. A tag is the start of SHA-256(`"syncpad near " + day + " " + sender's id + " " + receiver's id`), day = days since 1970, UTC. A phone that
+finds a tag meant for it (yesterday's and tomorrow's count too) tries that address through iroh, and answers a call once, only to the caller, with one tag.
+There is no name or id in it, it changes daily, and it proves nothing: iroh does.
+
+While a code is shown or was scanned, its secret (in hex) stands for the scanner's id in these tags, as the two do not know each other yet. So a code still
+works when its addresses are older than the network.
+
+On a Wi-Fi Direct link the one who is told the other's address dials it with the port remembered (or from the code) and also calls there, without
+broadcast, to learn the port if it changed; while it shows a code it calls every six seconds. The owner of the link is not told an address and is found that way.
+
 ### Files and copied text
