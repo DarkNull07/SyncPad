@@ -83,6 +83,8 @@ interface Shell {
     fun scan()
     /** The same scanner, opened to pair another phone. */
     fun scanPhone() {}
+    /** And for a code that gives files. */
+    fun scanCode() {}
     /** Asks for the Android permissions of [needed] that are missing, then goes on. */
     fun allow(needed: List<String>, then: (Boolean) -> Unit) = then(true)
     fun paste()
@@ -113,7 +115,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DECK("Deck", Icons.Rounded.GridView), MORE("More", Icons.Rounded.MoreHoriz)
 }
 
-private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Phones", "clips" to "Clipboard history")
+private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Phones", "send" to "Send with a code", "clips" to "Clipboard history")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -154,7 +156,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
         Column(Modifier.fillMaxSize().then(if (full || bare) Modifier.systemBarsPadding() else Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)))
             .then(if (ime) Modifier.imePadding() else Modifier).then(if (hub.phones.pairing.step != null || finding) Modifier.clearAndSetSemantics {} else Modifier)) {
             if (!full) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
-                Header(hub, sub?.let { Titles[it] }, bar.owner == null || bar.past, sub != "p2p", if (tab == Tab.MORE && sub == null) ({ finding = true }) else null, { sub = null }) { choosing = true }
+                Header(hub, sub?.let { Titles[it] }, bar.owner == null || bar.past, sub != "p2p" && sub != "send", if (tab == Tab.MORE && sub == null) ({ finding = true }) else null, { sub = null }) { choosing = true }
             }
             // Keyed on what is shown. Fades are short: switching must feel instant.
             AnimatedContent(sub ?: if (!paired && tab != Tab.MORE) "welcome" else tab.name, Modifier.weight(1f).fillMaxWidth(),
@@ -171,6 +173,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
                     "mirror" -> MirrorPage(shell)
                     "p2p" -> PhonesPage(shell)
                     "clips" -> ClipsPage(shell)
+                    "send" -> SendPage(shell)
                     Tab.PAD.name -> PadPage(shell)
                     Tab.AIR.name -> AirPage(shell)
                     Tab.SCREEN.name -> ScreenPage(shell, fullScreen, keep, transition.targetState == androidx.compose.animation.EnterExitState.PostExit) { if (sideways) fullWide = it else fullTall = it }
@@ -204,6 +207,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
     } }
     LaunchedEffect(hub.p2p.pending) { if (hub.p2p.pending != null) { tab = Tab.MORE; sub = "p2p" } }       // from the share sheet
     LaunchedEffect(hub.phones.wanted) { if (hub.phones.wanted) { tab = Tab.MORE; sub = "p2p"; hub.phones.wanted = false } }
+    LaunchedEffect(hub.codes.wanted) { if (hub.codes.wanted) { tab = Tab.MORE; sub = "send"; hub.codes.wanted = false } }
     PhoneQuestions(hub)
     if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,
         title = { Text("Show this screen on ${hub.laptopName}?") },

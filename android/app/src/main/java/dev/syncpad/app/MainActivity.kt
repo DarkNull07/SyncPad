@@ -88,7 +88,7 @@ class MainActivity : FragmentActivity(), Shell {
     private fun incoming(i: Intent) {
         when (i.action) {
             // Any app can open this link, so it only ever asks.
-            Intent.ACTION_VIEW -> i.dataString?.let { s -> (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
+            Intent.ACTION_VIEW -> i.dataString?.let { s -> if (hub.codes.get(s)) return; (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
             Phones.OPEN -> { hub.phones.byShareId(i.getStringExtra(Phones.PHONE))?.let { hub.phones.picked = it.id }; hub.phones.wanted = true }
             Intent.ACTION_SEND -> if (forPhone(i)) toPhone(i) else {
                 val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
@@ -146,6 +146,7 @@ class MainActivity : FragmentActivity(), Shell {
 
     override fun scan() = scan("Point at the code in the SyncPad window")
     override fun scanPhone() = scan("Point at the code on the other phone")
+    override fun scanCode() = scan("Point at the code on the other device")
     private fun scan(prompt: String) = scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
         .setOrientationLocked(false).setPrompt(prompt))
 

@@ -18,6 +18,7 @@ import base64
 import json
 import os
 import queue
+import socket
 import sys
 import threading
 import time
@@ -26,7 +27,7 @@ from pathlib import Path
 
 import segno
 
-from . import __version__, cliphist, hub, webframe
+from . import __version__, cliphist, hub, sendcode, webframe
 from .config import local_ips
 from .fsapi import RUNNABLE
 from .layout import Arrangement, Laptop, Monitor
@@ -250,7 +251,7 @@ def intent_of(v):
     return v if v in ("share", "view") else None
 
 
-class Api(PhonesApi, cliphist.PageApi, hub.PageApi):
+class Api(PhonesApi, cliphist.PageApi, hub.PageApi, sendcode.PageApi):
     """Everything the page can ask for. Methods run on pywebview's worker threads; keep them short."""
 
     def __init__(self, app: "WebApp"):
@@ -591,6 +592,9 @@ class WebApp:
             self.link.set_layout(self.arr)      # one arrangement for the page and the crossing edges
         self.window = None
         self.page_ready = False
+        self.codes = sendcode.Codes(lambda: server.remote if config.settings.get("remote", True) else None, server.save_dir, socket.gethostname(),
+                                    self._codes_changed, self._code_done)
+        self._codes_seen = []
         self.maximized = bool(config.settings.get("zoomed"))
         self.drop_target = "send"
         self.offered = None
@@ -878,6 +882,7 @@ class WebApp:
         except Exception:
             pass
         self.mirror.close()
+        self.codes.close()
         if self.server.remote:
             self.server.remote.stop()
         self.server.stop()
@@ -886,6 +891,17 @@ class WebApp:
     def emit(self, kind, data=None):
         with self.out_lock:
             self.out.append({"k": kind, "d": data})
+
+    def _codes_changed(self):
+        self.wake.set()
+
+    def _code_done(self, text, who, what, path):
+        """A transfer with a code is through."""
+        self.hub.log.add("file", what, "", who)
+        if self.window:
+            self.say(text, "ok")
+        else:
+            self.notify(text)
 
     def say(self, text, tone="info"):
         self.event_text, self.event_until = text, time.monotonic() + 6
@@ -923,6 +939,7 @@ class WebApp:
             "mirror": self.mirror.state(),
             "p2p": self.p2p_state(),
             "hub": self.hub.state(),
+            "codes": self.codes.state(),
             "maximized": self.maximized,
             "webview2": webview2_version(),
         }
@@ -1087,6 +1104,11 @@ class WebApp:
                 self._link_event(self.link_q.get_nowait())
         except queue.Empty:
             pass
+        if self.codes.all or self._codes_seen:
+            self.codes.awake()
+            if self.window and (now := self.codes.state()) != self._codes_seen:
+                self._codes_seen = now
+                self.emit("codes", now)
         news = self.hub.tick() if not self.window or tick % 8 == 0 else False      # about once a second
         if news and self.window:
             self.emit("hub", self.hub.state())
@@ -1461,6 +1483,9 @@ class WebApp:
         if not paths:
             return
         kind, _, did = target.partition(":")
+        if kind == "code":
+            threading.Thread(target=self._offer_code, args=(paths,), daemon=True, name="syncpad-code").start()
+            return
         if kind == "send" and not self.server.all_sessions():
             live = [p for p in self.peers.values() if p.status in ("connected", "control", "locked")]
             if len(live) == 1:
@@ -1484,6 +1509,12 @@ class WebApp:
                 self.say(f"Cannot read {os.path.basename(p)}", "warn")
         if sent and not self.server.all_sessions():
             self.say("It goes as soon as your phone connects")
+
+    def _offer_code(self, paths):
+        try:
+            self.emit("code_new", self.codes.offer(paths))
+        except ValueError as e:
+            self.say(str(e), "warn")
 
     def _send_laptop(self, paths, did):
         """On its own thread: a big folder takes a moment to look through."""

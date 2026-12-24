@@ -17,6 +17,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <link rel="stylesheet" href="clips.css">
 <link rel="stylesheet" href="desk.css">
 <link rel="stylesheet" href="hub.css">
+<link rel="stylesheet" href="codes.css">
 </head>
 <body>
 <div class="win" id="win">
@@ -104,6 +105,11 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 
 <template id="p-files">
  <header class="ph row-h"><div><h1>Files</h1><p class="sub">Transfers and the phone's storage</p></div><div class="row nomt"><button class="btn primary" id="f-send">Send files</button><button class="btn" id="f-open">Open received files</button></div></header>
+ <section class="card codes" id="codes" data-drop="code">
+  <div class="cdhead"><div><b>Send with a code</b><small>Any size, to anyone with SyncPad, wherever they are. They scan or type a code; nothing is uploaded.</small></div>
+   <div class="row nomt"><button class="btn primary" id="cd-files">Choose files</button><button class="btn" id="cd-folder">Choose a folder</button><button class="btn ghost" id="cd-get">I have a code</button></div></div>
+  <div id="cd-list"></div>
+ </section>
  <div class="filegrid">
   <section class="card fcol" data-drop="send"><div class="k">Transfers</div><div class="list tight" id="translist"></div></section>
   <section class="card fcol" data-drop="phone" id="phonepane">
@@ -173,6 +179,7 @@ window.__errs=[];addEventListener('error',function(e){__errs.push(String(e.messa
 <script src="clips.js"></script>
 <script src="desk.js"></script>
 <script src="hub.js"></script>
+<script src="codes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

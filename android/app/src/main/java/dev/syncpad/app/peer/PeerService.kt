@@ -30,6 +30,7 @@ import dev.syncpad.app.R
  */
 class PeerService : Service() {
     private val phones get() = (application as App).hub.phones
+    private val codes get() = (application as App).hub.codes
     private val main = Handler(Looper.getMainLooper())
     private val tick = Runnable { look() }
     private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SyncPad:transfer").apply { setReferenceCounted(false) } }
@@ -57,16 +58,16 @@ class PeerService : Service() {
         main.removeCallbacks(tick)
         val t = SystemClock.elapsedRealtime()
         if (coming) until = t + 5000
-        val busy = phones.share.busy
-        val far = phones.share.rows.sumOf { it.moved } + phones.share.rows.count { it.item.over }
+        val busy = phones.share.busy || codes.moving
+        val far = phones.share.rows.sumOf { it.moved } + phones.share.rows.count { it.item.over } + codes.moved
         if (far != mark || coming) { mark = far; movedAt = t }
         val stuck = t - movedAt > STUCK                            // the other phone went away: it goes on another time
-        if (!phones.needed || stuck && !phones.staying) return finish()
+        if (!phones.needed || stuck && !phones.staying && !codes.live) return finish()
         val moving = busy && !stuck
         if (moving) awake.acquire(10_000) else if (awake.isHeld) awake.release()
         val n = words()
         if (n != said) runCatching { getSystemService(NotificationManager::class.java).notify(NOTE, note()) }
-        if (moving || t < until) main.postDelayed(tick, 1000)
+        if (moving || t < until || codes.live) main.postDelayed(tick, if (moving || t < until) 1000 else 15_000)
     }
 
     private fun finish() {
@@ -87,6 +88,9 @@ class PeerService : Service() {
 
     private fun words(): Words {
         val rows = phones.moving
+        val code = codes.views.firstOrNull { it.moving } ?: codes.views.firstOrNull { it.live }
+        if (rows.isEmpty() && code != null) return Words(when { !code.moving -> "Your code still works"; code.out -> "Sending to ${code.who}"; else -> "Receiving from ${code.who}" }, code.name.ifEmpty { "Tap to open SyncPad" },
+            if (!code.moving) WAITS else if (code.size > 0) (code.done * 100 / code.size).toInt().coerceIn(0, 100) else -2)
         if (rows.isEmpty()) return if (phones.staying) Words("Your phones can reach this one", "Tap to open SyncPad", -1) else Words("Finishing a transfer", "Tap to open SyncPad", -2)
         val who = rows.map { it.item.who }.distinct().singleOrNull() ?: "your phones"
         val what = when { rows.all { it.item.out } -> "Sending to $who"; rows.none { it.item.out } -> "Receiving from $who"; else -> "Sending and receiving" }
@@ -109,11 +113,12 @@ class PeerService : Service() {
             .setCategory(if (w.part == -1) NotificationCompat.CATEGORY_SERVICE else NotificationCompat.CATEGORY_PROGRESS)
             // A short transfer is over before Android shows this at all.
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
-            .apply { if (w.part != -1) setProgress(100, w.part.coerceAtLeast(0), w.part < 0) }.build()
+            .apply { if (w.part != -1 && w.part != WAITS) setProgress(100, w.part.coerceAtLeast(0), w.part < 0) }.build()
     }
 
     companion object {
         private const val NOTE = 31
+        private const val WAITS = -3
         private const val STUCK = 120_000L
         const val STOP = "dev.syncpad.app.STOP_STAYING"
         const val STOP_MOVING = "dev.syncpad.app.STOP_MOVING"

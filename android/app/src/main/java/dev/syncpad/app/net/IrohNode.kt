@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -97,6 +98,9 @@ class IrohNode(
 
     /** Binds the endpoint, so the id is known before it is needed. */
     fun start() { scope.launch { runCatching { bound() } } }
+
+    /** Returns once others can find this endpoint; throws if that takes too long. */
+    suspend fun online(ms: Long) { val e = bound(); if (!local) withTimeout(ms) { e.online() } }
 
     suspend fun bound(): Endpoint = endpoint ?: lock.withLock {
         endpoint ?: runCatching { bind() }.onFailure { error = it.toString() }.getOrThrow().also { e ->

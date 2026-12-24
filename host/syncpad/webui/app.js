@@ -848,7 +848,7 @@ function peerCard(el, p, edge) {
 /* ================================================================ wiring the pages */
 function wire() {
   // overview
-  Desk.wire(); HubPage.wire();
+  Desk.wire(); HubPage.wire(); Codes.wire();
   $('#h-event').addEventListener('click', () => api('event_click'));
   $$('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
   // phones
@@ -937,6 +937,8 @@ window.SP = {
           case 'file_offer_gone': askGone(d, 'Not received: nobody answered in time'); break;
           case 'clips': ClipsPage.state(d); break;
           case 'hub': HubPage.state(d); break;
+          case 'codes': Codes.state(d); break;
+          case 'code_new': Codes.share(d); break;
           case 'mirror': MirrorPage.state(d); break;
           case 'mirror_stats': MirrorPage.stats(d); break;
           case 'p2p': PhonesPage.state(d); break;
@@ -966,6 +968,7 @@ async function start() {
     if (snap.mirror) MirrorPage.state(snap.mirror);
     if (snap.p2p) PhonesPage.state(snap.p2p);
     if (snap.hub) HubPage.state(snap.hub);
+    Codes.state(snap.codes || []);
     setMax(snap.maximized);
   }
   R.status(); R.devices(); R.transfers(); R.update(); R.speed(); R.settings(); R.qr(); R.link();

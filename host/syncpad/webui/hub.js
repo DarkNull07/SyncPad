@@ -79,6 +79,7 @@ const HubPage = {
     speed: ['speed', 'Internet speed', () => { go('settings'); api('speed_test'); }],
     pause: ['mouse', 'Pause sharing', () => api('link_set_option', 'paused', !S.link.options.paused)],
     p2p: ['p2p', 'Phone to phone', () => go('p2p')],
+    code: ['qr', 'Send with a code', () => { go('files'); Codes.pick(false); }],
   },
   quick() {
     const name = k => k === 'pause' && S.link.options.paused ? 'Resume sharing' : this.ACTS[k][1];

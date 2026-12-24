@@ -688,3 +688,26 @@ then on the sender answers `moved` to anything about it. The receiver gets `d` w
 there is one, passes on the answer if one was given already, and answers a late offer of `b` with `moved`. So nobody is asked twice, in
 whatever order the two arrive. If the laptop refuses the batch, it waits for the direct way again and is not moved a second time. An older
 laptop sends no `r`; then it just waits.
+
+## Send with a code
+
+Files to somebody who is not paired: `sendcode.py`, and `send/` in the phone app. ALPN `syncpad-send/1` over iroh.
+
+**Code.** 10 characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, shown as `ABCDE-FGHJK`. `scrypt(code without the dash, salt "syncpad-send/1", N 2^15, r 8, p 1, 32 bytes)` is the secret key of a temporary iroh endpoint at the sender. The other side makes the same key, takes its public id and dials that. So the endpoint proves that it knows the code, and nobody gets from the id to the code. Link: `https://syncpad-dark.vercel.app/get#ABCDE-FGHJK` (the website never gets what is after the `#`), in the phone app also `syncpad://get/ABCDE-FGHJK`.
+
+**Frames.** u32 big endian length (at most 1 MiB), then a JSON object, or byte `0x20` and file bytes (up to 256 KiB - 1, through a relay 16 KiB - 1).
+
+**First stream**, opened by the receiver:
+
+| From | Message | |
+|---|---|---|
+| receiver | `{"a":"hello","v":1,"name"}` | |
+| sender | `{"a":"no","why"}` | `version`, `taken` (one person only, and somebody has it), `late` |
+| sender | `{"a":"list","from","count","size","items":[[path, size, mtimeMs], ...]}` | again until `count` items came |
+| receiver | `{"a":"at","n","files"}` | bytes and files that are saved, every second |
+| receiver | `{"a":"done"}` | the sender answers `{"a":"ok"}` |
+| sender | `{"a":"over","why"}` | `stopped` or `late` |
+
+**Files.** Once the person has said yes, the receiver opens 4 streams, each for many files in turn: `{"a":"get","n":index,"at":offset}`, answered with `{"a":"go","size","at"}`, the bytes, and `{"a":"end","sha"}`: SHA-256 of the bytes of this answer. `{"a":"no","why"}` instead, also in the middle: `read`, `changed`, `taken`, `stopped`. Empty files are not asked for.
+
+**Rules.** The first `get` makes a code for one person that endpoint's. A guest can read the listed files and nothing else. At most 20 guests, 20,000 files, 2^45 bytes. The receiver cleans every part of a path, never overwrites, and goes on from what it has after a dropout or a restart, if the list is the same.
