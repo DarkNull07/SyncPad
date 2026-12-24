@@ -45,6 +45,7 @@ class FakeNet(override val me: String, private val air: Air) : PeerNet {
     lateinit var other: FakeNet
     @Volatile var patience = 300L
     val opened = AtomicInteger()
+    val calls = AtomicInteger()
 
     private inner class End(val to: Pipe, val from: Pipe) : Line {
         override fun send(d: ByteArray, off: Int, len: Int) { require(len <= Line.MAX); to.put(air.pass(d.copyOfRange(off, off + len))) }
@@ -53,6 +54,7 @@ class FakeNet(override val me: String, private val air: Air) : PeerNet {
     }
 
     override fun open(peer: String, timeoutMs: Long): Line? {
+        calls.incrementAndGet()
         val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(minOf(patience, timeoutMs))
         while (!air.up || peer != other.me) { if (System.nanoTime() > end) return null; Thread.sleep(5) }
         opened.incrementAndGet()

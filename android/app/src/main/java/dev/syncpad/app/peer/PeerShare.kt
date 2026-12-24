@@ -116,6 +116,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     internal var copied: (String, Boolean) -> Unit = hub::clipFromPhone
     internal var free: () -> Long = { ctx.filesDir.usableSpace }
     internal var frame = PeerWire.FRAME
+    internal var waits = WAITS
 
     init {
         net.onLine = { peer, line -> pool.execute { serve(peer, line) } }
@@ -300,7 +301,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     }
 
     /** What is not over is offered once more. */
-    private fun again(l: Lane) = batches.values.filter { it.peer == l.peer && !it.moved && it.open && clock() - it.saidAt > 2000 }.forEach(::offer)
+    private fun again(l: Lane, now: Boolean = false) = batches.values.filter { it.peer == l.peer && !it.moved && it.open && (now || clock() - it.saidAt > 2000) }.forEach(::offer)
 
     private fun reached(l: Lane) { l.since = 0; l.tries = 0; l.ring(); post(l) }
     private fun away(l: Lane) { if (l.since == 0L) { l.since = clock(); main.postDelayed({ consider(l) }, PATIENCE + 50) } }
@@ -440,7 +441,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
         if (l.gone) return PeerWire.no("unpaired")
         val id = PeerWire.id(m.optString("id"))
         when (m.optString("a")) {
-            "hi" -> again(l)
+            "hi" -> again(l, now = true)
             "offer" -> return offered(l, m)
             "answer" -> {
                 val b = batches[m.optString("b")]?.takeIf { it.peer == l.peer } ?: return PeerWire.no("gone")
@@ -732,7 +733,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
             try { return@use attempt(r, l, sink, most) { tries = 0; since = clock() } }
             catch (e: IOException) { if (r.stop) throw Refused() }
             if (clock() - since > LIFE) throw Failed("dropped")
-            val wait = WAITS.getOrNull(tries++)
+            val wait = waits.getOrNull(tries++)
             Thread.sleep(100)
             if (tries > 1) main.post { if (!r.item.over) r.lost = true }
             if (wait == null) { l.asleep = true; main.post { hub.mirrorEnded() } }      // nothing is held for it any more

@@ -51,6 +51,7 @@ class PeerShareTest {
             s.save = { n, write -> val o = ByteArrayOutputStream(); write(o); saved += n to o.toByteArray(); Uri.parse("content://saved/$n") }
             s.copied = { t, secret -> texts += t to secret }
             s.free = { 1L shl 40 }
+            s.waits = listOf(50, 100, 200, 400, 800)
         }
         val other get() = book.all.single()
         fun yes(always: Boolean = false) { await("question") { share.question != null }; share.answer(share.question!!, true, always) }
@@ -336,10 +337,11 @@ class PeerShareTest {
         assertEquals("Waits until SyncPad is opened on Second phone", P2pWire.words(a.share.rows[0].item, there = false, online = false))
         still(500)
         assertTrue("for a moment it may still come", a.share.busy)
-        shadowOf(Looper.getMainLooper()).idleFor(130, TimeUnit.SECONDS); still()
-        assertEquals("nothing is held while it only waits", false, a.share.busy)
+        shadowOf(Looper.getMainLooper()).idleFor(130, TimeUnit.SECONDS)
+        await("nothing is held while it only waits") { !a.share.busy }
         assertEquals(listOf(Item.ASKING), a.states(true))
-        val tries = a.net.opened.get(); still(1000); assertEquals("not tried over and over", tries, a.net.opened.get())
+        val tries = a.net.calls.get(); shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.HOURS); still(1000)
+        assertTrue("not tried over and over", a.net.calls.get() - tries <= 1)
         air.up(true, a.net)
         await("asked") { b.share.question != null }
         // Answered while they are apart. It is fetched as soon as they meet.
@@ -364,7 +366,6 @@ class PeerShareTest {
         await("question") { b.share.question != null }
         b.share = b.start()
         assertNull(b.share.question)
-        still(200)
         b.net.tell(Way.NEARBY)                                           // it sees the other one, which may not have noticed anything
         await("asked again") { b.share.question != null }
         val old = a.share
@@ -465,7 +466,7 @@ class PeerShareTest {
         b.p2p.told(item(e, id = "2", b = "cc"))
         pc.next("answer", "answer").let { assertEquals("cc", it.getString("b")); assertTrue(it.getBoolean("ok")) }
         assertTrue(b.share.rows.isEmpty())
-        assertEquals("only the first one", "bb", b.p2p.questions.single().batch)
+        assertEquals("only the first one", "bb", b.p2p.question!!.batch)
         // "Always" given to the phone counts on this way too.
         b.book.edit(a.id) { it.copy(auto = true) }
         b.p2p.told(item("ee".repeat(16), id = "3", b = "dd"))
