@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -94,7 +95,7 @@ fun PhonesPage(shell: Shell) {
                     Action("Scan a code", Modifier.weight(1f)) { adding = false; shell.scanPhone() }
                 }
             }
-            Toggle("Stay reachable", "Receives while SyncPad is closed. Uses a little more battery and shows a small notification.", phones.book.stay) { on ->
+            Toggle("Stay reachable", "Receives even while SyncPad is closed, for a little more battery.", phones.book.stay) { on ->
                 if (on) shell.allow(noteRight) { phones.stay(true) } else phones.stay(false)
             }
             if (phones.book.stay) RowItem("Allow it in the background", "Some phones close apps to save power.", Icons.Rounded.BatterySaver, onTap = { shell.openBatterySettings() })
@@ -107,29 +108,31 @@ private val noteRight = if (android.os.Build.VERSION.SDK_INT >= 33) listOf(andro
 /** Nothing paired yet: two choices, one for each phone. */
 @Composable
 private fun First(shell: Shell) = Column(Modifier.fillMaxWidth().clip(R24).background(S1).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-    Gap(14)
-    TwoPhones(false)
-    Gap(20)
+    val scale = LocalDensity.current.fontScale
+    // Without height to spare, sideways or with large text, the two choices matter more than the drawing.
+    if (LocalConfiguration.current.screenHeightDp / scale >= 480) { Gap(14); TwoPhones(false); Gap(20) }
     Text("Connect two phones", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp, textAlign = TextAlign.Center)
     Gap(6)
     Text("Open SyncPad on both: one shows its code, the other scans it.", color = Dim, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
     Gap(22)
-    val stacked = LocalDensity.current.fontScale > 1.25f
+    val stacked = scale > 1.25f
     @Composable fun choices(m: Modifier) {
-        Choice("Show my code", Icons.Rounded.QrCode2, true, m) { shell.hub.phones.pairing.show() }
-        Choice("Scan a code", Icons.Rounded.QrCodeScanner, false, m) { shell.scanPhone() }
+        Choice("Show my code", Icons.Rounded.QrCode2, true, stacked, m) { shell.hub.phones.pairing.show() }
+        Choice("Scan a code", Icons.Rounded.QrCodeScanner, false, stacked, m) { shell.scanPhone() }
     }
     if (stacked) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { choices(Modifier.fillMaxWidth()) }
     else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { choices(Modifier.weight(1f)) }
 }
 
 @Composable
-private fun Choice(label: String, icon: ImageVector, main: Boolean, modifier: Modifier, onTap: () -> Unit) = Column(
-    modifier.tap(R18, color = if (main) Accent else S2, onTap = onTap).padding(18.dp),
-) {
-    Icon(icon, null, tint = if (main) OnAccent else Accent, modifier = Modifier.size(34.dp))
-    Gap(18)
-    Text(label, color = if (main) OnAccent else Ink, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
+private fun Choice(label: String, icon: ImageVector, main: Boolean, flat: Boolean, modifier: Modifier, onTap: () -> Unit) {
+    val box = modifier.tap(R18, color = if (main) Accent else S2, onTap = onTap).padding(18.dp)
+    @Composable fun inside() {
+        Icon(icon, null, tint = if (main) OnAccent else Accent, modifier = Modifier.size(34.dp))
+        Gap(18)
+        Text(label, color = if (main) OnAccent else Ink, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
+    }
+    if (flat) Row(box, verticalAlignment = Alignment.CenterVertically) { inside() } else Column(box) { inside() }
 }
 
 @Composable
@@ -168,7 +171,8 @@ private fun Phone(shell: Shell, o: Peer) {
             Turning(open)
         }
         Folds(open) {
-            RowItem("Rename", null, Icons.Rounded.Edit, onTap = { naming = true })
+            if (naming) Rename(o.name, { naming = false }) { phones.rename(o.id, it); naming = false }
+            else RowItem("Rename", null, Icons.Rounded.Edit, onTap = { naming = true })
             Toggle("Always accept", "What it sends is saved here without asking.", o.auto) { phones.always(o.id, it) }
             RowItem("Forget this phone", null, Icons.Rounded.LinkOff, Warn, { leaving = true })
         }
@@ -177,19 +181,23 @@ private fun Phone(shell: Shell, o: Peer) {
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { phones.chosen(it) }
     Tiles({ phones.choosing = o.id; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
         { phones.choosing = o.id; files.launch("*/*") }, { phones.share.sendClip(o) })
-    if (naming) {
-        var name by rememberSaveable { mutableStateOf(o.name) }
-        val done = { if (name.isNotBlank()) { phones.rename(o.id, name); naming = false } }
-        AlertDialog(onDismissRequest = { naming = false }, shape = R24, title = { Text("Name on this phone") },
-            text = { OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth().semantics { contentDescription = "Name" }, singleLine = true, shape = R18,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions { done() }) },
-            confirmButton = { TextButton(done, enabled = name.isNotBlank()) { Text("Save") } },
-            dismissButton = { TextButton({ naming = false }) { Text("Cancel", color = Dim) } })
-    }
     if (leaving) AlertDialog(onDismissRequest = { leaving = false }, shape = R24, title = { Text("Forget ${o.name}?") },
         text = { Body("The two phones cannot reach each other any more until you pair them again. Files that arrived stay.") },
         confirmButton = { TextButton({ leaving = false; phones.forget(o.id) }) { Text("Forget", color = Warn) } },
         dismissButton = { TextButton({ leaving = false }) { Text("Cancel", color = Dim) } })
+}
+
+/** The name is only this phone's word for the other one. */
+@Composable
+private fun Rename(old: String, close: () -> Unit, save: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var name by rememberSaveable { mutableStateOf(old) }
+    val done = { if (name.isNotBlank()) save(name) }
+    OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true, shape = R18, label = { Text("Name on this phone") },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions { done() })
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Action("Cancel", Modifier.weight(1f), onTap = close)
+        Action("Save", Modifier.weight(1f), primary = true, enabled = name.isNotBlank(), onTap = done)
+    }
 }
 
 /** Three big ones side by side, or, where the words would not fit, one below the other. */
