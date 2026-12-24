@@ -151,7 +151,7 @@ fun FilesPage(hub: Hub) {
             Box(Modifier.fillMaxWidth().height(3.dp)) { if (busy && net) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark, trackColor = S1) }
             when {
                 !net -> Told(Icons.Rounded.LinkOff, "Not connected", "Connect over Wi-Fi, USB or the internet to see your laptop's files.")
-                error != null -> Notice(error!!) { tick++ }
+                error != null -> Told(Icons.Rounded.FolderOff, "That did not open", error, "Try again") { tick++ }
                 path.isEmpty() -> roots?.let { Roots(it) { e -> go(e.path) } }
                 else -> folder?.let { f ->
                     val list = remember(f, sort) {
@@ -245,9 +245,8 @@ private fun RowScope.SearchField(value: String, set: (String) -> Unit, go: () ->
 }
 
 @Composable
-private fun Notice(text: String, retry: (() -> Unit)? = null) = Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Notice(text: String) = Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     Text(text, color = Dim, fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    if (retry != null) { Gap(14); Action("Try again", onTap = retry) }
 }
 
 @Composable

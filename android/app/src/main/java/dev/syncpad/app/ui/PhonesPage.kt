@@ -54,6 +54,7 @@ import dev.syncpad.app.p2p.Other
 import dev.syncpad.app.p2p.P2p
 import dev.syncpad.app.p2p.P2pWire
 import dev.syncpad.app.peer.Peer
+import dev.syncpad.app.peer.PeerWire
 import dev.syncpad.app.peer.Radio
 import dev.syncpad.app.peer.Way
 
@@ -71,7 +72,10 @@ fun PhonesPage(shell: Shell) {
     val hub = shell.hub
     val phones = hub.phones
     val p = hub.p2p
-    val others = p.others.orEmpty()
+    // One that is paired directly too is listed once: that way goes through the laptop by itself when it has to.
+    val known = phones.all.map { it.id }
+    val hints = remember(known) { known.map(PeerWire::hint).toSet() }
+    val others = p.others.orEmpty().filter { it.r !in hints }
     val shared = p.pending
     // A page of its own while something waits for a phone: it starts at the top, wherever the other one was.
     key(shared != null) { Page(if (shared == null) "Phones" else null) {
@@ -346,17 +350,13 @@ private fun Transfers(hub: Hub) {
     if (all.any { !it.row.item.out && !it.row.item.clip && it.row.item.state == Item.DONE }) Body("Received files are in Downloads/SyncPad.", modifier = Modifier.padding(horizontal = 4.dp))
 }
 
-/** Straight to the other phone there is one way only, not one to the laptop and one from it. */
-private fun directPart(i: Item, moved: Long) =
-    if (i.over || i.clip || i.size <= 0 || i.state != Item.ACCEPTED) null else (maxOf(moved, i.given).toFloat() / i.size).coerceIn(0f, 1f)
-
 @Composable
 private fun PhoneRow(hub: Hub, l: Line) {
     val r = l.row
     val p = hub.p2p
     val s = hub.phones.share
     val i = r.item
-    val there = if (l.direct) hub.phones.thereByName(i.who) else p.others?.any { it.name == i.who && it.live } == true
+    val there = if (l.direct) hub.phones.there(r.peer) else p.others?.any { it.name == i.who && it.live } == true
     val online = l.direct || hub.online
     val bad = i.over && i.state != Item.DONE
     val asks = !i.out && i.state == Item.ASKING
@@ -368,7 +368,7 @@ private fun PhoneRow(hub: Hub, l: Line) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (i.clip) "Copied text" else i.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             Text((if (i.out) "To " else "From ") + i.who + if (i.clip || i.size < 0) "" else ", ${fileSize(i.size)}", color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = Numbers)
-            val part = if (l.direct) directPart(i, r.moved) else P2pWire.part(i, r.moved)
+            val part = P2pWire.part(i, r.moved)
             if (part != null) Bar(part)
             val words = if (r.lost && !i.over) "Goes on when the connection is back" else if (r.uri != null) "Saved, tap to open"
                 else P2pWire.words(i, there, online) + if (part != null && online) ", ${(part * 100).toInt()}%" else ""

@@ -86,8 +86,6 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
     val all get() = book.all
     fun way(id: String) = ways[id] ?: Way.NONE
     fun there(id: String) = way(id) != Way.NONE
-    /** By name, as the list of transfers has it. */
-    fun thereByName(name: String) = all.any { it.name == name && there(it.id) }
     val current get() = book[picked] ?: all.firstOrNull()
 
     /** Paired once more: what the person set stays. */

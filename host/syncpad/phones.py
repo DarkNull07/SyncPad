@@ -7,7 +7,9 @@ sender, and either side can lose its connection and go on where it was. See docs
 The receiving phone's person is asked first, unless they chose to always accept from that phone. Clipboard text
 is kept in memory only. Neither text, file contents nor names are written to a log.
 """
+import hashlib
 import json
+import re
 import secrets
 import shutil
 import tempfile
@@ -62,6 +64,12 @@ def number(v, lo, hi):
     return v
 
 
+def hint(remote):
+    """How two phones that are also paired directly know each other here: nothing but a match can be told from it."""
+    remote = str(remote or "")
+    return hashlib.sha256(f"syncpad-phone {remote}".encode()).hexdigest()[:16] if re.fullmatch("[0-9a-f]{64}", remote) else ""
+
+
 def free_space(folder):
     while not folder.exists():
         folder = folder.parent
@@ -71,10 +79,11 @@ def free_space(folder):
 class Item:
     """One file, or one piece of clipboard text, on its way from src to dst (device ids)."""
 
-    def __init__(self, lock, batch, src, dst, kind, name, size, text=None, path=None, file=None, secret=False):
+    def __init__(self, lock, batch, src, dst, kind, name, size, text=None, path=None, file=None, secret=False, d=""):
         self.id, self.batch, self.src, self.dst, self.kind = secrets.token_hex(8), batch, src, dst, kind
         self.name, self.size, self.text, self.path, self.file = name, size, text, path, file      # path: on the sending phone, when the laptop fetches it
         self.secret = secret                            # text its app marked as sensitive: the other phone marks it too
+        self.d = d                                      # the sending phone's word for the batch, which the other may know from the direct way
         self.state, self.why = ASKING, ""
         self.got = self.given = self.said = 0           # bytes that arrived here, went out, and were reported to the sender
         self.full = kind == "clip"
@@ -217,15 +226,20 @@ class Phones:
         others = [d for d in phones if d != viewer and self.able.get(d) is not False][:30]
         live = {s.device_id for s in self.server.all_sessions()}
         return {"t": "phones", "on": True, "list": [{"h": self._tag(viewer, d), "name": phones[d], "live": d in live,
-                                                     "auto": self._trusted(viewer, d)} for d in others]}
+                                                     "auto": self._trusted(viewer, d), **self._hint(d)} for d in others]}
+
+    def _hint(self, device):
+        r = hint(self.server.config.devices.get(device, {}).get("remote"))
+        return {"r": r} if r else {}
 
     def _view(self, i, device, phones):
         out = i.src == device
         return {"id": i.id, "b": i.batch, "dir": "out" if out else "in", "kind": i.kind, "name": i.name, "size": i.size,
-                "who": phones.get(i.dst if out else i.src, "Phone"), "state": i.state, "why": i.why, "full": i.full, "given": i.given}
+                "who": phones.get(i.dst if out else i.src, "Phone"), "state": i.state, "why": i.why, "full": i.full, "given": i.given,
+                **({"d": i.d, **self._hint(i.src)} if i.d and not out else {})}
 
     # ---- a new send
-    def _add(self, src, dst, things, secret=False):
+    def _add(self, src, dst, things, secret=False, d=""):
         """things: [(kind, name, size, text, path)]. Called with the lock held."""
         phones = self._phones()
         if not self.on:
@@ -245,7 +259,7 @@ class Phones:
             raise Refused("Too much is waiting already. Let some of it finish first")
         batch, new = secrets.token_hex(8), []
         for kind, name, size, text, path in things:
-            i = Item(self.lock, batch, src, dst, kind, name, size, text, path, secret=secret)
+            i = Item(self.lock, batch, src, dst, kind, name, size, text, path, secret=secret, d=d)
             i.file = self.folder / f"{i.id}.part"
             new.append(i)
             if self._trusted(dst, src):
@@ -281,7 +295,9 @@ class Phones:
                 if len(files) > MAX_FILES:
                     raise Refused(f"Up to {MAX_FILES} files at once")
                 things = [("file", file_name(f.get("name", "")), number(f.get("size", -1), -1, MAX_SIZE), None, None) for f in files]
-            ids = [i.id for i in self._add(device, dst, things, m.get("secret") is True)]
+            d = m.get("d")
+            d = d if isinstance(d, str) and re.fullmatch("[0-9a-f]{8,32}", d) else ""
+            ids = [i.id for i in self._add(device, dst, things, m.get("secret") is True, d)]
             if key:
                 self.keys[device, key] = ids
                 while len(self.keys) > 500:

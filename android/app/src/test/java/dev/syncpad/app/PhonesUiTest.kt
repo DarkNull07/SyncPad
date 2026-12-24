@@ -94,7 +94,7 @@ class PhonesUiTest {
     private fun has(t: String) = rule.onAllNodes(hasText(t, substring = true)).fetchSemanticsNodes().isNotEmpty()
     private fun tap(t: String) { rule.onNodeWithText(t).performClick(); idle() }
     private fun row(id: String, out: Boolean, state: String, name: String, size: Long, clip: Boolean = false, who: String = one.name, why: String = "", moved: Long = 0) =
-        P2p.Row(Item(id, "b$id", out, clip, name, size, who, state, why)).also { it.moved = moved }
+        P2p.Row(Item(id, "b$id", out, clip, name, size, who, state, why, way = Item.DIRECT), peer = one.id).also { it.moved = moved }
 
     private fun grab(): Bitmap {
         rule.waitForIdle()

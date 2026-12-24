@@ -153,6 +153,29 @@ def test_the_list_says_names_and_connected_only(srv, two):
         assert d.hex() not in said and v["key"].hex() not in said
 
 
+def test_phones_that_know_each_other_directly_can_tell(srv, two):
+    """The hint matches for a phone that has the other's id. Neither the id nor anything else of it is told."""
+    a, b = two
+    rid = hashlib.sha256(b"a key").hexdigest()
+    b.ctl.send(t="remote", id=rid)
+    until(lambda: a.others["Second phone"].get("r"))
+    assert a.others["Second phone"]["r"] == hashlib.sha256(b"syncpad-phone " + rid.encode()).hexdigest()[:16]
+    assert rid not in str(a.said) and "r" not in b.others["Pixel 8"]
+    assert phones.hint("") == phones.hint(None) == phones.hint("A" * 64) == phones.hint(rid + "\n") == ""
+    a.ctl.send(t="remote", id=rid[::-1])
+    until(lambda: b.others["Pixel 8"].get("r"))
+    # A batch that was meant to go directly keeps the name it has there. Only the receiver needs it.
+    d = "ab" * 16
+    f, ok = a.ask(a="send", to=a.others["Second phone"]["h"], key="k", files=[{"name": "x", "size": 3}], d=d)
+    i = first(b, "asking")
+    assert (i["d"], i["r"]) == (d, b.others["Pixel 8"]["r"])
+    assert "d" not in until(lambda: a.items.get(ok["ids"][0]))
+    assert a.ask(a="send", to=a.others["Second phone"]["h"], key="k", files=[{"name": "x", "size": 3}], d=d)[1] == ok       # said twice, once there
+    for bad in ("../x", "AB" * 8, 5, ["ab"], "a" * 33, "", None):
+        _, ok = a.ask(a="clip", to=a.others["Second phone"]["h"], s="hi", key=f"z{bad}", d=bad)
+        assert "d" not in until(lambda: b.items.get(ok["ids"][0]))
+
+
 def test_a_file_goes_across_identical(srv, two):
     a, b = two
     blob = os.urandom(3_000_000)
