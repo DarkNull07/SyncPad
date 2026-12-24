@@ -123,13 +123,14 @@ internal fun ago(s: Long, at: Long): String = when {
     else -> DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at * 1000))
 }
 
+/** A page with nothing on it says why, and what to do. */
 @Composable
-private fun Told(icon: ImageVector, title: String, text: String?, action: String? = null, onTap: () -> Unit = {}) = Column(
+internal fun Told(icon: ImageVector, title: String, text: String?, action: String? = null, onTap: () -> Unit = {}) = Column(
     Modifier.fillMaxSize().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
 ) {
-    Box(Modifier.size(72.dp).clip(R24).background(S1), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Mark, modifier = Modifier.size(32.dp)) }
+    Box(Modifier.size(76.dp).clip(R24).background(Accent), contentAlignment = Alignment.Center) { Icon(icon, null, tint = OnAccent, modifier = Modifier.size(34.dp)) }
     Gap(18)
-    Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    Text(title, color = Ink, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp, textAlign = TextAlign.Center)
     if (text != null) { Gap(8); Text(text, color = Dim, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center) }
     if (action != null) { Gap(18); Action(action, onTap = onTap) }
 }

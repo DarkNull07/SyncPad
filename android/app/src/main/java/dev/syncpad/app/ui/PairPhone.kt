@@ -1,5 +1,6 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.foundation.border
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -142,7 +143,7 @@ private fun Ask(title: String, note: String, main: String? = null, onMain: () ->
         Gap(24)
         if (main != null) Action(main, Modifier.fillMaxWidth(), primary = true, onTap = onMain)
         if (main != null && other != null) Gap(10)
-        if (other != null) Action(other, Modifier.fillMaxWidth(), onTap = onOther)
+        if (other != null) Action(other, Modifier.fillMaxWidth(), quiet = true, onTap = onOther)
     }
 
 @Composable
@@ -185,19 +186,19 @@ internal fun qr(text: String): ImageBitmap {
     return Bitmap.createBitmap(px, m.width, m.height, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
-/** Two phones with something between them, drawn with the app's own shapes. */
+/** Two phones with something between them, drawn as on the map of the devices. */
 @Composable
 internal fun TwoPhones(moving: Boolean, modifier: Modifier = Modifier) {
     val t = if (moving) rememberInfiniteTransition(label = "two").animateFloat(0f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Restart), label = "two") else null
-    Canvas(modifier.size(178.dp, 96.dp)) {
+    Canvas(modifier.clip(R24).background(Hero).border(1.dp, HeroLine, R24).padding(horizontal = 32.dp, vertical = 18.dp).size(178.dp, 96.dp)) {
         val u = size.width / 178f
         fun box(x: Float, y: Float, w: Float, h: Float, r: Float, c: Color) = drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(r * u))
-        for (x in listOf(0f, 126f)) { box(x, 0f, 52f, 96f, 13f, S3); box(x + 4, 4f, 44f, 88f, 9f, Bg); box(x + 19, 9f, 14f, 3f, 1.5f, S3) }
+        for (x in listOf(0f, 126f)) { box(x, 0f, 52f, 96f, 13f, Accent); box(x + 2.2f, 2.2f, 47.6f, 91.6f, 11f, Hero); box(x + 5, 5f, 42f, 86f, 8.5f, Deep2); box(x + 19, 9f, 14f, 3f, 1.5f, Deep3) }
         val at = t?.value
         for (i in 0..4) {
             // Without motion (or with it switched off in Android) the dots simply lead across.
             val near = if (at == null) 1f else 1f - (kotlin.math.abs(at * 6 - 1 - i)).coerceAtMost(1.6f) / 1.6f
-            drawCircle(androidx.compose.ui.graphics.lerp(S3, Accent, near), (2.6f + 1.4f * near) * u, Offset((65f + i * 12f) * u, 48f * u))
+            drawCircle(androidx.compose.ui.graphics.lerp(Deep3, Accent, near), (2.6f + 1.4f * near) * u, Offset((65f + i * 12f) * u, 48f * u))
         }
     }
 }

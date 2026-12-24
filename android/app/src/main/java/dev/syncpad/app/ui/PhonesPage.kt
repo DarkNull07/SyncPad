@@ -1,5 +1,6 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.foundation.border
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -110,7 +111,7 @@ private fun First(shell: Shell) = Column(Modifier.fillMaxWidth().card().padding(
     val scale = LocalDensity.current.fontScale
     // Without height to spare, sideways or with large text, the two choices matter more than the drawing.
     if (LocalConfiguration.current.screenHeightDp / scale >= 480) { Gap(14); TwoPhones(false); Gap(20) }
-    Text("Connect two phones", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp, textAlign = TextAlign.Center)
+    Text("Connect two phones", color = Ink, fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.7).sp, textAlign = TextAlign.Center)
     Gap(6)
     Text("Open SyncPad on both: one shows its code, the other scans it.", color = Dim, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
     Gap(22)
@@ -125,7 +126,7 @@ private fun First(shell: Shell) = Column(Modifier.fillMaxWidth().card().padding(
 
 @Composable
 private fun Choice(label: String, icon: ImageVector, main: Boolean, flat: Boolean, modifier: Modifier, onTap: () -> Unit) {
-    val box = modifier.tap(R18, color = if (main) Accent else S2, onTap = onTap).padding(18.dp)
+    val box = modifier.tap(R18, color = if (main) Accent else S2, held = if (main) Accent.copy(alpha = .8f) else S3, onTap = onTap).padding(18.dp)
     @Composable fun inside() {
         Icon(icon, null, tint = if (main) OnAccent else Ink, modifier = Modifier.size(34.dp))
         Gap(18)
@@ -139,11 +140,11 @@ private fun Picker(hub: Hub, now: Peer) = Row(Modifier.fillMaxWidth().horizontal
     hub.phones.all.forEach { o ->
         val on = o.id == now.id
         val there = hub.phones.there(o.id)
-        Row(Modifier.tap(CircleShape, color = if (on) S3 else S1) { hub.phones.picked = o.id }.heightIn(min = 48.dp).padding(horizontal = 16.dp)
+        Row(Modifier.tap(Pill, color = if (on) Accent else S1, held = if (on) Accent.copy(alpha = .8f) else S3) { hub.phones.picked = o.id }.then(if (on) Modifier else Modifier.border(1.dp, Edge, Pill)).heightIn(min = 48.dp).padding(horizontal = 16.dp)
             .semantics(mergeDescendants = true) { selected = on; stateDescription = if (there) "Connected" else "Not there now" },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(if (there) Mark else Dim.copy(alpha = .6f)))
-            Text(o.name, color = if (on) Ink else Dim, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) (if (there) OnAccent else OnAccent.copy(alpha = .35f)) else if (there) Mark else Dim.copy(alpha = .45f)))
+            Text(o.name, color = if (on) OnAccent else Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
         }
     }
 }
@@ -158,13 +159,13 @@ private fun Phone(shell: Shell, o: Peer) {
     var naming by rememberSaveable { mutableStateOf(false) }
     var leaving by rememberSaveable { mutableStateOf(false) }
     Card {
-        Row(Modifier.tap(R18) { open = !open }.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).semantics(mergeDescendants = true) { stateDescription = if (open) "Options open" else "Options closed" },
+        Row(Modifier.tap(R18) { open = !open }.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) { stateDescription = if (open) "Options open" else "Options closed" },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(54.dp).clip(R18).background(if (there) Accent else S2), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.PhoneAndroid, null, tint = if (there) OnAccent else Dim, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(o.name, color = Ink, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(o.name, color = Ink, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(wayWords(way, phones.radio.stage == Radio.Stage.ON) + if (there) "" else ". It gets it when SyncPad is opened there", color = Dim, fontSize = 14.sp, lineHeight = 19.sp)
             }
             Turning(open)
@@ -188,13 +189,13 @@ private fun Phone(shell: Shell, o: Peer) {
 
 /** The name is only this phone's word for the other one. */
 @Composable
-private fun Rename(old: String, close: () -> Unit, save: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun Rename(old: String, close: () -> Unit, save: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     var name by rememberSaveable { mutableStateOf(old) }
     val done = { if (name.isNotBlank()) save(name) }
     OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true, shape = R18, label = { Text("Name on this phone") },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions { done() })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Action("Cancel", Modifier.weight(1f), onTap = close)
+        Action("Cancel", Modifier.weight(1f), quiet = true, onTap = close)
         Action("Save", Modifier.weight(1f), primary = true, enabled = name.isNotBlank(), onTap = done)
     }
 }
@@ -205,7 +206,7 @@ private fun Tiles(photos: () -> Unit, files: () -> Unit, clip: () -> Unit) = Box
     val three = listOf(Triple("Photos", Icons.Rounded.PhotoLibrary, photos), Triple("Files", Icons.Rounded.FolderOpen, files), Triple("Clipboard", Icons.Rounded.ContentPaste, clip))
     if (maxWidth / 3 < 106.dp * LocalDensity.current.fontScale) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         three.forEach { (label, icon, go) ->
-            Row(Modifier.fillMaxWidth().tap(R18, color = Accent, onTap = go).heightIn(min = 60.dp).padding(horizontal = 18.dp).semantics(mergeDescendants = true) { contentDescription = "Send $label" },
+            Row(Modifier.fillMaxWidth().tap(R18, color = Accent, held = Accent.copy(alpha = .8f), onTap = go).heightIn(min = 60.dp).padding(horizontal = 16.dp).semantics(mergeDescendants = true) { contentDescription = "Send $label" },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Icon(icon, null, tint = OnAccent, modifier = Modifier.size(26.dp))
                 Text(label, color = OnAccent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -213,7 +214,7 @@ private fun Tiles(photos: () -> Unit, files: () -> Unit, clip: () -> Unit) = Box
         }
     } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         three.forEach { (label, icon, go) ->
-            Column(Modifier.weight(1f).tap(R24, color = Accent, onTap = go).padding(16.dp).semantics(mergeDescendants = true) { contentDescription = "Send $label" }) {
+            Column(Modifier.weight(1f).tap(R24, color = Accent, held = Accent.copy(alpha = .8f), onTap = go).padding(16.dp).semantics(mergeDescendants = true) { contentDescription = "Send $label" }) {
                 Icon(icon, null, tint = OnAccent, modifier = Modifier.size(30.dp))
                 Gap(26)
                 Text(label, color = OnAccent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -229,7 +230,7 @@ private fun SendTo(hub: Hub, what: P2p.Pending, others: List<Other>) {
     val words = if (what.text != null) "the text" else if (what.uris.size == 1) "1 file" else "${what.uris.size} files"
     val any = phones.all.isNotEmpty() || others.isNotEmpty()
     Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (any) "Send $words to" else "Pair a phone to send $words", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(if (any) "Send $words to" else "Pair a phone to send $words", color = Ink, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp, modifier = Modifier.weight(1f))
         Small("Cancel") { hub.p2p.pending = null }
     }
     if (!any) return
@@ -288,7 +289,7 @@ private fun RadioRow(shell: Shell, to: Peer?) {
     Column(Modifier.fillMaxWidth().card().padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
         RowItem(title, r.why.ifEmpty { note }, if (r.stage == Radio.Stage.FAILED) Icons.Rounded.ErrorOutline else Icons.Rounded.WifiTethering,
             when (r.stage) { Radio.Stage.ON -> Accent; Radio.Stage.FAILED -> Warn; else -> Ink }) 
-        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (r.stage == Radio.Stage.FAILED) Action("Try again", Modifier.weight(1f)) { go() }
             Action(when (r.stage) { Radio.Stage.ON -> "Disconnect"; Radio.Stage.FAILED -> "Close"; else -> "Cancel" }, Modifier.weight(1f)) { phones.radioOff() }
         }
@@ -359,7 +360,7 @@ private fun PhoneRow(hub: Hub, l: Line) {
     val online = l.direct || hub.online
     val bad = i.over && i.state != Item.DONE
     val asks = !i.out && i.state == Item.ASKING
-    Row((if (r.uri != null) Modifier.tap(R18) { hub.openFile(r.uri!!) } else Modifier).fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+    Row((if (r.uri != null) Modifier.tap(R18) { hub.openFile(r.uri!!) } else Modifier).fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.size(42.dp).clip(R12).background(S2), contentAlignment = Alignment.Center) {
             Icon(if (i.clip) Icons.Rounded.ContentPaste else fileIcon(i.name), null, tint = if (bad) Warn else Ink, modifier = Modifier.size(22.dp))

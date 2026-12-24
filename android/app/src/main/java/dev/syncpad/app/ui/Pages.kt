@@ -123,7 +123,7 @@ private fun DeckEditor(hub: Hub, k: DeckKey?, at: Int, count: Int, close: () -> 
         }
     }
     Action("Save", Modifier.fillMaxWidth(), primary = true, enabled = label.isNotBlank() && value.isNotBlank()) { save(DeckKey(label.trim(), type, value, color)) }
-    Action("Cancel", Modifier.fillMaxWidth(), onTap = close)
+    Action("Cancel", Modifier.fillMaxWidth(), quiet = true, onTap = close)
     if (k != null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Action("Move earlier", Modifier.weight(1f), enabled = at > 0) { shift(-1) }
@@ -151,7 +151,7 @@ fun SharePage(shell: Shell) {
             SendTile("Files", Icons.Rounded.FolderOpen, net) { files.launch("*/*") }
         }
         Card {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Clipboard", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     if (hub.clipText.isNotEmpty()) Text(if (hub.clipFromLaptop) "From laptop" else "From phone", color = Dim, fontSize = 13.sp)
@@ -215,7 +215,7 @@ internal fun fileIcon(name: String) = when (name.substringAfterLast('.', "").low
 
 @Composable
 internal fun TransferRow(hub: Hub, t: Transfer) = Row(
-    (if (t.uri != null) Modifier.tap(R18) { hub.open(t) } else Modifier).fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+    (if (t.uri != null) Modifier.tap(R18) { hub.open(t) } else Modifier).fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {
     Box(Modifier.size(42.dp).clip(R12).background(S2), contentAlignment = Alignment.Center) {
@@ -271,7 +271,7 @@ fun MirrorPage(shell: Shell) {
                 m.ended == "denied" -> "Not started: sharing was not allowed."
                 else -> "Show this phone in the SyncPad window on your laptop."
             }, Icons.Rounded.MobileScreenShare, if (m.stage == Mirror.Stage.LIVE) Accent else Ink)
-            Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (m.stage != Mirror.Stage.OFF) Action("Stop", Modifier.fillMaxWidth(), icon = Icons.Rounded.Stop) { m.stop("user") }
                 else Action("Start", Modifier.fillMaxWidth(), primary = true, enabled = hub.online, icon = Icons.Rounded.PlayArrow) { m.start() }
             }
@@ -290,7 +290,7 @@ fun MirrorPage(shell: Shell) {
             if (!m.soundPossible) RowItem("Not on this phone", "Sound needs Android 10 or newer.", Icons.Rounded.VolumeOff)
             else Toggle("Play this phone's sound on my laptop", "While the screen is shared, and only when the speaker is on at the laptop. " + SoundWhy,
                 hub.mirrorSound) { m.switchSound(it) }
-            if (hub.mirrorSound && !m.soundGranted) Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+            if (hub.mirrorSound && !m.soundGranted) Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Action("Allow it in Android", Modifier.fillMaxWidth(), primary = true) { shell.askSound() }
             }
         }
@@ -304,15 +304,15 @@ fun MirrorPage(shell: Shell) {
         Card {
             Way("Over the cable", "shell" in ready, "Feels best. Plug the cable in and press \"Set up over the cable\" on the laptop's Phone screen page. After the phone restarts it comes back the next time the cable is in.", Icons.Rounded.Usb)
             val why = Controls.all.filterIsInstance<ShellControl>().firstOrNull()?.reason.orEmpty()
-            if ("shell" !in ready && why.isNotEmpty() && why != ShellReason.NEVER) Body(why, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+            if ("shell" !in ready && why.isNotEmpty() && why != ShellReason.NEVER) Body(why, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
         Card {
             val on = "addon" in ready
             Way("Add-on app", on, "A small separate app that needs no cable. You switch it on in Android's accessibility settings.", Icons.Rounded.Extension)
             if (!on) {
                 val p = addon.first
-                if (hub.addon.installed) Body(addon.second.orEmpty(), modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
-                Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                if (hub.addon.installed) Body(addon.second.orEmpty(), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     if (hub.addon.needsInstall) Action(when { p == null -> "Get it"; p > 1f -> "Installing"; else -> "Downloading ${(p * 100).toInt()}%" },
                         Modifier.fillMaxWidth(), enabled = p == null) { shell.installAddon() }
                     else Action("Switch on", Modifier.fillMaxWidth()) { shell.openAddonSettings() }
@@ -385,7 +385,7 @@ fun ConnectPage(shell: Shell) {
                     HidPhase.READY -> "First time: make the phone visible, then add it in the laptop's Bluetooth settings. If it is already listed there, remove it first."
                     else -> "An ordinary Bluetooth mouse and keyboard. Works on computers without SyncPad."
                 }, Icons.Rounded.Bluetooth, if (b.phase == HidPhase.CONNECTED) Accent else Ink)
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (b.phase == HidPhase.READY) {
                     Action("Make phone visible", Modifier.fillMaxWidth()) { shell.discoverable() }
                     hub.hidLink.bonded().forEach { d -> Action("Connect to ${hub.hidLink.name(d)}", Modifier.fillMaxWidth()) {
@@ -445,7 +445,7 @@ fun SettingsPage(shell: Shell) = Page("Settings") {
         listOf("Tap" to "Click", "Two-finger tap" to "Right click", "Three-finger tap" to "Middle click", "Tap, then drag" to "Select or drag",
             "Two fingers" to "Scroll", "Pinch" to "Zoom", "Three fingers up" to "Task view", "Three fingers down" to "Desktop",
             "Three fingers sideways" to "Switch app", "Four fingers sideways" to "Switch desktop").forEach { (a, b) ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
                 Text(a, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Text(b, color = Dim, fontSize = 15.sp)
             }

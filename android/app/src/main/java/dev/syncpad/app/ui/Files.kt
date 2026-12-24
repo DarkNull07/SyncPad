@@ -150,7 +150,7 @@ fun FilesPage(hub: Hub) {
             }
             Box(Modifier.fillMaxWidth().height(3.dp)) { if (busy && net) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark, trackColor = S1) }
             when {
-                !net -> Notice("Connect over Wi-Fi, USB or the internet to see your laptop's files.")
+                !net -> Told(Icons.Rounded.LinkOff, "Not connected", "Connect over Wi-Fi, USB or the internet to see your laptop's files.")
                 error != null -> Notice(error!!) { tick++ }
                 path.isEmpty() -> roots?.let { Roots(it) { e -> go(e.path) } }
                 else -> folder?.let { f ->

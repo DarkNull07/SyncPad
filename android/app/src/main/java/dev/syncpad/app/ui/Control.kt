@@ -333,7 +333,7 @@ private fun ColumnScope.Slides(shell: Shell, works: Boolean, aiming: Boolean, ai
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(started) { while (started != 0L) { now = System.currentTimeMillis(); delay(500) } }
     val s = if (started == 0L) 0 else ((now - started) / 1000).coerceAtLeast(0)
-    Row(Modifier.tap(R24, color = S1) { started = if (started == 0L) System.currentTimeMillis().also { now = it } else 0L }.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+    Row(Modifier.tap(R24, color = S1) { started = if (started == 0L) System.currentTimeMillis().also { now = it } else 0L }.border(1.dp, Edge, R24).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text("%d:%02d".format(s / 60, s % 60), color = if (started == 0L) Dim else Ink, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.4).sp, style = Numbers, modifier = Modifier.weight(1f))
         Text(if (started == 0L) "Start timer" else "Reset", color = Dim, fontSize = 14.sp)
@@ -382,13 +382,14 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
         if (monitors > 1) add { Key("Monitor ${monitor + 1}", it, text = "${monitor + 1}/$monitors", shape = R12, size = 14) { shell.haptic(8); monitor = (monitor + 1) % monitors; keep.view?.monitor = monitor } }
     }
     val bar: @Composable (Modifier) -> Unit = { m ->
-        Row(m.widthIn(max = 440.dp).fillMaxWidth().clip(R18).background(S1.copy(alpha = if (full) .86f else 1f)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(m.widthIn(max = 440.dp).fillMaxWidth().clip(R18).background(S1.copy(alpha = if (full) .86f else 0f)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             tools.forEach { it(Modifier.weight(1f).height(46.dp)) }
         }
     }
     val floating = full && !t.keyboard
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // Black around the picture in both themes: it is a stage, like the pad.
+        Box(Modifier.weight(1f).fillMaxWidth().background(Hero)) {
             AndroidView({ c ->
                 keep.take { ScreenView(c, hub, shell::haptic) }.also { v -> v.onMonitors = { monitors = it }; v.onTouch = { hint = false } }
             }, Modifier.fillMaxSize().clip(if (full) RectangleShape else R24), update = {
@@ -397,7 +398,7 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
             })
             Catcher(t)
             androidx.compose.animation.AnimatedVisibility(hint && !sideways, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
-                Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = Dim, fontSize = 14.sp, lineHeight = 21.sp,
+                Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = HeroDim, fontSize = 14.sp, lineHeight = 21.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 46.dp, start = 24.dp, end = 24.dp))
             }
             if (full && folded && !t.keyboard) Handle(sideways, side) { shell.haptic(8); folded = false }
@@ -411,7 +412,7 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
             if (sideways) KeyStrip(t, Modifier.background(Bg).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).padding(horizontal = 8.dp))
             else Box(Modifier.background(Bg).padding(horizontal = 12.dp, vertical = 4.dp)) { KeyRows(t.mods, t::press) }
         }
-        if (!sideways && !floating) bar(Modifier.align(Alignment.CenterHorizontally).padding(start = 12.dp, end = 12.dp, top = 6.dp))
+        if (!sideways && !floating) bar(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 12.dp, vertical = 8.dp))
     }
 }
 

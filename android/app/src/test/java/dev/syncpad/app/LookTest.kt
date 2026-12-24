@@ -103,6 +103,14 @@ class LookTest {
     @Test @Config(qualifiers = "w340dp-h620dp-320dpi", fontScale = 1.3f) fun small() { open(); save("home_small") }
     @Test @Config(qualifiers = "w800dp-h360dp-land-480dpi") fun wide() { open(); save("home_wide") }
 
+    @Test fun pagesWithoutAPictureElsewhere() {
+        open(sub = null)
+        for ((tile, name) in listOf("Internet speed" to "speed", "Share screen" to "mirror", "Clipboard history" to "clips", "Laptop files" to "browse_wait")) {
+            rule.onNodeWithText(tile).performScrollTo().performClick(); idle(300); save(name)
+            rule.onNode(hasContentDescription("Back")).performClick(); idle(300)
+        }
+    }
+
     @Test fun theHeadingMovesIntoTheBar() {
         open(sub = "settings")
         assertEquals(1, rule.onAllNodesWithText("Settings").fetchSemanticsNodes().size)

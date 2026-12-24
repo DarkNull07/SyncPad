@@ -175,13 +175,14 @@ fun Modifier.tap(shape: Shape = R18, enabled: Boolean = true, color: Color = S1,
         .clickable(src, null, enabled, role = Role.Button, onClick = onTap)
 }
 
-/** The one kind of button: lime for the main thing to do, ink for the rest. */
+/** The one kind of button: lime for the main thing to do, ink for the rest, only a line for the way out ([quiet]). */
 @Composable
-fun Action(label: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, onTap: () -> Unit) {
-    val ink = if (!enabled) Dim.copy(alpha = .7f) else if (primary) OnAccent else look.btnInk
-    val fill = if (!enabled) S3.copy(alpha = .6f) else if (primary) Accent else look.btn
+fun Action(label: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, quiet: Boolean = false, onTap: () -> Unit) {
+    val ink = if (!enabled) Dim.copy(alpha = .7f) else if (primary) OnAccent else if (quiet) Ink else look.btnInk
+    val fill = if (!enabled) S3.copy(alpha = .6f) else if (primary) Accent else if (quiet) Color.Transparent else look.btn
     Row(
-        modifier.tap(Pill, enabled, fill, if (primary) Accent.copy(alpha = .82f) else fill.copy(alpha = .8f), onTap)
+        modifier.tap(Pill, enabled, fill, if (primary) Accent.copy(alpha = .82f) else if (quiet) S3 else fill.copy(alpha = .8f), onTap)
+            .then(if (quiet) Modifier.border(1.dp, Edge, Pill) else Modifier)
             .then(if (primary && enabled) Modifier.rim(Pill, Color.Transparent, Color.Black.copy(alpha = .15f), false) else Modifier).heightIn(min = 52.dp).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
     ) {
