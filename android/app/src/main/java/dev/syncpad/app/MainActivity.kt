@@ -32,7 +32,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import dev.syncpad.app.net.Laptop
-import dev.syncpad.app.peer.PeerLink
+import dev.syncpad.app.peer.PeerCodes
 import dev.syncpad.app.peer.Phones
 import dev.syncpad.app.ui.Root
 import dev.syncpad.app.ui.Shell
@@ -88,7 +88,7 @@ class MainActivity : FragmentActivity(), Shell {
     private fun incoming(i: Intent) {
         when (i.action) {
             // Any app can open this link, so it only ever asks.
-            Intent.ACTION_VIEW -> i.dataString?.let { s -> PeerLink.parse(s)?.let { hub.phones.pairing.offered(it) } ?: run { hub.pendingPair = Laptop.parse(s) } }
+            Intent.ACTION_VIEW -> i.dataString?.let { s -> (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
             Phones.OPEN -> { hub.phones.byShareId(i.getStringExtra(Phones.PHONE))?.let { hub.phones.picked = it.id }; hub.phones.wanted = true }
             Intent.ACTION_SEND -> if (forPhone(i)) toPhone(i) else {
                 val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)

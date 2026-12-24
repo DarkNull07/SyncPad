@@ -26,7 +26,7 @@ import dev.syncpad.app.peer.Pairing
 import dev.syncpad.app.peer.Pairing.Step
 import dev.syncpad.app.peer.Peer
 import dev.syncpad.app.peer.PeerCode
-import dev.syncpad.app.peer.PeerLink
+import dev.syncpad.app.peer.PeerCodes
 import dev.syncpad.app.peer.PeerService
 import dev.syncpad.app.peer.Phones
 import dev.syncpad.app.peer.Radio
@@ -161,7 +161,7 @@ class PhonesUiTest {
             idle(300); rule.onNodeWithText("Photos").performScrollTo(); save(name + tag)
         }
         radio.stage = Radio.Stage.OFF
-        phones.pairing.join(PeerCode("d".repeat(64), "secretsecret", "Garden phone", "", emptyList(), 0)); idle(400); save("joining$tag")
+        phones.pairing.join(PeerCode("d".repeat(64), "ab".repeat(16), "Garden phone", "", emptyList(), 0)); idle(400); save("joining$tag")
         net.done!!(null, "unreachable"); await("failed") { phones.pairing.step is Step.Failed }; idle(400); save("failed$tag")
         phones.pairing.close(); idle(400)
     }
@@ -191,7 +191,7 @@ class PhonesUiTest {
         val b = grab()
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
         val text = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(b.width, b.height, px)))).text
-        val c = PeerLink.parse(text)!!
+        val c = (PeerCodes.read(text) as PeerCodes.Read.Phone).code
         assertEquals(net.me, c.id); assertEquals("Käthe's phone", c.name); assertEquals(2, c.addrs.size)
         assertTrue(has("My phone"))
     }
@@ -235,23 +235,23 @@ class PhonesUiTest {
 
     @Test fun everyFailureHasASentenceAndAButton() {
         page()
-        val code = PeerCode("d".repeat(64), "secretsecret", "Garden phone", "", emptyList(), 0)
+        val code = PeerCode("d".repeat(64), "ab".repeat(16), "Garden phone", "", emptyList(), 0)
         val seen = HashSet<String>()
         for (why in listOf("late", "declined", "unreachable", "used", "old", "something new")) {
             net.done = null
-            hub.scanned(PeerLink.encode(code)); await("joining") { net.done != null }
+            hub.scanned(PeerCodes.text(code)); await("joining") { net.done != null }
             assertTrue(has("Tap Pair on Garden phone"))
             net.done!!(null, why); await(why) { has("Not paired") }
             seen += (phones.pairing.step as Step.Failed).let { dev.syncpad.app.ui.pairWords(it.why, it.name, it.showing).first }
         }
         assertEquals(6, seen.size)
         tap("Try again"); assertEquals(1, scans); assertNull(phones.pairing.step)
-        hub.scanned(PeerLink.encode(code.copy(id = net.me))); idle(); assertTrue(has("this phone's own code"))
+        hub.scanned(PeerCodes.text(code.copy(id = net.me))); idle(); assertTrue(has("this phone's own code"))
         net.ready = false
         phones.pairing.show(); await("no start") { has("could not start") }
         tap("Try again"); await("again") { has("could not start") }
         net.done = null
-        hub.scanned(PeerLink.encode(code)); await("joining") { net.done != null }
+        hub.scanned(PeerCodes.text(code)); await("joining") { net.done != null }
         net.done!!(null, ""); await("called off") { phones.pairing.step == null }
     }
 
@@ -260,13 +260,13 @@ class PhonesUiTest {
         hub.scanned("syncpad://pair?v=1&h=0011223344556677&d=8899aabbccddeeff&k=${"ab".repeat(32)}&n=PC&p=9&a=10.0.0.2")
         assertEquals("PC", hub.laptops.single().name)
         hub.scanned("https://example.org"); assertEquals("That is not a SyncPad code", hub.notice)
-        listOf("syncpad://phone", "syncpad://phone?v=1&i=xx&s=1", "syncpad://phone?v=2&i=${one.id}&s=secretsecret", "syncpad://phone?v=1&i=${one.id}&s=" + "x".repeat(4000)).forEach { assertNull(it, PeerLink.parse(it)) }
+        listOf("syncpad://phone", "syncpad://phone/", "syncpad://phone/!!", "syncpad://phone/AQID", "syncpad://phone/" + "x".repeat(4000)).forEach { hub.notice = null; hub.scanned(it); assertEquals(it.take(30), "That is not a SyncPad code", hub.notice) }
         assertNull(phones.pairing.step)
     }
 
     @Test fun pairingOnceMoreKeepsWhatThePersonSet() {
         phones.book.put(one.copy(name = "Mum", auto = true))
-        phones.pairing.join(PeerCode(one.id, "secretsecret", "Kitchen phone", "", emptyList(), 0))
+        phones.pairing.join(PeerCode(one.id, "ab".repeat(16), "Kitchen phone", "", emptyList(), 0))
         await("joining") { net.done != null }
         net.done!!(one.copy(addrs = listOf("10.0.0.9:1")), ""); await("done") { phones.pairing.step is Step.Done }
         phones.all.single().let { assertEquals("Mum", it.name); assertTrue(it.auto); assertEquals(1, it.addrs.size) }
@@ -345,7 +345,7 @@ class PhonesUiTest {
     }
 
     @Test fun aLinkFromAnotherAppOnlyAsks() {
-        val link = PeerLink.encode(PeerCode(two.id, "secretsecret", two.name, "", emptyList(), 0))
+        val link = PeerCodes.text(PeerCode(two.id, "ab".repeat(16), two.name, "", emptyList(), 0))
         Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse(link)).setClassName(app, "dev.syncpad.app.MainActivity")).setup()
         assertTrue(phones.pairing.step is Step.Offered); assertTrue(net.did.none { it.startsWith("join") })
     }

@@ -36,6 +36,7 @@ import dev.syncpad.app.net.FsClient
 import dev.syncpad.app.net.HidLink
 import dev.syncpad.app.net.HidPhase
 import dev.syncpad.app.net.HidStatus
+import dev.syncpad.app.net.IrohNode
 import dev.syncpad.app.net.IrohTunnel
 import dev.syncpad.app.net.Laptop
 import dev.syncpad.app.net.Link
@@ -45,6 +46,13 @@ import dev.syncpad.app.net.SpeedTest
 import dev.syncpad.app.net.Status
 import dev.syncpad.app.net.Updates
 import dev.syncpad.app.net.Wire
+import dev.syncpad.app.peer.IrohPeers
+import dev.syncpad.app.peer.NoNet
+import dev.syncpad.app.peer.PeerBook
+import dev.syncpad.app.peer.PeerCodes
+import dev.syncpad.app.peer.PhoneAir
+import dev.syncpad.app.peer.Phones
+import dev.syncpad.app.peer.WifiDirect
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -200,10 +208,11 @@ class Hub(private val ctx: Context) : Sink {
 
     // ---- transports
     /** Reaching the laptop from another network. Null where the native library cannot load (tests). */
-    private val tunnel: IrohTunnel? = runCatching {
+    private val node: IrohNode? = runCatching {
         computer.iroh.IrohAndroid.installAndroidContext(ctx.applicationContext)
-        IrohTunnel(::remoteKey)
+        IrohNode(::remoteKey, { prefs.getString(it, null) }, { k, v -> prefs.edit().putString(k, v).apply() })
     }.getOrNull()
+    private val tunnel: IrohTunnel? = node?.let { IrohTunnel(it) }
 
     /** This phone's identity for that, kept so the laptop keeps recognising it. */
     private fun remoteKey(): ByteArray {
@@ -244,10 +253,16 @@ class Hub(private val ctx: Context) : Sink {
     /** Files and clipboard to and from the other phones of this laptop. */
     val p2p = dev.syncpad.app.p2p.P2p(ctx, this)
     /** Phones paired directly, without a laptop. */
-    val phones = dev.syncpad.app.peer.Phones(ctx, this, prefs, dev.syncpad.app.peer.PeerBook(prefs), peerNet(), peerRadio())
-    /** The one place where the real ones go in: IrohPeers, which shares the endpoint of [tunnel], and WifiDirect. */
-    private fun peerNet(): dev.syncpad.app.peer.PeerNet = dev.syncpad.app.peer.NoNet
-    private fun peerRadio(): dev.syncpad.app.peer.Radio = dev.syncpad.app.peer.NoRadio
+    val phones: Phones = run {
+        val book = PeerBook(prefs)
+        // The same endpoint as the way to the laptop: one identity and one relay for both.
+        val net = node?.let { n -> IrohPeers(n, { phoneName }, { book.all },
+            learned = { id, relay, addrs, seen -> main.post { book.edit(id) { it.copy(relay = relay, addrs = addrs, seen = seen) } } },
+            paired = { p -> main.post { phones.keep(p) } }, air = PhoneAir(ctx)) }
+        Phones(ctx, this, prefs, book, net ?: NoNet, WifiDirect(ctx)).also { ph ->
+            if (net != null) { ph.hint = net::hint; ph.tell = net::state; net.onForgotten = { id -> main.post { ph.forgottenBy(id) } } }
+        }
+    }
     /** What the other phone calls this one: the name the person gave it, or the model. */
     val phoneName: String get() = dev.syncpad.app.p2p.P2pWire.line(runCatching { android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
         .orEmpty(), 40).ifEmpty { model.take(40) }
@@ -283,8 +298,8 @@ class Hub(private val ctx: Context) : Sink {
         runCatching {
             cm.registerNetworkCallback(NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { link.nudge(); main.post { phones.network(onWifi()) } }
-                    override fun onLost(network: Network) { main.post { phones.network(onWifi()) } }
+                    override fun onAvailable(network: Network) { link.nudge(); node?.netChanged(); main.post { phones.network(onWifi()) } }
+                    override fun onLost(network: Network) { node?.netChanged(); main.post { phones.network(onWifi()) } }
                 })
         }
     }
@@ -494,9 +509,11 @@ class Hub(private val ctx: Context) : Sink {
 
     /** What the scanner read. Both kinds of codes work wherever it was opened. */
     fun scanned(text: String) {
-        val phone = dev.syncpad.app.peer.PeerLink.parse(text)
-        val laptop = if (phone == null) Laptop.parse(text) else null
-        if (phone != null) phones.pairing.join(phone) else if (laptop != null) pair(laptop) else notice = "That is not a SyncPad code"
+        when (val r = PeerCodes.read(text)) {
+            is PeerCodes.Read.Phone -> phones.pairing.join(r.code)
+            PeerCodes.Read.Newer -> notice = "Update SyncPad on this phone first"
+            else -> Laptop.parse(text).let { if (it != null) pair(it) else notice = "That is not a SyncPad code" }
+        }
     }
 
     fun pair(l: Laptop) { pendingPair = null; saveLaptop(l, makeCurrent = true) }

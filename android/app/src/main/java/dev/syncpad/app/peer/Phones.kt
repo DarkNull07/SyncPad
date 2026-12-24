@@ -90,9 +90,14 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
     fun thereByName(name: String) = all.any { it.name == name && there(it.id) }
     val current get() = book[picked] ?: all.firstOrNull()
 
+    /** Paired once more: what the person set stays. */
+    fun keep(p: Peer) { val old = book[p.id]; book.put(p.copy(name = old?.name ?: p.name, auto = old?.auto ?: p.auto)) }
+
+    /** The other phone does not know this one any more. Nothing would ever arrive there. */
+    fun forgottenBy(id: String) { val p = book[id] ?: return; forget(id); hub.notice = "${p.name} is not paired with this phone any more" }
+
     private fun paired(p: Peer) {
-        val old = book[p.id]            // paired once more: what the person set stays
-        book.put(p.copy(name = old?.name ?: p.name, auto = old?.auto ?: p.auto))
+        keep(p)
         picked = p.id
         wanted = true
         shortcuts(); settle()
@@ -269,7 +274,7 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
                 if (n != turn || step !is Step.Showing) return@post
                 if (code == null) { fail(NO_START); return@post }
                 shownAt = SystemClock.elapsedRealtime()
-                step = Step.Showing(PeerLink.encode(code), shownAt + LIFE)
+                step = Step.Showing(PeerCodes.text(code), shownAt + LIFE)
                 main.postDelayed(renew, LIFE)
             }
         }
