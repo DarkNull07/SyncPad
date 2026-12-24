@@ -58,6 +58,17 @@ class IrohPeersTest {
     /** As if scanned: through the text in the picture. */
     private fun scan(c: PeerCode) = (PeerCodes.read(PeerCodes.text(c)) as PeerCodes.Read.Phone).code
 
+    /** Closed while SyncPad is, and the same phone afterwards. */
+    @Test fun theEndpointNapsWhenNobodyNeedsIt() {
+        val (a, b) = pair(); a.says(b); val me = a.node.id; val port = a.node.port
+        assertFalse("in use", kotlinx.coroutines.runBlocking { a.node.nap() }); assertFalse(a.node.napping)
+        a.net.drop(b.me); await("dropped") { kotlinx.coroutines.runBlocking { a.node.nap() } }
+        assertTrue(a.node.napping); assertEquals(me, a.node.id)
+        a.says(b); assertEquals(me, a.node.id); assertEquals("so that others still find it", port, a.node.port)
+        a.net.drop(b.me); await("again") { kotlinx.coroutines.runBlocking { a.node.nap() } }
+        a.node.start(); await("up") { a.node.port != 0 }; b.says(a)
+    }
+
     @Test fun pairing() {
         val a = phone("Ada"); val b = phone("Ben\n\u202Ex")
         val ra = Result(); val rb = Result(); val asked = LinkedBlockingQueue<String>()

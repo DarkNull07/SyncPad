@@ -24,6 +24,8 @@ from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BACK, KIND_LINK
                    M_STATE, M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
 
 IDLE_LIMIT = 4.0
+REST_TICK, REST_ASK, REST_GONE = 10, 45, 40     # a resting phone: seconds between looks, silence before it is asked, wait for its answer
+KNOCK = 30                  # seconds between two calls to a resting phone that is not here
 MAX_PEERS, MAX_PER_PEER = 64, 16       # connections at once, in all and from one address
 CHUNK = 256 * 1024
 RESERVED = {"con", "prn", "aux", "nul", *(f"{p}{i}" for p in ("com", "lpt") for i in range(1, 10))}
@@ -117,6 +119,8 @@ class Session:
         self.hist_asks = 0
         self.sound = None           # 1: it can send its sound too, 0: its Android cannot, None: its app is older
         self.health = {}            # its battery and delay, as it last said (hub.health_of)
+        self.quiet = False          # SyncPad is closed there: the phone sleeps and only answers (see Server._rest_loop)
+        self.heard, self.asked = time.monotonic(), 0.0     # asked: when, or 0 once it answered
         self.closed = False
         self._early, self._early_lock = [], threading.Lock()     # said by others before the welcome went out
 
@@ -195,11 +199,37 @@ class Session:
         for k in reversed(fresh):
             self.key(k, False)
 
+    def release_held(self):
+        with self.lock:
+            for b in list(self.buttons):
+                self.button(b, False)
+            for k in list(self.keys):
+                self.key(k, False)
+
+    def rest(self, on):
+        """The phone sleeps between messages, so its silence means nothing for a while. On the thread that reads from it."""
+        self.quiet = on
+        try:
+            # Nobody may hang on a phone that is gone: reading has no limit now, writing keeps one.
+            self.ch.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, 10_000 if on else 0)
+            self.ch.sock.settimeout(None if on else IDLE_LIMIT)
+        except OSError:
+            return
+        if on:
+            self.release_held()
+        self.send(t="rest", v=on)
+        self.server._rest.set()
+
     # ---- json
     def message(self, m: dict):
         t = m.get("t")
         if t == "ping":
             self.send(t="pong", ts=m.get("ts"))
+            return
+        if t == "rest":
+            self.rest(m.get("v") is True)
+            return
+        if t == "still":
             return
         with self.lock:
             if self.closed:
@@ -233,6 +263,8 @@ class Session:
                     self.pointer.smooth = float(clamp(float(m["smooth"]), 0, 1))
                 if "clipsync" in m:
                     self.clipsync = bool(m["clipsync"])
+                if "stay" in m:
+                    self.server.stays(self, m["stay"] is True)
         if t == "link":
             self.cable = bool(m.get("cable"))
             self.server.on_change()
@@ -300,10 +332,7 @@ class Session:
                     self.pad.close()
                 except Exception:
                     pass
-            for b in list(self.buttons):
-                self.button(b, False)
-            for k in list(self.keys):
-                self.key(k, False)
+            self.release_held()
             self.pointer.close()
         self.ch.close()
 
@@ -322,6 +351,7 @@ class Server:
         self.config, self.inp = config, inp or WinInput()
         self.port, self.discovery_port, self.bind = port, discovery_port, bind
         self.on_change, self.on_event = on_change, on_event
+        self.knock_port = wire.DISCOVERY_PORT        # where phones listen for this laptop
         self.sessions = {}
         self.slock = threading.Lock()
         self.offers = {}
@@ -343,6 +373,7 @@ class Server:
         if self.clip:
             self.clip.on_other = self.hist.looked
         self._stop = False
+        self._rest = threading.Event()       # a phone rests, or one that did is missing: see _rest_loop()
         self._came = threading.Event()       # a phone connected, or stop(): see watch_lock()
         self._socks = []
         self._cable_socks = {}               # our address on a direct cable -> its discovery socket
@@ -378,6 +409,53 @@ class Server:
                         s.told_locked = now
                         s.send(t="locked", v=now)
         threading.Thread(target=loop, daemon=True, name="syncpad-lock").start()
+
+    # ---- phones that rest
+    def stays(self, s, on):
+        """The phone wants to stay connected while SyncPad is closed there, so it is called when it is missing."""
+        if not on:
+            self.config.resting(s.device_id, "")
+        elif s.addr[0] not in ("127.0.0.1", "127.0.0.2") and local_peer(s.addr[0]):
+            self.config.resting(s.device_id, s.addr[0])
+        self._rest.set()
+
+    def missing(self):
+        """(device, address) of phones that want to be called and are not here."""
+        now = time.monotonic()
+        live = {s.device_id for s in self.all_sessions() if not s.asked or now - s.asked < REST_TICK}
+        return [(d, r["ip"]) for d, r in list(self.config.devices.items()) if r.get("ip") and d not in live]
+
+    def knock(self):
+        """Tells phones that wait for this laptop that it is here. They sleep, and a packet to their address wakes them."""
+        for _, ip in self.missing():
+            try:
+                self._udp.sendto(self._here(), (ip, self.knock_port))
+            except OSError:
+                pass
+
+    def _rest_loop(self):
+        """Asks a resting phone now and then whether it is still there, and calls one that is not."""
+        knocked, soon, last = 0.0, 2, time.monotonic()
+        while not self._stop:
+            quiet = [s for s in self.all_sessions() if s.quiet]
+            now = time.monotonic()
+            slept, last = now - last > REST_TICK * 3, now
+            for s in quiet:
+                if s.asked and not slept:                   # this laptop was asleep: nobody could have answered
+                    if now - s.asked > REST_GONE:
+                        s.ch.close()
+                elif slept or now - s.heard >= REST_ASK:
+                    s.asked = now
+                    s.send(t="still")
+            away = self.missing()
+            if away and (soon or now - knocked >= KNOCK):
+                knocked, soon = now, max(0, soon - 1)       # twice in a row at the start: the first may get lost
+                self.knock()
+            if not quiet and not away:
+                self._rest.wait()
+                last = time.monotonic()
+            self._rest.clear()
+            self._rest.wait(REST_TICK)
 
     def unlock(self, secret, session):
         """Types the PIN or password the phone keeps, on the lock screen. Never stored here."""
@@ -494,11 +572,13 @@ class Server:
         if self.clip:
             self.clip.start()
         self.phones.start()
+        threading.Thread(target=self._rest_loop, daemon=True, name="syncpad-rest").start()
         return self
 
     def stop(self):
         self._stop = True
         self._came.set()
+        self._rest.set()
         if getattr(self, "link_backend", None):
             self.link_backend.stop()
         if self.link:
@@ -605,15 +685,16 @@ class Server:
                     return
                 continue
             if data == b"SPD?" and local_peer(addr[0]):
-                if self.link:
-                    from .linkpair import discovery_reply
-                    reply = discovery_reply(self.config, self.port)
-                else:
-                    reply = b"SPD!" + json.dumps({"h": self.config.host_id.hex(), "p": self.port}).encode()
                 try:
-                    sock.sendto(reply, addr)
+                    sock.sendto(self._here(), addr)
                 except OSError:
                     pass
+
+    def _here(self):
+        if self.link:
+            from .linkpair import discovery_reply
+            return discovery_reply(self.config, self.port)
+        return b"SPD!" + json.dumps({"h": self.config.host_id.hex(), "p": self.port}).encode()
 
     # ---- one TCP connection
     def _client(self, sock, addr, wanted=None):
@@ -720,7 +801,7 @@ class Server:
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,
                h=self.config.host_id.hex(), ips=local_ips(),
                r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "",
-               link=self.link_role(), p2p=1, hist=1)
+               link=self.link_role(), p2p=1, hist=1, rest=1)
         for oid, (path, name, size, t) in list(self.offers.items()):
             if self._offered_to(t, device_id):
                 s.send(t="offer", id=oid, name=name, size=size)
@@ -730,6 +811,7 @@ class Server:
         try:
             while True:
                 data = ch.recv()
+                s.heard, s.asked = time.monotonic(), 0.0
                 if not data:
                     continue
                 try:
@@ -743,6 +825,7 @@ class Server:
             s.close()
             with self.slock:
                 self.sessions.pop(s.sid, None)
+            self._rest.set()
             self.phones.refresh()
             self.on_change()
 

@@ -96,7 +96,9 @@ over a different transport. Totals and `q` start at zero for every control conne
 | pad | gamepad: b bitmask, lx ly rx ry -1..1, lt rt 0..1 |
 | link | cable: true when this network is the USB cable (tethering) |
 | record | ask for one shortcut pressed on the laptop's keyboard; recordstop cancels |
-| opt | pointer: "precise" or "raw"; smooth: 0..1; clipsync: bool |
+| opt | pointer: "precise" or "raw"; smooth: 0..1; clipsync: bool; stay: bool, whether this phone stays connected while SyncPad is closed |
+| rest | v: SyncPad was closed (true) or opened, only after `"rest":1` in the welcome: see A phone that rests |
+| still | the answer to the host's still |
 | remote | id: this phone's iroh endpoint id (64 hex), so the laptop lets it in from other networks |
 
 Host to phone: `pong`, `clip {s}`, `offer {id,name,size}`, `notice {s}`,
@@ -105,6 +107,17 @@ Host to phone: `pong`, `clip {s}`, `offer {id,name,size}`, `notice {s}`,
 
 If the phone sends nothing for 4 s, or the socket drops, the host releases every
 key and button that session was holding.
+
+## A phone that rests
+
+While SyncPad is closed the phone sleeps, and pings would keep it awake. So it sends `rest {v:true}`, the host answers with the
+same, and from then on neither side takes silence for a lost link. Anything the host sends wakes the phone. After 45 s of silence
+the host sends `still`, which the phone returns; about 40 s without an answer end the session. Opening SyncPad sends
+`rest {v:false}` and everything is as before. The phone checks the link itself with a ping when its screen goes on or its network changes.
+
+A phone that said `stay:true` and is not connected is called: the host sends what it answers to discovery (`SPD!{...}`) to the
+phone's last address on this network, UDP 47801, when it starts and then every 30 s. Such a packet proves nothing; the phone only
+takes it as a reason to connect the usual way. An older host has no `rest` in its welcome, and the phone then disconnects when SyncPad is closed.
 
 ## Screen channel
 

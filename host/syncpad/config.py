@@ -73,6 +73,8 @@ class Config:
             rec = {"key": key, "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
             if v.get("uid"):
                 rec["uid"] = str(v["uid"])
+            if v.get("ip"):
+                rec["ip"] = str(v["ip"])
             if v.get("kind") == "host":
                 perms = {**LINK_PERMS, **v.get("perms", {})}
                 perms["files"] = {"yes": True, "no": False}.get(perms["files"], perms["files"])     # 0.8.0 saved the words
@@ -94,6 +96,8 @@ class Config:
         out = {"key": _dpapi(v["key"], True).hex(), "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
         if v.get("uid"):
             out["uid"] = v["uid"]
+        if v.get("ip"):
+            out["ip"] = v["ip"]
         if v.get("kind") == "host":
             out.update(kind="host", perms=v.get("base") or v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
                        addrs=v.get("addrs", []), cable=v.get("cable", []), port=v.get("port", wire.TCP_PORT))
@@ -221,6 +225,14 @@ class Config:
                     del self.devices[d]
             self.save()
             return new
+
+    def resting(self, device_id: bytes, ip: str):
+        """Where a phone that stays connected while SyncPad is closed there was last seen on this network; "" for one that does not."""
+        with self.lock:
+            d = self.devices.get(device_id)
+            if d is not None and d.get("ip", "") != ip:
+                d["ip"] = ip
+                self.save()
 
     # ---- reaching this laptop from other networks
     def remote_secret(self) -> bytes:

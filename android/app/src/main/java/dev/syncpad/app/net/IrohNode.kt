@@ -67,6 +67,8 @@ class IrohNode(
     private val lock = Mutex()
     @Volatile private var endpoint: Endpoint? = null
     @Volatile private var down = false
+    private val calling = java.util.concurrent.atomic.AtomicInteger()
+    private var staying: kotlinx.coroutines.Job? = null
     private val doors = ConcurrentHashMap<String, Door>()
     private val live = ConcurrentHashMap.newKeySet<Connection>()
     private val watches = CopyOnWriteArrayList<WatchHandle>()
@@ -112,7 +114,7 @@ class IrohNode(
             keep("irohPort", "$port")
             scope.launch { accept(e) }
             watch(e)
-            if (!local) scope.launch { stayNear(e) }
+            if (!local) staying = scope.launch { stayNear(e) }
             onId.forEach { it(id) }
         }
     }
@@ -136,11 +138,33 @@ class IrohNode(
     }
 
     suspend fun connect(to: String, relay: String?, addrs: List<String>, alpn: String): Connection {
-        val e = bound()
-        val c = EndpointId.fromString(to).use { i -> EndpointAddr(i, relay?.ifEmpty { null }, addrs) }.let { a -> try { e.connect(a, alpn.toByteArray()) } finally { a.destroy() } }
-        track(c)
-        return c
+        calling.incrementAndGet()
+        try {
+            val e = bound()
+            val c = EndpointId.fromString(to).use { i -> EndpointAddr(i, relay?.ifEmpty { null }, addrs) }.let { a -> try { e.connect(a, alpn.toByteArray()) } finally { a.destroy() } }
+            track(c)
+            return c
+        } finally { calling.decrementAndGet() }
     }
+
+    /**
+     * Closes the endpoint when nothing goes through it: it keeps a line to its relay, which would wake a sleeping phone
+     * again and again. The id and the port stay, and [start] or the next [connect] opens it again. False: it is in use.
+     */
+    suspend fun nap(): Boolean = lock.withLock {
+        val e = endpoint ?: return true
+        if (down || calling.get() > 0 || live.isNotEmpty()) return false
+        endpoint = null
+        staying?.cancel()
+        watches.forEach { runCatching { it.stop() }; it.destroy() }
+        watches.clear()
+        withTimeoutOrNull(3000) { runCatching { e.shutdown() } }
+        e.destroy()
+        true
+    }
+
+    fun napSoon() { scope.launch { runCatching { nap() } } }
+    val napping get() = endpoint == null
 
     private fun track(c: Connection) {
         live += c

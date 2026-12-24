@@ -24,12 +24,14 @@ import dev.syncpad.app.MainActivity
 import dev.syncpad.app.R
 
 /**
- * Keeps SyncPad alive for the phones paired directly: while the person wants to be reachable, and while something is on
+ * Keeps SyncPad alive for the laptop (Background.kt) and for the phones paired directly: while the person wants to be reachable, and while something is on
  * its way and SyncPad was left. It holds nothing itself; the connections and transfers are where they always are.
  * Idle it does nothing at all. Only while something moves it looks once a second, for the notification.
  */
 class PeerService : Service() {
-    private val phones get() = (application as App).hub.phones
+    private val hub get() = (application as App).hub
+    private val phones get() = hub.phones
+    private val stays get() = phones.staying || hub.back.on
     private val codes get() = (application as App).hub.codes
     private val main = Handler(Looper.getMainLooper())
     private val tick = Runnable { look() }
@@ -42,15 +44,15 @@ class PeerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) { STOP -> phones.stay(false); STOP_MOVING -> phones.stopMoving() }
+        when (intent?.action) { STOP -> { if (phones.staying) phones.stay(false); hub.back.stop() }; STOP_MOVING -> { phones.stopMoving(); hub.transfers.filter { it.running }.forEach(hub::cancel) } }
         // Whoever starts it this way must show it, even when it turned out not to be needed any more.
         val shown = runCatching { ServiceCompat.startForeground(this, NOTE, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }.isSuccess
         if (!shown) { stopSelf(); return START_NOT_STICKY }        // Android does not allow it now. Opening SyncPad starts it again
         now = this
         movedAt = SystemClock.elapsedRealtime()
-        if (!(application as App).hub.inFront) phones.network(phones.wifi)        // after a restart nobody has said hello yet
+        if (!hub.inFront) { phones.network(phones.wifi); hub.restarted() }        // after a restart nobody has said hello yet
         look()
-        return if (phones.staying) START_STICKY else START_NOT_STICKY
+        return if (stays) START_STICKY else START_NOT_STICKY
     }
 
     /** Something changed. [coming]: the other phone has just opened a line, so something may start to move. */
@@ -58,11 +60,12 @@ class PeerService : Service() {
         main.removeCallbacks(tick)
         val t = SystemClock.elapsedRealtime()
         if (coming) until = t + 5000
-        val busy = phones.share.busy || codes.moving
-        val far = phones.share.rows.sumOf { it.moved } + phones.share.rows.count { it.item.over } + codes.moved
+        val mine = hub.transfers.toList()
+        val busy = phones.share.busy || codes.moving || mine.any { it.running }
+        val far = mine.sumOf { it.done } + mine.count { !it.running } + phones.share.rows.sumOf { it.moved } + phones.share.rows.count { it.item.over } + codes.moved
         if (far != mark || coming) { mark = far; movedAt = t }
         val stuck = t - movedAt > STUCK                            // the other phone went away: it goes on another time
-        if (!phones.needed || stuck && !phones.staying && !codes.live) return finish()
+        if (!phones.needed || stuck && !stays && !codes.live) return finish()
         val moving = busy && !stuck
         if (moving) awake.acquire(10_000) else if (awake.isHeld) awake.release()
         val n = words()
@@ -91,6 +94,10 @@ class PeerService : Service() {
         val code = codes.views.firstOrNull { it.moving } ?: codes.views.firstOrNull { it.live }
         if (rows.isEmpty() && code != null) return Words(when { !code.moving -> "Your code still works"; code.out -> "Sending to ${code.who}"; else -> "Receiving from ${code.who}" }, code.name.ifEmpty { "Tap to open SyncPad" },
             if (!code.moving) WAITS else if (code.size > 0) (code.done * 100 / code.size).toInt().coerceIn(0, 100) else -2)
+        val file = hub.transfers.firstOrNull { it.running }
+        if (rows.isEmpty() && file != null) return Words(if (file.up) "Sending to ${hub.laptopName}" else "Receiving from ${hub.laptopName}", file.name,
+            if (file.size > 0) (file.done * 100 / file.size).toInt().coerceIn(0, 100) else -2)
+        if (rows.isEmpty() && hub.back.on) return Words(if (hub.online) "Connected to ${hub.laptopName}" else "Waiting for ${hub.laptopName}", "Files and copied text arrive while SyncPad is closed", -1)
         if (rows.isEmpty()) return if (phones.staying) Words("Your phones can reach this one", "Tap to open SyncPad", -1) else Words("Finishing a transfer", "Tap to open SyncPad", -2)
         val who = rows.map { it.item.who }.distinct().singleOrNull() ?: "your phones"
         val what = when { rows.all { it.item.out } -> "Sending to $who"; rows.none { it.item.out } -> "Receiving from $who"; else -> "Sending and receiving" }
@@ -103,7 +110,7 @@ class PeerService : Service() {
     private fun note(): Notification {
         val w = words().also { said = it }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("reach", "Your phones, while SyncPad is closed", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+            NotificationChannel("reach", "Your devices, while SyncPad is closed", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         // Two different buttons, so a late tap on one never does the other's work.
         val stop = PendingIntent.getService(this, if (w.part == -1) 1 else 2,

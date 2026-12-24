@@ -233,7 +233,7 @@ class MirrorUiTest {
         hub.mirror.start()
         hub.mirror.answered(Activity.RESULT_OK, Intent("yes"))
         assertEquals(Mirror.Stage.STARTING, hub.mirror.stage)
-        assertEquals("dev.syncpad.app.mirror.MirrorService", shadowOf(app).nextStartedService.component!!.className)
+        assertEquals("dev.syncpad.app.mirror.MirrorService", generateSequence { shadowOf(app).nextStartedService }.map { it.component!!.className }.first { "PeerService" !in it })
         hub.background()
         val end = System.currentTimeMillis() + 1500
         while (System.currentTimeMillis() < end) { idle(); Thread.sleep(20); assertEquals(Phase.CONNECTED, hub.link.status.phase) }

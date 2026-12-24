@@ -71,7 +71,7 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
     /** Whether SyncPad is in front, and if not, whether others may still reach it: IrohPeers.state. */
     var tell: (front: Boolean, keep: Boolean) -> Unit = { _, _ -> }
     private var told: Pair<Boolean, Boolean>? = null
-    private fun tellNet() { val now = hub.inFront to needed; if (now != told) { told = now; work.execute { tell(now.first, now.second) } } }
+    private fun tellNet() { val now = hub.inFront to reach; if (now != told) { told = now; work.execute { tell(now.first, now.second) } } }
 
     // ---- the radio link
     val offersRadio get() = radio.possible && radio.stage == Radio.Stage.OFF
@@ -138,13 +138,14 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
 
     // ---- when the connections may rest
     val staying get() = book.stay && all.isNotEmpty()
-    /** The service is needed: the person wants to be reachable, or left while something is on its way. */
-    val needed get() = staying || (share.busy || hub.codes.live) && !hub.inFront
+    /** The service is needed: for these phones, or for the laptop. */
+    val needed get() = reach || hub.back.on || hub.moving && !hub.inFront && !hub.mirror.busy
+    /** Other phones may reach this one: the person wants that, or left while something is on its way. */
+    val reach get() = staying || (share.busy || hub.codes.live) && !hub.inFront
 
     fun stay(on: Boolean) {
         book.stay(on)
-        PeerBoot.enable(ctx, on)
-        settle()
+        hub.back.settle()
         if (!on && !hub.inFront) hub.rested()
     }
 
@@ -171,11 +172,11 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
     /** SyncPad is not in front. Nothing is held open that nobody needs. */
     fun rest() {
         settle()
-        if (needed) return
+        if (reach) return
         if (choosing != null) return                               // only looking for a photo to send
         val ids = all.map { it.id }
         if (radio.stage != Radio.Stage.OFF) radioOff()
-        work.execute { ids.forEach { if (!hub.inFront && !needed) net.drop(it) } }
+        work.execute { ids.forEach { if (!hub.inFront && !reach) net.drop(it) } }
     }
 
     private fun greet() { if (all.isNotEmpty()) work.execute { net.greet() } }

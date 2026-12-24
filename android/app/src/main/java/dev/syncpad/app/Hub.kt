@@ -174,6 +174,8 @@ class Hub(private val ctx: Context) : Sink {
     var checkUpdates: Boolean by pref("updates", true) { if (checkUpdates) checkForUpdate(force = true) else update = null }
     var remote: Boolean by pref("remote", true) { link.remote = remote; if (remote) link.tellRemote() }
     var sharp: Boolean by pref("sharp", false)
+    /** The laptop stays connected while SyncPad is closed. */
+    var stayLinked: Boolean by pref("staylinked", true) { pushOptions(); back.settle() }
     /** The laptops that may touch and type here while they see the screen. */
     val mayControl = Laptops("maycontrol") { mirror.poke() }
     /** The laptops whose Start is enough, without a question here each time. */
@@ -253,7 +255,7 @@ class Hub(private val ctx: Context) : Sink {
     )
     val fs = FsClient { link.openChannel(Wire.FILE) }
     val thumbs = FsClient { link.openChannel(Wire.FILE) }       // its own channel, so pictures never hold up browsing
-    val phoneFiles = PhoneFiles(ctx, { shareFiles }) { link.openChannel(Wire.FILE) }
+    val phoneFiles = PhoneFiles(ctx, { shareFiles }, { openHere }) { link.openChannel(Wire.FILE) }
     val hidLink: HidLink = HidLink(ctx) { s -> main.post { hid = s } }.also { h ->
         h.lastHost = prefs.getString("hidHost", null)
         h.speed = btSpeed
@@ -281,6 +283,8 @@ class Hub(private val ctx: Context) : Sink {
         .orEmpty(), 40).ifEmpty { model.take(40) }
     /** Files to and from somebody who is not paired, with a code. */
     val codes = dev.syncpad.app.send.SendHub(ctx, this, node) { prefs.getString(it, null) }
+    /** The laptop, while SyncPad is closed. */
+    val back = Background(ctx, this)
     /** What the laptop remembers of its clipboard, while its page is open. */
     val clips = ClipHistory(this)
 
@@ -302,6 +306,11 @@ class Hub(private val ctx: Context) : Sink {
             p2p.linked(s.phase == Phase.CONNECTED)
             if (joined) offerClip()
             tellHealth(joined)
+            back.told(s)
+            // Without this the notification about what arrived cannot be shown. Asked once, when there is a laptop.
+            if (joined && front && stayLinked && link.rests && !prefs.getBoolean("askedNotes", false)) shellForUpdate?.let { prefs.edit().putBoolean("askedNotes", true).apply(); it.allow(dev.syncpad.app.ui.noteRight) {} }
+            if (joined || s.phase != Phase.CONNECTED) phones.settle()
+            if (joined && back.away && !link.rests) { back.settle(); rest() }          // an older SyncPad there: it cannot be kept
             if (joined || s.phase != Phase.CONNECTED) clips.linked(joined)
         } }
         link.onMessage = ::message
@@ -313,8 +322,8 @@ class Hub(private val ctx: Context) : Sink {
         runCatching {
             cm.registerNetworkCallback(NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { link.nudge(); node?.netChanged(); main.post { phones.network(onWifi()) } }
-                    override fun onLost(network: Network) { node?.netChanged(); main.post { phones.network(onWifi()) } }
+                    override fun onAvailable(network: Network) { link.check(moved = true); node?.netChanged(); main.post { phones.network(onWifi()) } }
+                    override fun onLost(network: Network) { link.check(); node?.netChanged(); main.post { phones.network(onWifi()) } }
                 })
         }
     }
@@ -356,7 +365,7 @@ class Hub(private val ctx: Context) : Sink {
 
     private fun pushOptions() {
         link.options = JSONObject().put("t", "opt").put("pointer", if (gameMode) "raw" else "precise")
-            .put("smooth", smooth.toDouble()).put("clipsync", clipSync)
+            .put("smooth", smooth.toDouble()).put("clipsync", clipSync).put("stay", stayLinked)
     }
 
     /** The network whose subnet holds [a], so a Wi-Fi without internet is still used. */
@@ -388,6 +397,8 @@ class Hub(private val ctx: Context) : Sink {
 
     fun foreground() {
         front = true
+        back.came()
+        node?.start()
         filesAllowed = runCatching { phoneFiles.allowed() }.getOrDefault(false)     // may have changed in Settings
         runCatching { wifiLock?.acquire() }       // stops Wi-Fi power saving, the main source of jitter
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
@@ -483,10 +494,24 @@ class Hub(private val ctx: Context) : Sink {
         phones.rest()
         if (mirror.busy) return
         runCatching { wifiLock?.release() }
+        if (back.on) { back.left(); return }
         if (transfers.none { it.running } && !p2p.busy) io.execute { if (!front && !mirror.busy && !p2p.busy) { link.stop(); tunnel?.close() } }
     }
 
     internal fun rested() = rest()
+
+    /** Android started SyncPad again after a restart, or after it needed the memory: nobody has opened it. */
+    internal fun restarted() {
+        if (front || !back.on) return
+        laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { if (!front) link.start(l) } }
+        back.left()
+    }
+
+    /** Something is on its way to or from the laptop. */
+    val moving get() = transfers.any { it.running } || p2p.busy || mirror.busy
+    /** What the person allowed only while SyncPad is open: also while it is needed for something else. */
+    private val openHere get() = front || moving
+    internal fun napNode() { if (!front && !phones.reach) node?.napSoon() }
 
     /** A moment later, so the laptop still hears that it ended. */
     fun mirrorEnded() { main.postDelayed({ rest() }, 700) }
@@ -519,6 +544,7 @@ class Hub(private val ctx: Context) : Sink {
         prefs.edit().putString("current", l.hostId).apply()
         mirror.settle()                                        // each laptop has its own permissions
         p2p.moved()
+        back.settle()
         io.execute { link.stop(); link.start(l) }
     }
 
@@ -536,7 +562,7 @@ class Hub(private val ctx: Context) : Sink {
 
     fun forget(l: Laptop) {
         store(laptops.filter { it.hostId != l.hostId })
-        if (current == l.hostId) { mirror.stop("user"); current = null; p2p.moved(); io.execute { link.stop() } }
+        if (current == l.hostId) { mirror.stop("user"); current = null; prefs.edit().remove("current").apply(); p2p.moved(); back.settle(); io.execute { link.stop() } }
         mayControl.put(l.hostId, false); mayStart.put(l.hostId, false); maySound.put(l.hostId, false)
     }
 
@@ -646,6 +672,7 @@ class Hub(private val ctx: Context) : Sink {
     /** An entry of the clipboard history, picked here or sent from the laptop's page. */
     fun takeClip(s: String, sent: Boolean = false, cut: Boolean = false) {
         receiveClip(s, asked = false)
+        if (sent) back.copied()
         notice = if (sent) "Copied from the laptop" else if (cut) "Copied the first ${s.length} characters" else "Copied. Paste it in any app"
     }
 
@@ -776,6 +803,7 @@ class Hub(private val ctx: Context) : Sink {
     private fun receive(t: Transfer, request: JSONObject, thenOpen: Boolean) {
         val safe = t.name
         transfers.add(0, t)
+        if (!front) phones.settle(true)
         files.execute {
             finish(t, runCatching {
                 val ch = channel(t)
@@ -799,7 +827,7 @@ class Hub(private val ctx: Context) : Sink {
                         check(total == expect) { "the connection dropped" }
                     }
                     runCatching { ch.send("{\"t\":\"saved\"}".toByteArray()) }
-                    main.post { t.uri = uri; if (thenOpen) open(t) }
+                    main.post { t.uri = uri; if (thenOpen) open(t) else back.saved(safe, uri) }
                 } finally { ch.close() }
             })
         }

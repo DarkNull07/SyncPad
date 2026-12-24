@@ -17,7 +17,7 @@ import java.io.File
  * Answers the laptop's requests for this phone's files. Off until the owner turns
  * it on, limited to shared storage, and able to add files but not delete any.
  */
-class PhoneFiles(private val ctx: Context, private val on: () -> Boolean, private val open: () -> Channel?) {
+class PhoneFiles(private val ctx: Context, private val on: () -> Boolean, private val here: () -> Boolean, private val open: () -> Channel?) {
     fun allowed() = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
     else ctx.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
@@ -40,6 +40,7 @@ class PhoneFiles(private val ctx: Context, private val on: () -> Boolean, privat
         try {
             try {
                 if (!on()) throw No("Turn on Phone files on your phone: SyncPad, More, Share")
+                if (!here()) throw No("Open SyncPad on your phone to see its files")
                 if (!allowed()) throw No("Allow SyncPad to access files on your phone: SyncPad, More, Share")
                 answer(ch, rid, m)
             } catch (e: No) {

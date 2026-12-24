@@ -41,6 +41,7 @@ class FakeLaptop : AutoCloseable {
     @Volatile var control: Channel? = null
     @Volatile var knowsMirror = true
     @Volatile var knowsHist = false
+    @Volatile var knowsRest = false
 
     init { thread(isDaemon = true) { while (!server.isClosed) { val s = runCatching { server.accept() }.getOrNull() ?: break; thread(isDaemon = true) { runCatching { serve(s) }; runCatching { s.close() } } } } }
 
@@ -53,13 +54,13 @@ class FakeLaptop : AutoCloseable {
         val ch = Channel(s, k.s2c, k.c2s)
         hellos += JSONObject(String(ch.recv()))
         if (head[4].toInt() == Wire.CONTROL) {
-            ch.send(JSONObject().put("t", "welcome").put("h", laptop.hostId).put("sid", 1).put("udp", 9).put("name", "MY-PC").apply { if (knowsHist) put("hist", 1) }.toString().toByteArray())
+            ch.send(JSONObject().put("t", "welcome").put("h", laptop.hostId).put("sid", 1).put("udp", 9).put("name", "MY-PC").apply { if (knowsHist) put("hist", 1); if (knowsRest) put("rest", 1) }.toString().toByteArray())
             control = ch
             while (true) {
                 val d = ch.recv()
                 if (d[0] != '{'.code.toByte()) continue
                 val m = JSONObject(String(d))
-                if (m.optString("t") == "ping") ch.send(m.put("t", "pong").toString().toByteArray()) else told += m
+                if (m.optString("t") == "ping") ch.send(m.put("t", "pong").toString().toByteArray()) else { if (m.optString("t") == "rest") ch.send(m.toString().toByteArray()); told += m }
             }
         }
         ch.send(JSONObject().put("t", "welcome").apply { if (knowsMirror) put("mirror", 1) }.toString().toByteArray())

@@ -52,6 +52,41 @@ class LinkTest {
 
     @After fun down() { link.stop(); proc?.destroyForcibly(); cfg.deleteRecursively(); Link.udpOnLoopback = false }
 
+    /** SyncPad is closed: nothing is sent any more, the laptop does not mind, and what it sends still arrives. */
+    @Test fun aRestingPhoneStaysConnected() {
+        val got = CopyOnWriteArrayList<JSONObject>(); link.onMessage = { got += it }
+        link.start(Laptop.parse(startHost())!!)
+        await("connect") { link.status.phase == Phase.CONNECTED }
+        assertTrue(link.rests); val s = link.session
+        link.rest(true); Thread.sleep(9000)                        // twice what the laptop allows a phone that is awake
+        assertEquals(Phase.CONNECTED, link.status.phase); assertEquals("the same connection", s, link.session)
+        link.json(JSONObject().put("t", "combo").put("keys", org.json.JSONArray(listOf("no such key")))); await("still heard") { got.any { it.optString("t") == "notice" } }
+        link.check(); Thread.sleep(5000); assertEquals("it answered", s, link.session)
+        link.rest(false); await("awake") { link.status.udp }; Thread.sleep(4500); assertEquals(s, link.session)
+    }
+
+    /** The laptop goes away and comes back: not searched for meanwhile, found at once when told. */
+    @Test fun aRestingPhoneComesBackWhenItIsCalled() {
+        val at = Laptop.parse(startHost())!!
+        link.start(at); await("connect") { link.status.phase == Phase.CONNECTED }
+        link.rest(true); Thread.sleep(300)
+        proc!!.destroyForcibly(); proc!!.waitFor()
+        await("lost") { link.status.phase == Phase.SEARCHING }; await("gives up", 15_000) { link.idle }
+        startHost(); Thread.sleep(1500); assertEquals(Phase.SEARCHING, link.status.phase)
+        link.nudge(); await("back") { link.status.phase == Phase.CONNECTED }
+        link.park(); await("parked") { link.idle }; Thread.sleep(1000); assertEquals(Phase.SEARCHING, link.status.phase)
+        link.nudge(); await("back again") { link.status.phase == Phase.CONNECTED }
+    }
+
+    @Test fun aKnockIsHeard() {
+        val p = java.net.DatagramSocket(0).use { it.localPort }; val ids = CopyOnWriteArrayList<String>()
+        dev.syncpad.app.net.Knocks(p) { ids += it.hostId }.use {
+            java.net.DatagramSocket().use { s -> for (t in listOf("nonsense", "SPD!{\"h\":\"0011\",\"p\":1}")) t.toByteArray().let { b -> s.send(java.net.DatagramPacket(b, b.size, java.net.InetAddress.getLoopbackAddress(), p)) } }
+            await("knock") { ids.size == 1 }
+        }
+        assertEquals("0011", ids.single())
+    }
+
     @Test fun fullSession() {
         link.start(Laptop.parse(startHost())!!)
         await("connect") { link.status.phase == Phase.CONNECTED }

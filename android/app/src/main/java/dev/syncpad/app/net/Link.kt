@@ -131,6 +131,8 @@ class Link(
         if (running && laptop?.deviceId == to.deviceId && laptop?.hostId == to.hostId) return
         stop()
         laptop = to
+        rests = true
+        parked = false
         running = true
         loop = thread(name = "syncpad-link") { run() }
     }
@@ -147,7 +149,37 @@ class Link(
     }
 
     /** Try again at once: the network changed or the app came back. */
-    fun nudge() = synchronized(wake) { wake.notifyAll() }
+    fun nudge() = synchronized(wake) { nudges++; parked = false; wake.notifyAll() }
+
+    // ---- resting: SyncPad is closed and the phone may sleep
+    /** This laptop knows how to hold a line to a phone that sleeps. Believed until it has said otherwise. */
+    @Volatile var rests = true
+        private set
+    @Volatile private var quiet = false
+    @Volatile private var parked = false
+    private var nudges = 0
+    /** Waiting for a nudge, so nothing here needs a network. */
+    @Volatile var idle = false
+        private set
+    /** While resting, something has to be done: the phone should stay awake for this many milliseconds. */
+    @Volatile var onWork: (Long) -> Unit = {}
+
+    /**
+     * With [on] nothing is sent by itself any more. The laptop asks now and then whether this phone is still there, and
+     * anything it sends wakes the phone. When the laptop cannot be found it is not searched for: [nudge] says when to try.
+     */
+    fun rest(on: Boolean) {
+        if (quiet == on) return
+        quiet = on
+        live?.rest(on)
+        if (!on) nudge()
+    }
+
+    /** Is the laptop really still there? Drops the link within seconds if not. [moved]: on another network, so maybe there is a better way. */
+    fun check(moved: Boolean = false) { nudge(); if (quiet) live?.check(moved) }
+
+    /** Lets the laptop go until the next [nudge]. */
+    fun park() { if (quiet) { parked = true; live?.close() } }
 
     private fun set(s: Status) {
         if (s != status) { status = s; onStatus(s) }
@@ -158,12 +190,23 @@ class Link(
         var miss = 0
         while (running && loop.let { it == null || it === me }) {
             set(Status(Phase.SEARCHING))
+            val seen = synchronized(wake) {
+                while (running && parked && quiet) { idle = true; try { wake.wait() } catch (_: InterruptedException) { } }
+                idle = false
+                nudges
+            }
+            if (!running) break
+            if (quiet) onWork(14_000)
             val l = try { connect() } catch (_: InterruptedException) { null }
             if (l == null) {
                 synchronized(wake) {
-                    if (running) try { wake.wait(minOf(400L + 300L * miss, 2500L)) } catch (_: InterruptedException) { }
+                    if (running && nudges == seen) try {
+                        if (quiet && miss >= 2) { idle = true; while (running && quiet && nudges == seen) wake.wait() }
+                        else wake.wait(minOf(400L + 300L * miss, 2500L))
+                    } catch (_: InterruptedException) { }
+                    idle = false
+                    if (nudges != seen && quiet) miss = 0 else miss++
                 }
-                miss++
                 continue
             }
             miss = 0
@@ -259,6 +302,7 @@ class Link(
         val w = JSONObject(String(ch.recv()))
         if (w.optString("t") != "welcome" || w.optString("h") != to.hostId) throw IOException("wrong host")
         hist = w.optInt("hist") == 1
+        rests = w.optInt("rest") == 1
         val ips = LinkedHashSet<String>()
         if (r.ip != LOOPBACK) ips += r.ip
         w.optJSONArray("ips")?.let { a -> for (i in 0 until a.length()) ips += a.getString(i) }
@@ -412,6 +456,22 @@ class Link(
 
         private fun resting() = System.nanoTime() - used > REST_AFTER_NS
 
+        /** The laptop agreed that this phone may be silent. */
+        @Volatile private var asleep = false
+        /** When the laptop was asked to show that it is there; 0 when it did. This clock stands still while the phone sleeps. */
+        @Volatile private var asked = 0L
+        @Volatile private var moved = false
+
+        fun rest(on: Boolean) {
+            if (!rests) return
+            if (!on) { asleep = false; probe() }
+            queue.add(JSONObject().put("t", "rest").put("v", on).toString().toByteArray())
+        }
+
+        fun check(moved: Boolean) { if (moved) this.moved = true; if (asleep) { onWork(6000); probe() } }
+
+        private fun probe() { asked = System.nanoTime(); synchronized(restLock) { restLock.notifyAll() } }
+
         fun dirty() { inUse(); synchronized(lock) { pendingState = true; tail = 0; lock.notify() } }
 
         fun post(m: ByteArray) { inUse(); queue.add(m) }
@@ -420,6 +480,7 @@ class Link(
             if (!closed.compareAndSet(false, true)) return
             queue.add(STOP)
             synchronized(lock) { lock.notifyAll() }
+            synchronized(restLock) { restLock.notifyAll() }
             udp?.close()
             ch.close()
         }
@@ -428,18 +489,26 @@ class Link(
             queue.add(options.toString().toByteArray())
             if (cable) queue.add(JSONObject().put("t", "link").put("cable", true).toString().toByteArray())
             tellRemote()
+            if (quiet) rest(true)
             thread(name = "syncpad-tx") { runCatching { txLoop() }; close() }
             thread(name = "syncpad-state") { urgent(); runCatching { stateLoop() } }
             if (udp != null) thread(name = "syncpad-urx") { urgent(); runCatching { urxLoop() } }
             val beat = thread(name = "syncpad-beat") { runCatching { beatLoop() } }
             try {
-                ch.socket.soTimeout = 4000
                 while (running && !closed.get()) {
+                    ch.socket.soTimeout = if (asleep) 0 else 4000
                     val d = ch.recv()
                     if (d.isEmpty() || d[0] != '{'.code.toByte()) continue
                     val m = runCatching { JSONObject(String(d)) }.getOrNull() ?: continue
-                    if (m.optString("t") == "pong") { if (!udpOk()) report(m.optLong("ts")) }
-                    else if (m.optString("t") == "here") laptop?.let { to ->
+                    if (m.optString("t") == "pong") {
+                        if (m.optLong("ts") >= asked) asked = 0
+                        if (!udpOk()) report(m.optLong("ts"))
+                        continue
+                    }
+                    if (m.optString("t") == "still") { queue.add(d); onWork(1000); continue }       // the same back
+                    if (m.optString("t") == "rest") { asleep = quiet && m.optBoolean("v"); continue }
+                    if (asleep) onWork(5000)
+                    if (m.optString("t") == "here") laptop?.let { to ->
                         val r = m.optString("r")
                         if (r.isNotEmpty() && r != to.remote) to.copy(remote = r).also { laptop = it; onIps(it) }
                     }
@@ -517,9 +586,15 @@ class Link(
             var n = 0
             var beat = 0
             while (!closed.get()) {
+                if (asked != 0L && System.nanoTime() - asked > 4_000_000_000L) { close(); return }
+                if (asleep && asked == 0L) {
+                    if (moved) { moved = false; if (remote && laptop?.let { nearby(it) } == true) { close(); return } }
+                    synchronized(restLock) { while (asleep && asked == 0L && !closed.get()) restLock.wait() }
+                    continue
+                }
                 // Pings are tiny; four a second is enough to notice a link that keeps pausing.
                 val rest = resting()
-                val full = rest || beat++ % 3 == 0
+                val full = rest || asked != 0L || beat++ % 3 == 0
                 if (full) queue.add(JSONObject().put("t", "ping").put("ts", System.nanoTime()).toString().toByteArray())
                 udp?.let { u ->
                     val body = ByteBuffer.allocate(9).put(Wire.UPING).putLong(System.nanoTime()).array()
@@ -539,7 +614,7 @@ class Link(
                         return
                     }
                 }
-                if (!rest) Thread.sleep(260) else synchronized(restLock) { if (resting()) restLock.wait(1000) }
+                if (!rest) Thread.sleep(260) else synchronized(restLock) { if (resting() && !(asleep && asked == 0L)) restLock.wait(1000) }
             }
         }
     }
@@ -576,4 +651,23 @@ class Link(
             interfaces().any { n -> isCable(n.name) && n.interfaceAddresses.any { sameNet(it.address.address, to, it.networkPrefixLength.toInt()) } }
         }.getOrDefault(false)
     }
+}
+
+/**
+ * Hears a laptop that calls this phone: a packet to this phone's own address wakes it, which a broadcast does not.
+ * Anybody can send one, so it only ever leads to looking for the paired laptop.
+ */
+class Knocks(port: Int = Wire.DISCOVERY_PORT, private val heard: (Beacon) -> Unit) : AutoCloseable {
+    private val s = DatagramSocket(port)
+    init {
+        thread(isDaemon = true, name = "syncpad-knocks") {
+            val buf = ByteArray(600)
+            while (!s.isClosed) {
+                val p = DatagramPacket(buf, buf.size)
+                try { s.receive(p) } catch (_: IOException) { if (s.isClosed) break; Thread.sleep(200); continue }
+                Beacon.parse(String(p.data, 0, p.length))?.let { b -> runCatching { heard(b) } }
+            }
+        }
+    }
+    override fun close() = s.close()
 }

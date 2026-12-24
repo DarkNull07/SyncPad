@@ -48,6 +48,14 @@ programs running as administrator there need SyncPad's *Lock screen and admin wi
 *View and control* are new and not yet tested on many laptops. Design notes:
 [docs/LAPTOP_LINK_PLAN.md](docs/LAPTOP_LINK_PLAN.md), wire format: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## With SyncPad closed on the phone (0.14)
+
+The phone stays connected to the laptop after you close SyncPad, so files and copied text still arrive. It sleeps meanwhile: on the same
+network nothing is sent until the laptop has something for it. Over the internet it lets go two minutes after the screen turns off, and looks again when
+the screen turns on and about every 15 minutes. A quiet notification shows it; *Stop* there ends it until SyncPad is opened again,
+and *Connection > Stay connected when closed* turns it off. Some phones close apps to save power; *Allow it in the background* opens the setting for that.
+To browse the phone's files or start showing its screen, SyncPad still has to be open there. Both sides need 0.14.
+
 ## Your phone's screen on the laptop (0.9)
 
 Open *Phone screen* in the laptop window and press *Start*, then agree on the phone. The phone's screen shows live, over USB,

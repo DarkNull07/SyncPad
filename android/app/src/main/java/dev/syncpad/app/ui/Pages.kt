@@ -371,6 +371,11 @@ fun ConnectPage(shell: Shell) {
             modifier = Modifier.padding(horizontal = 4.dp))
         Card {
             Toggle("Connect from anywhere", "On another Wi-Fi or mobile data, SyncPad reaches the laptop over the internet. It goes direct when the networks allow, otherwise through a relay that cannot read anything. Pair at home once first.", hub.remote) { hub.remote = it }
+            Toggle("Stay connected when closed", if (hub.online && !hub.link.rests) "Update SyncPad on the laptop first. Then files and copied text arrive while SyncPad is closed." else
+                "Files and copied text arrive while SyncPad is closed. A quiet notification shows it.", hub.stayLinked) { on ->
+                if (on) shell.allow(noteRight) { hub.stayLinked = true } else hub.stayLinked = false
+            }
+            if (hub.stayLinked) RowItem("Allow it in the background", "Some phones close apps to save power. Allow SyncPad if it keeps disconnecting.", Icons.Rounded.BatterySaver, onTap = { shell.openBatterySettings() })
         }
         if (hub.status.via.startsWith("Internet")) Body(
             if (hub.status.via.endsWith("relayed")) "Through a relay, so a little slower. It switches to a direct path by itself when it can."
