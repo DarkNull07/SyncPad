@@ -79,6 +79,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
         val mail = line(); val down = line(); val text = line()                     // text does not wait behind a big file
         val owed = LinkedHashMap<String, Letter>()
         var mailing = false
+        var greeted = false
         var tries = 0
         val again = Runnable { post(this) }
         var since = 0L                              // not reached since then; 0: it was there last time
@@ -285,13 +286,14 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     // ================================================================ the other phone comes and goes
     private fun way(peer: String, way: Way) {
         if (book[peer] == null) return
-        val l = lanes[peer] ?: if (way == Way.NONE) return else lane(peer).also { owe(it, "hi", { PeerWire.hi() }) {} }       // the first time since SyncPad was started
+        val l = lanes[peer] ?: if (way == Way.NONE) return else lane(peer)
         if (way == Way.NONE) {
             if (l.since != 0L) return
             away(l)
             batches.values.filter { it.peer == peer && it.undecided }.forEach(::offer)       // is it really gone?
         } else {
             reached(l)
+            if (!l.greeted) { l.greeted = true; owe(l, "hi", { PeerWire.hi() }) {} }        // the first time since SyncPad was started
             // It may have been restarted, or an answer got lost.
             again(l)
         }
@@ -498,8 +500,8 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
         private fun open(): InputStream = text?.let(::ByteArrayInputStream) ?: ctx.contentResolver.openInputStream(r.src!!) ?: throw IOException("gone")
 
         /** When it was changed last, "" if nobody says. */
-        private fun stampNow(): String = if (r.src == null) "" else runCatching {
-            ctx.contentResolver.query(r.src, null, null, null, null)?.use { c ->
+        private fun stampNow(): String = if (text != null) "" else runCatching {
+            ctx.contentResolver.query(r.src!!, null, null, null, null)?.use { c ->
                 val at = c.getColumnIndex("last_modified").takeIf { it >= 0 } ?: c.getColumnIndex("date_modified")
                 if (at >= 0 && c.moveToFirst() && !c.isNull(at)) c.getString(at) else ""
             }
