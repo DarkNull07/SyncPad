@@ -8,8 +8,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -31,10 +37,28 @@ import kotlin.concurrent.thread
  */
 internal class PeerPairing(
     private val scope: CoroutineScope, private val node: IrohNode, private val name: () -> String,
-    private val detours: (List<String>) -> List<Detour>, private val store: (Peer) -> Unit, private val life: Long = 120_000,
+    private val detours: (List<String>) -> List<Detour>, private val call: () -> Unit, private val store: (Peer) -> Unit, private val life: Long = 120_000,
 ) {
     @Volatile private var shown: Invite? = null
     @Volatile private var joining: Job? = null
+    @Volatile private var scanned: PeerCode? = null
+    /** Where the phone that shows the scanned code was found nearby; the addresses in the code may be older than the network. */
+    private val near = MutableStateFlow<Set<String>>(emptySet())
+    /** The other end of a link of just two phones, "" if there is none or it is not known. */
+    @Volatile var link = ""
+        set(v) { field = v; scanned?.let { linked(it) } }
+
+    private fun linked(c: PeerCode) { val l = link; if (l.isNotEmpty()) near.update { it + c.addrs.mapNotNull { a -> Addrs.split(a)?.second }.distinct().map { p -> "$l:$p" } } }
+
+    /** For [Nearby]: the two do not know each other's id yet, or only one does, but both know the secret. */
+    fun pairs(): List<Nearby.Pair> = listOfNotNull(shown?.code?.let { Nearby.Pair(it.id, it.secret) }, scanned?.let { Nearby.Pair(it.secret, it.id) })
+
+    /** True if this was about pairing. */
+    fun found(who: String, addr: String): Boolean {
+        val c = scanned
+        if (c != null && who == c.id) { if (Addrs.clean(listOf(addr)).isNotEmpty() && near.value.size < 6) near.update { it + addr }; return true }
+        return who == shown?.code?.secret
+    }
 
     @Synchronized fun invite(ask: (String, (Boolean) -> Unit) -> Unit, done: (Peer?, String) -> Unit): PeerCode? {
         cancel()
@@ -44,7 +68,12 @@ internal class PeerPairing(
         val i = Invite(code, ask, done)
         shown = i
         node.serve(ALPN, i)
-        i.timer = scope.launch { delay(life); i.end(null, "late") }
+        i.timer = scope.launch {
+            // Only this phone knows where the other end of their link is, so it is the one to call, until the code was scanned.
+            launch { while (true) { if (link.isNotEmpty()) call(); delay(6000) } }
+            delay(life)
+            i.end(null, "late")
+        }
         return code
     }
 
@@ -52,6 +81,7 @@ internal class PeerPairing(
         shown?.cancel()
         joining?.cancel()
         joining = null
+        scanned = null
     }
 
     private fun tell(done: (Peer?, String) -> Unit, p: Peer?, why: String) { thread(isDaemon = true, name = "syncpad-paired") { done(p, why) } }
@@ -123,9 +153,13 @@ internal class PeerPairing(
         // The other phone knows best whether the code is still good; clocks can differ by minutes.
         if (System.currentTimeMillis() > code.until + 600_000) return tell(done, null, "old")
         if (code.id == node.id) return tell(done, null, "self")
+        near.value = emptySet()
+        scanned = code
+        linked(code)
         joining = scope.launch {
             val (p, why) = runCatching { join(code) }.getOrElse { ensureActive(); null to "unreachable" }
             ensureActive()
+            if (scanned === code) scanned = null
             if (p != null) store(p)
             tell(done, p, why)
         }
@@ -134,18 +168,12 @@ internal class PeerPairing(
     private suspend fun join(code: PeerCode): Pair<Peer?, String> {
         node.bound()
         if (code.id == node.id) return null to "self"
-        val ways = detours(code.addrs)
-        var c: Connection? = null
+        val r = dial(code)
+        val here = r.getOrNull() ?: return null to if (r.isSuccess) "unreachable" else if (System.currentTimeMillis() > code.until) "old" else "used"
+        val ways = here.ways
+        val c = here.c
         try {
-            var refused = false
-            withTimeoutOrNull(REACH) {
-                while (c == null && !refused) {
-                    try { c = node.connect(code.id, relayOf(code.relay), code.addrs + ways.map { it.addr }, ALPN) }
-                    catch (e: Exception) { ensureActive(); refused = "known protocol" in e.toString(); if (!refused) delay(1000) }
-                }
-            }
-            val here = c ?: return null to if (!refused) "unreachable" else if (System.currentTimeMillis() > code.until) "old" else "used"
-            val f = Frames(here.openBi())
+            val f = Frames(c.openBi())
             try {
                 f.json(mine("join").put("proof", PeerCodes.proof(code.secret, code.id, node.id)))
                 val m = withTimeoutOrNull(maxOf(code.until - System.currentTimeMillis(), ANSWER) + 20_000) { f.json() } ?: return null to "late"
@@ -153,18 +181,56 @@ internal class PeerPairing(
                 val p = peer(code.id, m)
                 f.json(JSONObject().put("t", "saved"))
                 f.finish()
-                withTimeoutOrNull(3000) { runCatching { here.closed() } }
+                withTimeoutOrNull(3000) { runCatching { c.closed() } }
                 return p to ""
             } catch (e: java.io.IOException) {
-                return null to if (IrohNode.STRANGER in runCatching { here.closeReason() }.getOrNull().orEmpty()) "used" else "unreachable"
+                return null to if (IrohNode.STRANGER in runCatching { c.closeReason() }.getOrNull().orEmpty()) "used" else "unreachable"
             } finally { f.free() }
         } finally {
             withContext(NonCancellable) {
                 // Seen by the other side as "stopped" only if it is still asking.
-                c?.let { runCatching { it.close(0, STOPPED.toByteArray()) }; it.destroy() }
+                runCatching { c.close(0, STOPPED.toByteArray()) }
+                c.destroy()
                 ways.forEach { it.close() }
             }
         }
+    }
+
+    private class Reached(val c: Connection, val ways: List<Detour>)
+    private class Refused : Exception()
+
+    /** Tries what the code says, and beside that every address found meanwhile. Null: not reached. A failure: it is there, but does not show a code. */
+    private suspend fun dial(code: PeerCode): Result<Reached?> {
+        val got = CompletableDeferred<Reached?>()
+        val r = runCatching { withTimeoutOrNull(REACH) { coroutineScope {
+            suspend fun attempt(addrs: List<String>) {
+                while (true) {
+                    val ways = detours(addrs)
+                    try {
+                        val c = node.connect(code.id, relayOf(code.relay), addrs + ways.map { it.addr }, ALPN)
+                        if (!got.complete(Reached(c, ways))) { c.close(0, "enough".toByteArray()); c.destroy(); ways.forEach { it.close() } }
+                        return
+                    } catch (e: Exception) {
+                        ways.forEach { it.close() }
+                        ensureActive()
+                        if ("known protocol" in e.toString()) { got.completeExceptionally(Refused()); return }
+                    }
+                    call()
+                    delay(1000)
+                }
+            }
+            call()
+            launch { attempt((code.addrs + near.value).distinct()) }
+            launch { var seen = near.value; near.collect { s -> val new = s - seen; seen = seen + new; if (new.isNotEmpty()) launch { attempt(new.toList()) } } }
+            // Nobody hears a call while the other phone's SyncPad is only just opening, or before the link carries anything.
+            launch { repeat(2) { delay(6500); call() } }
+            try { got.await() } finally { coroutineContext.cancelChildren() }
+        } } }
+        if (r.exceptionOrNull() is Refused) return Result.failure(r.exceptionOrNull()!!)
+        // Stopped by the person at the very moment it was reached: nobody would close it.
+        if (!currentCoroutineContext().isActive || r.getOrNull() == null) { if (!got.complete(null)) runCatching { got.await() }.getOrNull()?.let { it.c.close(0, STOPPED.toByteArray()); it.c.destroy(); it.ways.forEach { w -> w.close() } } }
+        currentCoroutineContext().ensureActive()
+        return r
     }
 
     companion object {

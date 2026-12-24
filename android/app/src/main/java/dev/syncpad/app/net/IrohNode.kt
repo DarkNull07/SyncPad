@@ -11,7 +11,6 @@ import computer.iroh.RelayMode
 import computer.iroh.WatchHandle
 import computer.iroh.presetMinimal
 import computer.iroh.presetN0
-import computer.iroh.use
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +93,7 @@ class IrohNode(
     val relay: String get() = runCatching { endpoint?.addr()?.use { it.relayUrl() } }.getOrNull().orEmpty()
 
     /** This phone's addresses on the networks it is in, Wi-Fi and hotspot first. Not those of mobile data, where nobody can reach it. */
-    fun locals(): List<String> = port.let { p -> if (p == 0) emptyList() else (listOf(extra).filter { it.isNotEmpty() } + Addrs.mine()).distinct().take(6).map { "$it:$p" } }
+    fun locals(): List<String> = port.let { p -> if (p == 0) emptyList() else (listOf(extra).filter { Addrs.here(it) } + Addrs.mine()).distinct().take(6).map { "$it:$p" } }
 
     /** Binds the endpoint, so the id is known before it is needed. */
     fun start() { scope.launch { runCatching { bound() } } }
@@ -311,6 +310,9 @@ object Addrs {
     private val FAR = Regex("""(rmnet|r_rmnet|v4-rmnet|ccmni|pdp|ppp|tun|wwan|seth|clat|v4-|dummy|ipsec|lo).*""")
     private val WIFI = Regex("""(wlan|swlan|ap|p2p|softap|wl).*""")
 
+    /** Loopback counts as a network. For tests: it has as many addresses as one likes, and iroh does not look for them. */
+    @Volatile internal var loop = false
+
     fun ip(s: String): InetAddress? = when {
         V4.matches(s) -> if (s.split('.').all { it.toInt() < 256 }) InetAddress.getByName(s) else null
         ':' in s && V6.matches(s) -> runCatching { InetAddress.getByName(s) }.getOrNull()
@@ -326,7 +328,7 @@ object Addrs {
 
     /** What another phone says about where it is: only what can be another phone's address, and not many. */
     fun clean(l: List<String>): List<String> = l.asSequence().take(20).filter { s ->
-        split(s)?.first?.let { !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isMulticastAddress && !it.isLinkLocalV6() && it.address.first() != 255.toByte() } == true
+        split(s)?.first?.let { (loop || !it.isLoopbackAddress) && !it.isAnyLocalAddress && !it.isMulticastAddress && !it.isLinkLocalV6() && it.address.first() != 255.toByte() } == true
     }.distinct().take(6).toList()
 
     private fun InetAddress.isLinkLocalV6() = this is Inet6Address && isLinkLocalAddress       // useless without the interface
@@ -337,6 +339,9 @@ object Addrs {
     /** This phone's own IPv4 addresses on Wi-Fi, hotspot, Wi-Fi Direct and cables. */
     fun mine(): List<String> = cards().sortedBy { !WIFI.matches(it.name) }
         .flatMap { n -> n.inetAddresses.toList().filterIsInstance<Inet4Address>().filter { !it.isLoopbackAddress }.mapNotNull { it.hostAddress } }
+
+    /** Whether it is an address of this phone at this moment. */
+    fun here(s: String): Boolean = ip(s)?.let { a -> loop && a.isLoopbackAddress || runCatching { NetworkInterface.getByInetAddress(a) }.getOrNull() != null } == true
 
     /** Changes when this phone is on other networks, but not when an address on the same one is only renewed. */
     fun nets(): String = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull().orEmpty().flatMap { n ->

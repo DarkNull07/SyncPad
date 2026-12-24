@@ -85,7 +85,7 @@ class IrohPeers(
     /** A phone was just paired. Called before `done` of the pairing. */
     private val paired: (Peer) -> Unit = {},
     private val air: Air = Air(),
-    nearbyPort: Int = Nearby.PORT, nearbyTargets: (() -> List<InetSocketAddress>)? = null, codeLife: Long = 120_000, private val idle: Long = 60_000,
+    nearbyAt: InetSocketAddress = InetSocketAddress(Nearby.PORT), nearbyTargets: (() -> List<InetSocketAddress>)? = null, codeLife: Long = 120_000, private val idle: Long = 60_000,
 ) : PeerNet {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })     // the network side never takes the app down
     private val serial = Dispatchers.IO.limitedParallelism(1)          // so that the news arrive in order
@@ -109,8 +109,8 @@ class IrohPeers(
     /** The other phone answered that it does not know this one (any more). */
     var onForgotten: (peer: String) -> Unit = {}
 
-    private val nearby = Nearby(scope, { me }, { node.port }, { known().map { it.id } }, air, nearbyPort, nearbyTargets) { p, a -> found(p, listOf(a)) }
-    private val pairing = PeerPairing(scope, node, name, ::detours, { p ->
+    private val nearby: Nearby = Nearby(scope, { node.port }, { pairing.pairs() + known().map { Nearby.Pair(me, it.id) } }, air, nearbyAt, nearbyTargets) { p, a -> if (!pairing.found(p, a)) found(p, listOf(a)) }
+    private val pairing: PeerPairing = PeerPairing(scope, node, name, ::detours, { nearby.call() }, { p ->
         val whole = p.copy(auto = known().firstOrNull { it.id == p.id }?.auto ?: false)
         fresh[p.id] = whole
         scope.launch { delay(10_000); fresh.remove(p.id, whole) }
@@ -187,9 +187,9 @@ class IrohPeers(
         }) }.getOrNull()
         val jobs = listOf(scope.launch { talk(w) }, scope.launch { streams(w) }, scope.launch { settle(w) })
         rest()
-        try { w.c.closed() } catch (_: computer.iroh.IrohException) {
+        var why = ""
+        try { why = w.c.closed() } catch (_: computer.iroh.IrohException) {
         } finally {
-            val why = runCatching { w.c.closeReason() }.getOrNull().orEmpty()
             lost(w)
             withContext(NonCancellable) {
                 jobs.forEach { it.cancel() }
@@ -224,7 +224,7 @@ class IrohPeers(
                     "rest" -> { synchronized(lock) { w.rested = m.optInt("opened", -1) to m.optInt("accepted", -1) }; finished(w) }
                 }
             }
-        } catch (_: IOException) { w.hangUp(0, "bye") }
+        } catch (_: IOException) { if (runCatching { w.c.closeReason() == null }.getOrDefault(false)) w.hangUp(0, "bye") }
     }
 
     private fun where(w: Wire, m: JSONObject) {
@@ -404,16 +404,22 @@ class IrohPeers(
         scope.launch { known().forEach { p -> if (best(p.id) == null) { call(p.id); delay(200) } } }
     }
 
-    /** An address of this phone, and the other's if known, on a link that Android made for the two (Wi-Fi Direct). [mine] is "" once it is gone. */
+    /**
+     * An address of this phone, and the other's if known, on a link that Android made for the two (Wi-Fi Direct). [mine] is "" once it is gone.
+     *
+     * iroh listens on every address, those that come later too, so nothing has to be bound again. Whoever knows the other's address dials
+     * with the port remembered from last time, and calls there to learn it if it is another; the one who does not know is found by that.
+     */
     fun hint(mine: String, other: String?) {
         val ip = mine.takeIf { Addrs.ip(it) != null }.orEmpty()
+        val there = other?.takeIf { ip.isNotEmpty() && it != ip }?.let(Addrs::ip)
         node.also(ip)
+        nearby.straight = there
+        pairing.link = there?.hostAddress.orEmpty()
         if (ip.isEmpty()) return
         moved()
         nearby.call()
-        // The ports stay the same, so the address with a remembered port is a good guess until the call is heard.
-        if (other != null && Addrs.ip(other) != null) known().filter { best(it.id) == null }
-            .forEach { p -> found(p.id, p.addrs.mapNotNull { Addrs.split(it)?.second }.distinct().take(2).map { "$other:$it" }) }
+        if (there != null) known().forEach { p -> found(p.id, p.addrs.mapNotNull { Addrs.split(it)?.second }.distinct().take(2).map { "${there.hostAddress}:$it" }) }
     }
 
     /** This phone is somewhere else now. */
@@ -483,7 +489,7 @@ class IrohPeers(
     }
 
     // ---- pairing
-    override fun invite(ask: (String, (Boolean) -> Unit) -> Unit, done: (Peer?, String) -> Unit) = pairing.invite(ask, done)
+    override fun invite(ask: (String, (Boolean) -> Unit) -> Unit, done: (Peer?, String) -> Unit) = pairing.invite(ask, done).also { if (front) nearby.front(true) }
     override fun join(code: PeerCode, done: (Peer?, String) -> Unit) = pairing.join(code, done)
     override fun cancelPairing() = pairing.cancel()
 

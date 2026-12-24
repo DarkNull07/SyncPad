@@ -62,13 +62,20 @@ class PhoneAir(private val ctx: Context) : Air() {
  * phone it is meant for can make anything of it, and tomorrow it is another. A phone that hears its tag knows the address
  * from the packet, and answers once, only to the caller. A tag proves nothing: it only says where iroh may try.
  *
+ * With somebody it does not know yet, as while pairing, a phone uses the code's secret in place of the unknown id.
+ *
  * Packet: kind(1: call, 2: answer), port of iroh(2), 8 tags of 8 bytes; those not needed are random.
  */
 class Nearby(
-    private val scope: CoroutineScope, private val me: () -> String, private val port: () -> Int, private val peers: () -> List<String>,
-    private val air: Air = Air(), private val at: Int = PORT, private val targets: (() -> List<InetSocketAddress>)? = null,
+    private val scope: CoroutineScope, private val port: () -> Int, private val pairs: () -> List<Pair>,
+    private val air: Air = Air(), private val at: InetSocketAddress = InetSocketAddress(PORT), private val targets: (() -> List<InetSocketAddress>)? = null,
     private val found: (peer: String, addr: String) -> Unit,
 ) {
+    /** Whom to look for: how this phone is called between the two, and how the other. */
+    data class Pair(val me: String, val other: String)
+
+    /** The other end of a link of just two phones, if known: called straight, also where nothing passes that is sent to everybody. */
+    @Volatile var straight: InetAddress? = null
     private var ear: MulticastSocket? = null
     private var calling: Job? = null
     private var began = 0L
@@ -84,7 +91,7 @@ class Nearby(
 
     /** Calls out for a few seconds. */
     @Synchronized fun call() {
-        if (me().isEmpty() || peers().isEmpty()) return
+        if (port() == 0 || pairs().isEmpty()) return
         val now = System.nanoTime() / 1_000_000
         if (calling?.isActive == true && now - began < 2000) return
         calling?.cancel()
@@ -105,39 +112,40 @@ class Nearby(
 
     private fun listen() {
         val s = ear?.takeIf { !it.isClosed } ?: runCatching {
-            MulticastSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(at)) }.also { s ->
+            MulticastSocket(null).apply { reuseAddress = true; bind(at) }.also { s ->
                 ear = s
                 thread(isDaemon = true, name = "syncpad-nearby") { hear(s) }
             }
         }.getOrNull() ?: return
-        if (targets == null) cards().forEach { (n, _) -> runCatching { s.joinGroup(InetSocketAddress(GROUP, at), n) } }       // again on networks that are new
+        if (targets == null) cards().forEach { (n, _) -> runCatching { s.joinGroup(InetSocketAddress(GROUP, at.port), n) } }       // again on networks that are new
     }
 
-    private fun cards(): List<Pair<NetworkInterface, Inet4Address>> = Addrs.mine().mapNotNull { a ->
+    private fun cards(): List<kotlin.Pair<NetworkInterface, Inet4Address>> = Addrs.mine().mapNotNull { a ->
         val ip = InetAddress.getByName(a) as? Inet4Address ?: return@mapNotNull null
         runCatching { NetworkInterface.getByInetAddress(ip) }.getOrNull()?.let { it to ip }
     }
 
     private fun shout() {
-        val packets = peers().take(32).chunked(8).map { l -> packet(CALL, l) }
+        val packets = pairs().take(32).chunked(8).map { l -> packet(CALL, l) }
+        straight?.let { a -> packets.forEach { p -> send(p, InetSocketAddress(a, at.port)) } }
         if (targets != null) { targets.invoke().forEach { to -> packets.forEach { p -> send(p, to) } }; return }
         for ((n, ip) in cards()) {
             val all = n.interfaceAddresses.firstOrNull { it.address == ip }?.broadcast
             packets.forEach { p ->
-                if (all != null) send(p, InetSocketAddress(all, at)) { it.broadcast = true }
-                runCatching { MulticastSocket(InetSocketAddress(ip, 0)).use { s -> air.bind(s, ip); s.networkInterface = n; s.timeToLive = 1; s.send(DatagramPacket(p, p.size, GROUP, at)) } }
+                if (all != null) send(p, InetSocketAddress(all, at.port)) { it.broadcast = true }
+                runCatching { MulticastSocket(InetSocketAddress(ip, 0)).use { s -> air.bind(s, ip); s.networkInterface = n; s.timeToLive = 1; s.send(DatagramPacket(p, p.size, GROUP, at.port)) } }
             }
         }
     }
 
     private fun send(p: ByteArray, to: InetSocketAddress, first: (DatagramSocket) -> Unit = {}) {
-        runCatching { DatagramSocket().use { s -> air.bind(s, to.address); first(s); s.send(DatagramPacket(p, p.size, to)) } }
+        runCatching { DatagramSocket(InetSocketAddress(at.address, 0)).use { s -> air.bind(s, to.address); first(s); s.send(DatagramPacket(p, p.size, to)) } }
     }
 
-    private fun packet(kind: Int, to: List<String>): ByteArray {
+    private fun packet(kind: Int, to: List<Pair>): ByteArray {
         val b = ByteArray(SIZE).also(random::nextBytes)
         ByteBuffer.wrap(b).put(kind.toByte()).putShort(port().toShort())
-        to.forEachIndexed { i, id -> tag(day(), me(), id).copyInto(b, 3 + i * 8) }
+        to.forEachIndexed { i, p -> tag(day(), p.me, p.other).copyInto(b, 3 + i * 8) }
         return b
     }
 
@@ -148,17 +156,17 @@ class Nearby(
             runCatching { s.receive(p) }.onFailure { if (s.isClosed) return; Thread.sleep(200); return@onFailure }.getOrNull() ?: continue
             if (p.length != SIZE || buf[0].toInt() !in CALL..ANSWER) continue
             val from = heard(buf) ?: continue
-            val at = ByteBuffer.wrap(buf, 1, 2).short.toInt() and 0xffff
-            if (at == 0) continue
-            runCatching { found(from, "${p.address.hostAddress}:$at") }
-            if (buf[0].toInt() == CALL && mayAnswer(p.address.hostAddress!!)) send(packet(ANSWER, listOf(from)), InetSocketAddress(p.address, this.at))
+            val port = ByteBuffer.wrap(buf, 1, 2).short.toInt() and 0xffff
+            if (port == 0) continue
+            runCatching { found(from.other, "${p.address.hostAddress}:$port") }
+            if (buf[0].toInt() == CALL && mayAnswer(p.address.hostAddress!!)) send(packet(ANSWER, listOf(from)), InetSocketAddress(p.address, at.port))
         }
     }
 
     /** Whose call to this phone it is, if any. Yesterday's and tomorrow's tags count too: clocks differ. */
-    private fun heard(b: ByteArray): String? {
+    private fun heard(b: ByteArray): Pair? {
         val tags = (0 until 8).map { b.copyOfRange(3 + it * 8, 11 + it * 8) }
-        return peers().take(32).firstOrNull { id -> (-1..1).any { d -> tag(day() + d, id, me()).let { t -> tags.any { it.contentEquals(t) } } } }
+        return pairs().take(32).firstOrNull { p -> (-1..1).any { d -> tag(day() + d, p.other, p.me).let { t -> tags.any { it.contentEquals(t) } } } }
     }
 
     private fun mayAnswer(ip: String): Boolean {

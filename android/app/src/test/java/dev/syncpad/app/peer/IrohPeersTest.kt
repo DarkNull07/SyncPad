@@ -23,7 +23,7 @@ import kotlin.concurrent.thread
 
 /** Phones that talk through real iroh on this computer, without relays or lookups: addresses alone have to do. */
 class IrohPeersTest {
-    class Phone(val name: String, val key: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }, near: Int = freePort(), targets: () -> List<InetSocketAddress> = { emptyList() },
+    class Phone(val name: String, val key: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }, near: InetSocketAddress = InetSocketAddress(freePort()), targets: () -> List<InetSocketAddress> = { emptyList() },
                 air: Air = Air(), codeLife: Long = 120_000, idle: Long = 60_000, local: Boolean = true, val kept: MutableMap<String, String> = ConcurrentHashMap()) {
         val book = ConcurrentHashMap<String, Peer>()
         val ways = CopyOnWriteArrayList<Pair<String, Way>>()
@@ -51,7 +51,7 @@ class IrohPeersTest {
     private fun Phone.says(o: Phone, s: String = "hi") = (net.open(o.me) ?: error("$name does not reach ${o.name}")).run { echoes(s); close() }
 
     @Before fun network() = assumeTrue("needs some network", Addrs.mine().isNotEmpty())
-    @After fun down() = phones.forEach { it.down() }
+    @After fun down() { phones.forEach { it.down() }; Addrs.loop = false }
 
     private class Result { val q = LinkedBlockingQueue<Pair<Peer?, String>>(); val done = { p: Peer?, w: String -> q.put(p to w) }; fun get(s: Long = 30) = q.poll(s, TimeUnit.SECONDS) ?: error("no result") }
 
@@ -239,7 +239,7 @@ class IrohPeersTest {
         a.net.state(front = false, keep = true)
         Thread.sleep(1500)
         assertEquals("the other one is in front", Way.NEARBY, b.net.way(a.me))
-        val l = a.net.open(b.me)!!
+        val l = a.net.open(b.me)!!.also { it.echoes("one") }
         b.net.state(front = false, keep = true)
         Thread.sleep(1500)
         l.echoes("still"); l.close()
@@ -253,27 +253,61 @@ class IrohPeersTest {
         b.says(a)
     }
 
+    /** Two phones that can call each other, as on one Wi-Fi, but remember nothing useful. */
     @Test fun foundNearby() {
-        val pa = freePort(); val pb = freePort()
-        val a = phone("Ada", Phone("Ada", near = pa, targets = { listOf(InetSocketAddress("127.0.0.1", pb)) }))
-        val b = phone("Ben", Phone("Ben", near = pb, targets = { listOf(InetSocketAddress("127.0.0.1", pa)) }))
-        a.knows(b, emptyList()); b.knows(a, emptyList())
-        // On loopback the caller's address is loopback, which is not taken from others; so only that it is heard is tested here.
-        val heard = LinkedBlockingQueue<String>()
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
-        val p1 = freePort(); val p2 = freePort()
-        val na = Nearby(scope, { a.me }, { 1111 }, { listOf(b.me) }, at = p1, targets = { listOf(InetSocketAddress(Addrs.mine().first(), p2)) }) { p, at -> heard += "a $p $at" }
-        val nb = Nearby(scope, { b.me }, { 2222 }, { listOf("cd".repeat(32), a.me) }, at = p2, targets = { emptyList() }) { p, at -> heard += "b $p $at" }
-        nb.front(true); na.call()
-        val h = heard.poll(5, TimeUnit.SECONDS)!!
-        assertTrue(h, h.startsWith("b ${a.me} ") && h.endsWith(":1111"))
-        nb.front(false); na.stop()
-        // What is heard leads to a connection, although nothing was remembered.
-        assertNull(a.net.open(b.me, 800))
-        a.net.hint(Addrs.mine().first(), null)
-        b.knows(a, listOf("10.255.255.1:${a.node.port}"))
-        b.net.hint(Addrs.mine().first(), Addrs.mine().first())
-        await("found") { a.net.way(b.me) == Way.NEARBY }
+        val here = Addrs.mine().first(); val pa = freePort(); val pb = freePort()
+        val a = phone("Ada", Phone("Ada", near = InetSocketAddress(pa), targets = { listOf(InetSocketAddress(here, pb)) }))
+        val b = phone("Ben", Phone("Ben", near = InetSocketAddress(pb), targets = { listOf(InetSocketAddress(here, pa)) }))
+        val c = phone("Cleo", Phone("Cleo", targets = { listOf(InetSocketAddress(here, pa)) }))
+        a.knows(b, emptyList()); b.knows(a, listOf("10.255.255.1:9")); c.knows(a, emptyList())
+        b.net.state(front = true, keep = false)
+        a.says(b)
+        assertEquals(Way.NEARBY, b.net.way(a.me))
+        assertNull("not known there, so not answered", c.net.open(a.me, 3000))
+    }
+
+    /** A Wi-Fi Direct link: addresses that came after the endpoint and that iroh knows nothing of. The owner is not told the other's. */
+    private fun linked(): Pair<Phone, Phone> {
+        Addrs.loop = true
+        val port = freePort()
+        return phone("Owner", Phone("Owner", near = InetSocketAddress(OWNER, port))) to phone("Client", Phone("Client", near = InetSocketAddress(CLIENT, port)))
+    }
+
+    @Test fun linkThatCameLater() {
+        val (o, c) = linked()
+        o.knows(c, listOf("10.255.255.1:${c.node.port}")); c.knows(o, listOf("10.255.255.2:${o.node.port}"))
+        assertNull(c.net.open(o.me, 1000))
+        o.net.hint(OWNER, null); c.net.hint(CLIENT, OWNER)
+        await("connected", 5000) { o.net.way(c.me) == Way.NEARBY && c.net.way(o.me) == Way.NEARBY }
+        o.says(c); c.says(o)
+        assertTrue("$OWNER:${o.node.port}" in o.node.locals())
+        o.net.hint("", null)
+        assertFalse("$OWNER:${o.node.port}" in o.node.locals())
+    }
+
+    @Test fun linkWithAnotherPort() {
+        val (o, c) = linked()
+        o.knows(c, emptyList()); c.knows(o, listOf("10.255.255.2:9"))
+        o.net.state(front = true, keep = false); c.net.state(front = true, keep = false)
+        o.net.hint(OWNER, null); c.net.hint(CLIENT, OWNER)
+        await("connected", 8000) { o.net.way(c.me) == Way.NEARBY && c.net.way(o.me) == Way.NEARBY }
+    }
+
+    /** The code is older than the link, and either end may be the one that shows it. */
+    @Test fun pairingOverALink() {
+        for (ownerShows in listOf(true, false)) for (linkFirst in listOf(true, false)) {
+            val (o, c) = linked()
+            o.net.state(front = true, keep = false); c.net.state(front = true, keep = false)
+            val (a, b) = if (ownerShows) o to c else c to o
+            val ra = Result(); val rb = Result()
+            val code = scan(a.net.invite({ _, answer -> answer(true) }, ra.done)!!).copy(addrs = listOf("10.255.255.1:9"))
+            fun link() { o.net.hint(OWNER, null); c.net.hint(CLIENT, OWNER) }
+            if (linkFirst) link()
+            b.net.join(code, rb.done)
+            if (!linkFirst) { Thread.sleep(1500); link() }
+            assertEquals("owner shows $ownerShows, link first $linkFirst", "" to "", rb.get().second to ra.get().second)
+            await("connected") { o.net.way(c.me) == Way.NEARBY }
+        }
     }
 
     @Test fun tagsSayNothing() {
@@ -323,11 +357,13 @@ class IrohPeersTest {
         await("threads: $before, now ${mine()}") { mine() <= before }
     }
 
+    private fun lone(a: Phone): Process = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").path, "-cp", System.getProperty("java.class.path"),
+        "dev.syncpad.app.peer.LonePhone", a.me, a.node.locals().joinToString(",")).redirectError(File.createTempFile("syncpad", ".txt").apply { deleteOnExit() }).start()
+
     /** Killed without a word, as when Android ends the app or the phone leaves the Wi-Fi. */
     @Test fun vanishes() {
         val a = phone("Ada")
-        val child = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").path, "-cp", System.getProperty("java.class.path"), "dev.syncpad.app.peer.LonePhone", a.me, a.node.locals().joinToString(","))
-            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val child = lone(a)
         try {
             val (id, addrs) = child.inputStream.bufferedReader().readLine().split(' ')
             a.book[id] = Peer(id, "Lone", addrs = addrs.split(','))
@@ -347,8 +383,7 @@ class IrohPeersTest {
     /** The same, but nobody asks. */
     @Test fun vanishesUnasked() {
         val a = phone("Ada")
-        val child = ProcessBuilder(File(System.getProperty("java.home"), "bin/java").path, "-cp", System.getProperty("java.class.path"), "dev.syncpad.app.peer.LonePhone", a.me, a.node.locals().joinToString(","))
-            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val child = lone(a)
         try {
             val (id, addrs) = child.inputStream.bufferedReader().readLine().split(' ')
             a.book[id] = Peer(id, "Lone", addrs = addrs.split(','))
@@ -376,6 +411,10 @@ class IrohPeersTest {
         a.says(b)
     }
 }
+
+// Windows answers from 127.0.0.1 whichever loopback address was called, so only that one can be dialled.
+private const val OWNER = "127.0.0.1"
+private const val CLIENT = "127.0.0.6"
 
 /** A phone in a process of its own, so that it can be killed. */
 object LonePhone {
