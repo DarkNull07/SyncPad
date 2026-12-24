@@ -381,6 +381,16 @@ class IrohPeersTest {
         } finally { child.destroyForcibly() }
     }
 
+    /** A second greeting right after the first is not lost: what is known now may not have been known then. */
+    @Test fun greetsAgainAfterThePause() {
+        val (a, b) = phone("Ada") to phone("Ben")          // both have just greeted, and knew nobody
+        Thread.sleep(300)
+        a.knows(b); b.knows(a)
+        a.net.greet(); a.net.greet()
+        await("connected", 8000) { a.net.way(b.me) == Way.NEARBY }
+        a.says(b)
+    }
+
     /** The same, but nobody asks. */
     @Test fun vanishesUnasked() {
         val a = phone("Ada")

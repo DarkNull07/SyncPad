@@ -101,7 +101,8 @@ class IrohPeers(
     @Volatile private var keep = true
     private var resting: Job? = null
     @Volatile private var told = ""
-    @Volatile private var greeted = 0L
+    private var greeted: Long? = null                                  // under lock
+    private var waiting = false                                        // under lock
 
     override val me get() = node.id
     override var onLine: (String, Line) -> Unit = { _, l -> l.close() }
@@ -398,10 +399,19 @@ class IrohPeers(
         if (best(peer) == null) call(peer)
     }
 
+    /** Not more often than every 3 s. One that comes too soon is not lost but waits: the network may be there only now. */
     override fun greet() {
+        if (me.isEmpty()) return
         val now = System.nanoTime() / 1_000_000
-        if (now - greeted < 3000 || me.isEmpty()) return
-        greeted = now
+        val wait = synchronized(lock) {
+            val left = greeted?.let { it + PAUSE - now } ?: 0
+            if (left <= 0) greeted = now else if (waiting) return else waiting = true
+            left
+        }
+        if (wait > 0) {
+            scope.launch { delay(wait); synchronized(lock) { waiting = false }; if (front || keep) greet() }
+            return
+        }
         nearby.call()
         scope.launch { known().forEach { p -> if (best(p.id) == null) { call(p.id); delay(200) } } }
     }
@@ -509,6 +519,7 @@ class IrohPeers(
         const val ALPN = "syncpad-phone/1"
         private const val STREAMS = 33            // one for the messages
         private const val HELLO = 8000L
+        private const val PAUSE = 3000L
         private const val DIAL = 15_000L
     }
 }
