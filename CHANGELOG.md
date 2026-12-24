@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0, 24 December 2026
+
+- Send with a code: files or whole folders of any size to anybody who has SyncPad, without pairing, an account or an upload. Choose the files and give the other person the code, the QR code or the link
+- The other person sees what it is and who sends it first; nothing is saved before they press Download
+- A code is for one person or for anyone, and works for an hour, a day or until you stop it
+- A transfer with a code goes on where it stopped after a dropout or a restart, and every file is checked when it arrives
+- On the laptop it is on the Files page; on the phone under More, Send with a code, and in the share menu
+- Updating the laptop shows how far the download is and how fast, and can be cancelled. If the connection breaks, stalls or crawls, it goes on where it stopped, also after a restart of SyncPad
+- Fixed: after some errors the laptop's update could stay on Downloading until SyncPad was restarted
+- The Phone screen page on the laptop looks new: a real-looking phone beside the words, with the time and five wallpapers that change every 15 seconds. While you share, the phone moves to the middle as before
+- The website has a new look, the same as the apps, and nearly everything on it can be tried
+- Good to know: both sides need this version, and SyncPad has to stay open on both until it is done. Send with a code is new and not yet tested between two real devices on different networks. Where no direct connection is possible it goes through a free relay at about 0.4 Mbit a second, too slow for big files
+
 ## 0.12.0, 24 December 2026
 
 - The phone app has a new look, the same as the window on the laptop: light, dark, or as Android has it
