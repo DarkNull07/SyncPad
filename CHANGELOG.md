@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0, 25 December 2026
+
+- The phone stays connected to your laptop after you close SyncPad, so files and copied text still arrive. A quiet notification shows it, and Stop there ends it until you open SyncPad again
+- It finds the laptop by itself after the phone or the laptop restarts, and when the laptop wakes up
+- A notification says when a file was saved on the phone, or when text was sent to it on purpose, while SyncPad is closed
+- Made to spare the battery: on the same Wi-Fi the phone sleeps until the laptop has something for it. Away from home it lets go two minutes after the screen turns off, and looks again when the screen turns on and about every 15 minutes
+- On from the start. The switch is on the phone under More, Connection: Stay connected when closed
+- To browse the phone's files or start showing its screen, SyncPad still has to be open there
+- The website has its dot grid, its own pointer, the floating bar and the movement back
+- Good to know: the phone and the laptop both need this version. It is new and not yet tested on many phones, and how much battery it takes has not been measured. Some phones close apps to save power; if yours keeps disconnecting, tap Allow it in the background under the switch
+
 ## 0.13.0, 24 December 2026
 
 - Send with a code: files or whole folders of any size to anybody who has SyncPad, without pairing, an account or an upload. Choose the files and give the other person the code, the QR code or the link
