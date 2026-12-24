@@ -218,7 +218,7 @@ const Pal = {
     A('View and control a laptop', 'view', 'remote desktop anydesk teamviewer rdp screen mirror', () => { go('laptops'); if (!S.link.peers.length) Pair.open('view'); });
     A('Connect laptops with a cable', 'cable', 'usb usbc usb4 thunderbolt ethernet lan wire fast', () => { go('laptops'); Cable.open(); });
     A('Test internet speed', 'speed', 'wifi ping bandwidth network slow lag', () => { go('settings'); api('speed_test'); });
-    A(upd.state === 'ready' ? `Restart and update to ${upd.latest}` : upd.state === 'available' ? `Get SyncPad ${upd.latest}` : 'Check for updates', 'refresh', 'update upgrade new version check updates', () => api('version_click'),
+    A(upd.state === 'ready' ? `Restart and update to ${upd.latest}` : upd.state === 'available' ? `Get SyncPad ${upd.latest}` : upd.state === 'downloading' ? `Cancel the download of ${upd.latest}` : upd.state === 'failed' || upd.state === 'stopped' ? `Download SyncPad ${upd.latest}` : 'Check for updates', 'refresh', 'update upgrade new version check updates download cancel', () => api('version_click', upd.state),
       { top: upd.state === 'ready' ? 5 : null });
     const T = (label, icon, words, v) => add('Appearance', label, icon, `${words} mode theme color appearance`, () => Theme.set(v, null), { hint: Theme.pref === v ? 'In use' : '' });
     T('Switch to dark theme', 'moon', 'night black', 'dark'); T('Switch to light theme', 'sun', 'day white bright', 'light'); T('Follow Windows theme', 'screen', 'system auto automatic', 'system');
@@ -775,7 +775,10 @@ const R = {
   transfers() { Desk.transfers(); MirrorPage.files(S.transfers); },
   update() {
     const u = S.update; if (!$('#ver-line')) return;
-    $('#ver-name').textContent = `SyncPad ${S.version}`; $('#ver-line').textContent = u.text || ''; $('#set-sub').textContent = `SyncPad ${S.version} · ${u.text || ''}`;
+    $('#ver-name').textContent = `SyncPad ${S.version}`; $('#ver-line').textContent = u.text || '';
+    const down = u.state === 'downloading', bar = $('#ver-bar'); bar.hidden = !down;
+    if (down) { const p = Math.round((u.share || 0) * 100); bar.firstElementChild.style.width = p + '%'; bar.setAttribute('aria-valuenow', p); }
+    $('#set-sub').textContent = `SyncPad ${S.version} · ${down ? `Downloading ${u.latest}` : u.text || ''}`;
     const b = $('#ver-btn'); b.textContent = u.button || 'Check now'; b.disabled = !!u.busy; b.classList.toggle('primary', u.state === 'ready' || u.state === 'available');
     R.event();
   },
@@ -894,7 +897,7 @@ function wire() {
   $$('[data-set]').forEach(i => i.addEventListener('change', async () => {
     const key = i.dataset.set, val = key === 'ui' ? (i.checked ? 'web' : 'classic') : i.checked;
     const s = await api('set_setting', key, val); if (s) { S.settings = s; R.settings(); } }));
-  $('#ver-btn').addEventListener('click', () => api('version_click'));
+  $('#ver-btn').addEventListener('click', () => api('version_click', S.update.state || ''));
   $('#speed-btn').addEventListener('click', () => api('speed_test'));
 
   // window controls

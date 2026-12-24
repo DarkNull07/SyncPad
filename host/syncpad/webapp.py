@@ -372,8 +372,8 @@ class Api(PhonesApi, cliphist.PageApi, hub.PageApi):
     def speed_test(self):
         self._app.speed_test()
 
-    def version_click(self):
-        self._app.version_click()
+    def version_click(self, state=""):
+        self._app.version_click(str(state))
 
     def update_now(self):
         self._app.update_now()
@@ -569,7 +569,8 @@ class WebApp:
         threading.Thread(target=self._helper_check, daemon=True).start()
         if autostart_enabled():
             set_autostart(True)
-        self.updater = Updater(__version__, lambda: self.q.put("refresh"), lambda: self.config.settings.get("updates", True)).start()
+        self.updater = Updater(__version__, lambda: self.q.put("refresh"), lambda: self.config.settings.get("updates", True),
+                               lambda: self.q.put("update")).start()
         self.overlay = OverlayThread()
         # Laptop-to-laptop link: the server provides the backend (linkui.LinkBackend); until then nobody is found.
         self.link = getattr(server, "link_backend", None) or NullBackend()
@@ -1010,8 +1011,7 @@ class WebApp:
     def update_state(self):
         u = self.updater
         return {"state": u.state, "latest": u.latest, "text": u.describe(), "current": __version__,
-                "button": {"ready": "Update now", "available": "Get it", "checking": "Checking", "downloading": "Downloading"}.get(u.state, "Check now"),
-                "busy": u.state in ("checking", "downloading"), "helper_old": self.helper_old}
+                "button": u.button(), "busy": u.state == "checking", "share": u.share(), "helper_old": self.helper_old}
 
     def link_state(self):
         s = self.config.settings
@@ -1060,6 +1060,8 @@ class WebApp:
                 if m == "refresh":
                     self.dirty |= {"status", "devices", "update", "settings"}
                     self.mirror.refresh()
+                elif m == "update":
+                    self.dirty.add("update")
                 elif m == "speed":
                     self.emit("speed", self.speed_state)
                 elif m == "show":
@@ -1415,9 +1417,12 @@ class WebApp:
         elif u.state == "available":
             os.startfile(SITE + "/#download")
 
-    def version_click(self):
+    def version_click(self, state=""):
+        """[state]: what the window showed when it was clicked, so that only a click on Cancel cancels."""
         u = self.updater
-        if u.state == "ready":
+        if state == "downloading":
+            u.cancel()
+        elif u.state == "ready":
             self.update_now()
         elif u.state == "available":
             os.startfile(SITE + "/#download")
