@@ -36,7 +36,7 @@ fun ShortcutEditor(hub: Hub, value: String, change: (String) -> Unit) {
     LaunchedEffect(hub.recorded) { hub.recorded?.let { add(it.map(Keys::name)); hub.recorded = null } }
     DisposableEffect(Unit) { onDispose { if (hub.recording) hub.record(false) } }
 
-    Column(Modifier.fillMaxWidth().clip(R18).background(S1).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().card(R18).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (steps.isEmpty()) Body(if (hub.recording) "Press the shortcut on your laptop's keyboard." else "No keys yet. Press them on your laptop, or pick them below.")
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             steps.forEachIndexed { i, step ->
@@ -49,7 +49,7 @@ fun ShortcutEditor(hub: Hub, value: String, change: (String) -> Unit) {
             }
         }
         if (steps.size > 1) Body("Runs in this order.")
-        if (hub.recording && steps.isNotEmpty()) Body("Press the next keys on your laptop's keyboard.", Accent)
+        if (hub.recording && steps.isNotEmpty()) Body("Press the next keys on your laptop's keyboard.", Mark)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Action(if (hub.recording) "Cancel" else "Press on laptop", Modifier.weight(1.3f).widthIn(min = 190.dp), enabled = net, icon = if (hub.recording) Icons.Rounded.Close else Icons.Rounded.Laptop) { hub.record(!hub.recording) }
             Action(if (picking) "Hide keys" else "Pick keys", Modifier.weight(1f).widthIn(min = 150.dp), icon = Icons.Rounded.KeyboardAlt) { picking = !picking }

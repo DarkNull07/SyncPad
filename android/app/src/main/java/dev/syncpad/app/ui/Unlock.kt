@@ -53,25 +53,25 @@ fun Unlocker(shell: Shell, content: @Composable (start: () -> Unit) -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton({
+                Yes("Save and unlock", enabled = secret.isNotEmpty()) {
                     val s = secret
                     asking = false
                     shell.confirm("Save the PIN for ${hub.laptopName}") {
                         if (runCatching { hub.vault.save(host, s) }.isFailure) hub.notice = "Set a screen lock on this phone first"
                         else hub.unlock(s)
                     }
-                }, enabled = secret.isNotEmpty()) { Text("Save and unlock") }
+                }
             },
-            dismissButton = { TextButton({ asking = false }) { Text("Cancel", color = Dim) } })
+            dismissButton = { No("Cancel") { asking = false } })
     }
 }
 
 /** Shown over the pad while the laptop is locked. */
 @Composable
 fun LockedBar(shell: Shell) = Unlocker(shell) { start ->
-    Row(Modifier.fillMaxWidth().clip(R18).background(S1).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+    Row(Modifier.fillMaxWidth().card(R18).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(Icons.Rounded.Lock, null, tint = Accent, modifier = Modifier.size(20.dp))
+        Icon(Icons.Rounded.Lock, null, tint = Mark, modifier = Modifier.size(20.dp))
         Text("Laptop is locked", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         Action("Unlock", Modifier.width(120.dp), primary = true, icon = Icons.Rounded.LockOpen, onTap = start)
     }

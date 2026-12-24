@@ -143,6 +143,19 @@ class Hub(private val ctx: Context) : Sink {
         }
 
     // ---- preferences
+    private val themeState = mutableStateOf(prefs.getInt("theme", 0))
+    /** 0 as Android has it, 1 light, 2 dark. */
+    var theme: Int
+        get() = themeState.value
+        set(v) { themeState.value = v; prefs.edit().putInt("theme", v).apply(); nightForAndroid() }
+
+    /** So that Android's own opening screen has the right colour too. */
+    private fun nightForAndroid() {
+        if (Build.VERSION.SDK_INT >= 31) runCatching {
+            (ctx.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager).setApplicationNightMode(
+                when (theme) { 1 -> android.app.UiModeManager.MODE_NIGHT_NO; 2 -> android.app.UiModeManager.MODE_NIGHT_YES; else -> android.app.UiModeManager.MODE_NIGHT_AUTO })
+        }
+    }
     var speed: Float by pref("speed", 1f)
     var accel: Float by pref("accel", 1f)
     var scrollSpeed: Float by pref("scroll", 1f)
@@ -305,8 +318,8 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     // ---- battery and delay, for the laptop's overview
-    private var battery = -1
-    private var charging = false
+    var battery by mutableStateOf(-1); private set
+    var charging by mutableStateOf(false); private set
     private var toldHealth = ""
     private var toldRtt = -1
     private var toldAt = 0L

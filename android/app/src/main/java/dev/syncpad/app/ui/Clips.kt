@@ -48,7 +48,7 @@ fun ClipsPage(shell: Shell) {
     val stage = clips.stage
     var words by remember { mutableStateOf("") }
     LaunchedEffect(words) { delay(250); clips.find(words) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+    Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
         if (stage == Stage.READY || stage == Stage.LOADING) Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) { Search(words) { words = it } }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (stage) {
@@ -56,7 +56,7 @@ fun ClipsPage(shell: Shell) {
                 Stage.OLD -> Told(Icons.Rounded.SystemUpdate, "Update SyncPad on the laptop", "Its version is older and has no clipboard history yet. Open SyncPad there, then Settings, then Check now.")
                 Stage.OFF -> Told(Icons.Rounded.HistoryToggleOff, "History is off on the laptop", "To use it, open Clipboard history in the SyncPad window on the laptop and press Turn on.")
                 Stage.SILENT -> Told(Icons.Rounded.HourglassEmpty, "The laptop did not answer", null, "Try again") { clips.refresh() }
-                Stage.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "Loading" }, color = Accent, strokeWidth = 3.dp) }
+                Stage.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "Loading" }, color = Mark, strokeWidth = 3.dp) }
                 Stage.READY -> when {
                     clips.clips.isNotEmpty() -> Clips(clips, shell)
                     words.isNotBlank() -> Told(Icons.Rounded.SearchOff, "Nothing found", "Try fewer or other words.")
@@ -76,7 +76,7 @@ private fun RowScope.Search(value: String, set: (String) -> Unit) {
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text("Search", color = Dim, fontSize = 16.sp)
             BasicTextField(value, { set(it.take(100)) }, Modifier.fillMaxWidth().semantics { contentDescription = "Search the clipboard history" }, textStyle = TextStyle(color = Ink, fontSize = 16.sp),
-                cursorBrush = SolidColor(Accent), singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+                cursorBrush = SolidColor(Mark), singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
         }
         if (value.isNotEmpty()) Box(Modifier.size(44.dp).tap(R12, color = androidx.compose.ui.graphics.Color.Transparent) { set("") }, contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Clear the search", tint = Dim, modifier = Modifier.size(20.dp)) }
     }
@@ -110,8 +110,8 @@ private fun ClipRow(c: Clip, now: Long, thumb: androidx.compose.ui.graphics.Imag
             Text(listOfNotNull(if (c.type == "this") "Laptop" else c.from, ago(now - c.at, c.at), if (c.kind == "picture") "${c.width} × ${c.height}" else if (c.length > 240) "%,d characters".format(java.util.Locale.US, c.length) else null).joinToString(" · "),
                 color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp)
-        else if (c.pinned) Icon(Icons.Rounded.PushPin, "Pinned", tint = Accent, modifier = Modifier.size(18.dp))
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Mark, strokeWidth = 2.dp)
+        else if (c.pinned) Icon(Icons.Rounded.PushPin, "Pinned", tint = Mark, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -127,7 +127,7 @@ internal fun ago(s: Long, at: Long): String = when {
 private fun Told(icon: ImageVector, title: String, text: String?, action: String? = null, onTap: () -> Unit = {}) = Column(
     Modifier.fillMaxSize().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
 ) {
-    Box(Modifier.size(72.dp).clip(R24).background(S1), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Accent, modifier = Modifier.size(32.dp)) }
+    Box(Modifier.size(72.dp).clip(R24).background(S1), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Mark, modifier = Modifier.size(32.dp)) }
     Gap(18)
     Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     if (text != null) { Gap(8); Text(text, color = Dim, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center) }

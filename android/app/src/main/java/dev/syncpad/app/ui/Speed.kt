@@ -22,7 +22,7 @@ import kotlin.math.max
 
 /** The dial reads like fast.com's number: big, live, and settling on the result. */
 @Composable
-fun SpeedPage(hub: Hub) = Page {
+fun SpeedPage(hub: Hub) = Page("Internet speed") {
     val s = hub.netSpeed
     val running = hub.testing
     val shown = when (s.phase) { "download", "upload" -> s.live; "done" -> s.down ?: 0.0; else -> 0.0 }

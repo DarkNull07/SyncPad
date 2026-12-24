@@ -90,16 +90,16 @@ fun BoxScope.PairSheet(shell: Shell) {
     if (step != null) last = step
     if (step != null) BackHandler { pairing.close() }
     AnimatedVisibility(step != null, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
-        Box(Modifier.fillMaxSize().background(Bg.copy(alpha = .8f)).clickable(remember { MutableInteractionSource() }, null) { pairing.close() }.clearAndSetSemantics {})
+        Box(Modifier.fillMaxSize().background(Scrim).clickable(remember { MutableInteractionSource() }, null) { pairing.close() }.clearAndSetSemantics {})
     }
-    AnimatedVisibility(step != null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(190)) { it }, exit = slideOutVertically(tween(130)) { it }) {
+    AnimatedVisibility(step != null, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(320, easing = Ease)) { it }, exit = slideOutVertically(tween(130)) { it }) {
         BoxWithConstraints(contentAlignment = Alignment.BottomCenter) {
             val wide = maxWidth > maxHeight && maxHeight < 520.dp
             val tall = maxHeight
-            Box(Modifier.widthIn(max = if (wide) 760.dp else 520.dp).fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(S1)
+            Box(Modifier.widthIn(max = if (wide) 760.dp else 520.dp).fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Menu)
                 .clickable(remember { MutableInteractionSource() }, null) {}.semantics { paneTitle = "Pair a phone" }) {
                 AnimatedContent(last, contentKey = { it?.let { s -> s::class } }, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(80)) }, label = "pair") { s ->
-                    Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 20.dp)) {
+                    Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 20.dp)) {
                         when (s) {
                             is Step.Showing -> Code(shell.hub.phoneName, s, wide, (tall - 330.dp).coerceIn(190.dp, 290.dp),
                                 // Without any network the two could not hear each other: the direct link comes first, then the code.
@@ -119,7 +119,7 @@ fun BoxScope.PairSheet(shell: Shell) {
                         }
                     }
                 }
-                if (last !is Step.Done) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(48.dp).tap(CircleShape) { pairing.close() }, contentAlignment = Alignment.Center) {
+                if (last !is Step.Done) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(48.dp).tap(CircleShape, color = Menu) { pairing.close() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Close, "Close", tint = Dim, modifier = Modifier.size(22.dp))
                 }
             }
@@ -128,7 +128,7 @@ fun BoxScope.PairSheet(shell: Shell) {
 }
 
 @Composable
-private fun Title(text: String) = Text(text, color = Ink, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp, textAlign = TextAlign.Center,
+private fun Title(text: String) = Text(text, color = Ink, fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.7).sp, textAlign = TextAlign.Center,
     modifier = Modifier.padding(horizontal = 32.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite })
 
 @Composable

@@ -73,7 +73,7 @@ fun PhonesPage(shell: Shell) {
     val others = p.others.orEmpty()
     val shared = p.pending
     // A page of its own while something waits for a phone: it starts at the top, wherever the other one was.
-    key(shared != null) { Page {
+    key(shared != null) { Page(if (shared == null) "Phones" else null) {
         if (shared != null) SendTo(hub, shared, others)
         val to = phones.current
         if (to == null) { if (shared == null || others.isEmpty()) First(shell) }
@@ -106,7 +106,7 @@ private val noteRight = if (android.os.Build.VERSION.SDK_INT >= 33) listOf(andro
 
 /** Nothing paired yet: two choices, one for each phone. */
 @Composable
-private fun First(shell: Shell) = Column(Modifier.fillMaxWidth().clip(R24).background(S1).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun First(shell: Shell) = Column(Modifier.fillMaxWidth().card().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     val scale = LocalDensity.current.fontScale
     // Without height to spare, sideways or with large text, the two choices matter more than the drawing.
     if (LocalConfiguration.current.screenHeightDp / scale >= 480) { Gap(14); TwoPhones(false); Gap(20) }
@@ -127,7 +127,7 @@ private fun First(shell: Shell) = Column(Modifier.fillMaxWidth().clip(R24).backg
 private fun Choice(label: String, icon: ImageVector, main: Boolean, flat: Boolean, modifier: Modifier, onTap: () -> Unit) {
     val box = modifier.tap(R18, color = if (main) Accent else S2, onTap = onTap).padding(18.dp)
     @Composable fun inside() {
-        Icon(icon, null, tint = if (main) OnAccent else Accent, modifier = Modifier.size(34.dp))
+        Icon(icon, null, tint = if (main) OnAccent else Ink, modifier = Modifier.size(34.dp))
         Gap(18)
         Text(label, color = if (main) OnAccent else Ink, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
     }
@@ -142,7 +142,7 @@ private fun Picker(hub: Hub, now: Peer) = Row(Modifier.fillMaxWidth().horizontal
         Row(Modifier.tap(CircleShape, color = if (on) S3 else S1) { hub.phones.picked = o.id }.heightIn(min = 48.dp).padding(horizontal = 16.dp)
             .semantics(mergeDescendants = true) { selected = on; stateDescription = if (there) "Connected" else "Not there now" },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(if (there) Accent else Dim.copy(alpha = .6f)))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(if (there) Mark else Dim.copy(alpha = .6f)))
             Text(o.name, color = if (on) Ink else Dim, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
         }
     }
@@ -160,8 +160,8 @@ private fun Phone(shell: Shell, o: Peer) {
     Card {
         Row(Modifier.tap(R18) { open = !open }.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).semantics(mergeDescendants = true) { stateDescription = if (open) "Options open" else "Options closed" },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.size(54.dp).clip(R18).background(if (there) Accent.copy(alpha = .16f) else S2), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.PhoneAndroid, null, tint = if (there) Accent else Dim, modifier = Modifier.size(28.dp))
+            Box(Modifier.size(54.dp).clip(R18).background(if (there) Accent else S2), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.PhoneAndroid, null, tint = if (there) OnAccent else Dim, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(o.name, color = Ink, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -182,8 +182,8 @@ private fun Phone(shell: Shell, o: Peer) {
         { phones.choosing = o.id; files.launch("*/*") }, { phones.share.sendClip(o) })
     if (leaving) AlertDialog(onDismissRequest = { leaving = false }, shape = R24, title = { Text("Forget ${o.name}?") },
         text = { Body("The two phones cannot reach each other any more until you pair them again. Files that arrived stay.") },
-        confirmButton = { TextButton({ leaving = false; phones.forget(o.id) }) { Text("Forget", color = Warn) } },
-        dismissButton = { TextButton({ leaving = false }) { Text("Cancel", color = Dim) } })
+        confirmButton = { Yes("Forget", bad = true) { leaving = false; phones.forget(o.id) } },
+        dismissButton = { No("Cancel") { leaving = false } })
 }
 
 /** The name is only this phone's word for the other one. */
@@ -230,11 +230,11 @@ private fun SendTo(hub: Hub, what: P2p.Pending, others: List<Other>) {
     val any = phones.all.isNotEmpty() || others.isNotEmpty()
     Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (any) "Send $words to" else "Pair a phone to send $words", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        TextButton({ hub.p2p.pending = null }) { Text("Cancel", color = Dim) }
+        Small("Cancel") { hub.p2p.pending = null }
     }
     if (!any) return
     @Composable fun line(name: String, note: String, there: Boolean, go: () -> Unit) = RowItem(name, note, Icons.Rounded.PhoneAndroid, if (there) Accent else Dim, { hub.p2p.pending = null; go() },
-        { Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = Accent, modifier = Modifier.size(22.dp)) })
+        { Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = Mark, modifier = Modifier.size(22.dp)) })
     Card {
         phones.all.forEach { o -> val w = phones.way(o.id); line(o.name, wayWords(w, phones.radio.stage == Radio.Stage.ON) + if (w == Way.NONE) ". It gets it when SyncPad is opened there" else "", w != Way.NONE) { phones.send(o, what) } }
         others.forEach { o -> line(o.name, "Through your laptop", o.live) { if (what.text != null) hub.p2p.sendText(o, what.text) else hub.p2p.send(o, what.uris) } }
@@ -285,7 +285,7 @@ private fun RadioRow(shell: Shell, to: Peer?) {
         Radio.Stage.ON -> "The phones are connected directly" to if (to == null) "Now show the code on one and scan it with the other." else "No Wi-Fi needed."
         else -> "That did not work" to "Keep the phones close and try again on both."
     }
-    Column(Modifier.fillMaxWidth().clip(R24).background(S1).padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+    Column(Modifier.fillMaxWidth().card().padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
         RowItem(title, r.why.ifEmpty { note }, if (r.stage == Radio.Stage.FAILED) Icons.Rounded.ErrorOutline else Icons.Rounded.WifiTethering,
             when (r.stage) { Radio.Stage.ON -> Accent; Radio.Stage.FAILED -> Warn; else -> Ink }) 
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -334,7 +334,7 @@ private fun Transfers(hub: Hub) {
     var whole by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { Section("On its way and recent") }
-        if (all.any { it.row.item.over }) TextButton({ p.clear(); s.clear() }) { Text("Clear", color = Dim) }
+        if (all.any { it.row.item.over }) Small("Clear") { p.clear(); s.clear() }
     }
     Card {
         // What still goes on is always shown.
@@ -374,11 +374,11 @@ private fun PhoneRow(hub: Hub, l: Line) {
             Text(words, color = if (bad) Warn else Dim, fontSize = 13.sp, lineHeight = 17.sp, style = Numbers)
         }
         when {
-            asks -> TextButton({ if (l.direct) s.askAgain(i.batch) else p.askAgain(i.batch) }) { Text("Answer", color = Accent) }
+            asks -> Small("Answer", color = Mark) { if (l.direct) s.askAgain(i.batch) else p.askAgain(i.batch) }
             !i.over -> Box(Modifier.size(48.dp).tap(CircleShape) { if (l.direct) s.cancel(r) else p.cancel(r) }, contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Cancel", tint = Dim, modifier = Modifier.size(20.dp)) }
-            bad && r.canResend -> TextButton({ if (l.direct) s.resend(listOf(r)) else p.resend(listOf(r)) }) { Text("Try again", color = Accent) }
+            bad && r.canResend -> Small("Try again", color = Mark) { if (l.direct) s.resend(listOf(r)) else p.resend(listOf(r)) }
             else -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Icon(if (bad) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle, null, tint = if (bad) Dim else Accent, modifier = Modifier.size(22.dp))
+                Icon(if (bad) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle, null, tint = if (bad) Dim else Mark, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -408,8 +408,8 @@ fun PhoneQuestions(hub: Hub) {
     p.wantsClip?.let { o ->
         AlertDialog(onDismissRequest = { p.dropClip() }, shape = R24, title = { Text("Send the clipboard to ${o.name}?") },
             text = { Body("The text you copied last on this phone goes to ${o.name}, through the laptop.") },
-            confirmButton = { TextButton({ p.sendClip(o) }) { Text("Send") } },
-            dismissButton = { TextButton({ p.dropClip() }) { Text("Not now", color = Dim) } })
+            confirmButton = { Yes("Send") { p.sendClip(o) } },
+            dismissButton = { No("Not now") { p.dropClip() } })
     }
 }
 
@@ -430,6 +430,6 @@ internal fun Question(q: P2p.Question, title: String, answer: (Boolean, Boolean)
                 }
             }
         },
-        confirmButton = { TextButton({ answer(true, always) }) { Text("Accept") } },
-        dismissButton = { TextButton({ answer(false, false) }) { Text("Decline", color = Dim) } })
+        confirmButton = { Yes("Accept") { answer(true, always) } },
+        dismissButton = { No("Decline") { answer(false, false) } })
 }

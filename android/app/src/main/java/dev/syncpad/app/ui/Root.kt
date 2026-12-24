@@ -1,5 +1,13 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -109,7 +117,7 @@ private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
+fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(shell.hub.theme) {
     var tab by rememberSaveable { mutableStateOf(start) }
     var sub by rememberSaveable { mutableStateOf(startSub) }
     val hub = shell.hub
@@ -118,6 +126,9 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
     val paired = hub.laptops.isNotEmpty() || hub.hid.phase == HidPhase.CONNECTED || hub.mode == Mode.BT
     val full = sub == "gamepad"
     var choosing by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
+    val bar = remember { BarState() }
+    val target = remember { Target() }
     val ime = WindowInsets.isImeVisible
     // The laptop's screen can have the whole display. Sideways it does from the start: there is no height to spare.
     val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -138,15 +149,16 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
 
     // Before the pages, so a page with its own back handling is asked first.
     if (sub != null) BackHandler { sub = null }
-    Box(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding()) {
+    CompositionLocalProvider(LocalBar provides bar, LocalTarget provides target) { Box(Modifier.fillMaxSize().background(if (bare || full) Hero else Bg)) {
         // While two phones are being paired, TalkBack sees only that.
-        Column(Modifier.fillMaxSize().then(if (hub.phones.pairing.step != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Column(Modifier.fillMaxSize().then(if (full || bare) Modifier.systemBarsPadding() else Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)))
+            .then(if (ime) Modifier.imePadding() else Modifier).then(if (hub.phones.pairing.step != null || finding) Modifier.clearAndSetSemantics {} else Modifier)) {
             if (!full) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
-                Header(hub, sub?.let { Titles[it] }, sub != "p2p", { sub = null }) { choosing = true }
+                Header(hub, sub?.let { Titles[it] }, bar.owner == null || bar.past, sub != "p2p", if (tab == Tab.MORE && sub == null) ({ finding = true }) else null, { sub = null }) { choosing = true }
             }
             // Keyed on what is shown. Fades are short: switching must feel instant.
             AnimatedContent(sub ?: if (!paired && tab != Tab.MORE) "welcome" else tab.name, Modifier.weight(1f).fillMaxWidth(),
-                transitionSpec = { fadeIn(tween(130)) togetherWith fadeOut(tween(70)) }, label = "page") { page ->
+                transitionSpec = { (fadeIn(tween(150)) + slideInVertically(tween(320, easing = Ease)) { it / 60 }) togetherWith fadeOut(tween(70)) }, label = "page") { page ->
                 when (page) {
                     "welcome" -> Welcome(shell, { tab = Tab.MORE; sub = "p2p" }) { tab = Tab.MORE; sub = "connect" }
                     "remote" -> MediaPage(shell)
@@ -163,7 +175,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                     Tab.AIR.name -> AirPage(shell)
                     Tab.SCREEN.name -> ScreenPage(shell, fullScreen, keep, transition.targetState == androidx.compose.animation.EnterExitState.PostExit) { if (sideways) fullWide = it else fullTall = it }
                     Tab.DECK.name -> DeckPage(shell)
-                    else -> MorePage(shell) { sub = it }
+                    else -> MorePage(shell, Ways({ sub = it }, { choosing = true }, { finding = true }))
                 }
             }
             if (!full && !ime) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
@@ -171,39 +183,43 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
             }
         }
         AnimatedVisibility(choosing, enter = fadeIn(tween(120)), exit = fadeOut(tween(100))) {
-            Box(Modifier.fillMaxSize().background(Bg.copy(alpha = .7f)).clickable(remember { MutableInteractionSource() }, null) { choosing = false })
+            Box(Modifier.fillMaxSize().background(Scrim).clickable(remember { MutableInteractionSource() }, null) { choosing = false })
         }
-        AnimatedVisibility(choosing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(170)) { it }, exit = slideOutVertically(tween(120)) { it }) {
+        AnimatedVisibility(choosing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(320, easing = Ease)) { it }, exit = slideOutVertically(tween(120)) { it }) {
             ModeSheet(shell, { choosing = false }) { choosing = false; tab = Tab.MORE; sub = "connect" }
         }
         if (choosing) BackHandler { choosing = false }
         PairSheet(shell)
+        AnimatedVisibility(finding, enter = fadeIn(tween(120)) + slideInVertically(tween(300, easing = Ease)) { it / 30 }, exit = fadeOut(tween(100))) {
+            val all = remember { places(shell, { tab = it; sub = null }, { tab = Tab.MORE; sub = it }) { tab = Tab.MORE; sub = "settings"; target.name = it } }
+            Finder(all) { finding = false }
+        }
         var shown by remember { mutableStateOf("") }
         hub.notice?.let { shown = it }
-        AnimatedVisibility(hub.notice != null, Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp, start = 24.dp, end = 24.dp),
+        AnimatedVisibility(hub.notice != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 92.dp, start = 24.dp, end = 24.dp),
             enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
-            Text(shown, color = Bg, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(R18).background(Ink).padding(horizontal = 18.dp, vertical = 12.dp))
+            Text(shown, color = Bg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(R24).background(Ink).padding(horizontal = 18.dp, vertical = 12.dp))
         }
-    }
+    } }
     LaunchedEffect(hub.p2p.pending) { if (hub.p2p.pending != null) { tab = Tab.MORE; sub = "p2p" } }       // from the share sheet
     LaunchedEffect(hub.phones.wanted) { if (hub.phones.wanted) { tab = Tab.MORE; sub = "p2p"; hub.phones.wanted = false } }
     PhoneQuestions(hub)
     if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,
         title = { Text("Show this screen on ${hub.laptopName}?") },
         text = { Body("The laptop sees everything on this screen until you stop it.") },
-        confirmButton = { TextButton({ hub.mirror.allowStart(true) }) { Text("Start") } },
-        dismissButton = { TextButton({ hub.mirror.allowStart(false) }) { Text("Not now", color = Dim) } })
+        confirmButton = { Yes("Start") { hub.mirror.allowStart(true) } },
+        dismissButton = { No("Not now") { hub.mirror.allowStart(false) } })
     if (hub.mirror.wantsControl) AlertDialog(onDismissRequest = { hub.mirror.allowControl(false) }, shape = R24,
         title = { Text("Let ${hub.laptopName} control this phone?") },
         text = { Body("While the screen is shared, it can tap, type and open anything here, as if it held the phone. You can turn this off under More, Share screen.") },
-        confirmButton = { TextButton({ hub.mirror.allowControl(true) }) { Text("Allow") } },
-        dismissButton = { TextButton({ hub.mirror.allowControl(false) }) { Text("Not now", color = Dim) } })
+        confirmButton = { Yes("Allow") { hub.mirror.allowControl(true) } },
+        dismissButton = { No("Not now") { hub.mirror.allowControl(false) } })
     if (hub.mirror.wantsSound) AlertDialog(onDismissRequest = { hub.mirror.allowSound(false) }, shape = R24,
         title = { Text("Play this phone's sound on ${hub.laptopName}?") },
         text = { Body(SoundWhy) },
-        confirmButton = { TextButton({ hub.mirror.allowSound(true) }) { Text("Allow") } },
-        dismissButton = { TextButton({ hub.mirror.allowSound(false) }) { Text("Not now", color = Dim) } })
+        confirmButton = { Yes("Allow") { hub.mirror.allowSound(true) } },
+        dismissButton = { No("Not now") { hub.mirror.allowSound(false) } })
     hub.pendingPair?.let { l ->
         AlertDialog(onDismissRequest = { hub.pendingPair = null }, shape = R24,
             title = { Text("Pair with ${l.name}?") },
@@ -212,13 +228,17 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
                 Body((if (again != null) "This replaces ${again.name}, which is already paired. " else "") +
                     "Only pair with a laptop that is showing this code right now. What you type and share in SyncPad will be sent to it.", if (again != null) Warn else Dim)
             },
-            confirmButton = { TextButton({ hub.pair(l) }) { Text("Pair") } },
-            dismissButton = { TextButton({ hub.pendingPair = null }) { Text("Cancel", color = Dim) } })
+            confirmButton = { Yes("Pair") { hub.pair(l) } },
+            dismissButton = { No("Cancel") { hub.pendingPair = null } })
     }
 }
 
+/**
+ * Black, like the title bar on the laptop. [title]: the page that is open, shown once its own heading is out of sight
+ * ([small]). [find]: there is a search, as on the laptop.
+ */
 @Composable
-private fun Header(hub: Hub, title: String?, laptop: Boolean, back: () -> Unit, open: () -> Unit) {
+private fun Header(hub: Hub, title: String?, small: Boolean, laptop: Boolean, find: (() -> Unit)?, back: () -> Unit, open: () -> Unit) {
     val s = hub.status
     val name = hub.laptops.firstOrNull { it.hostId == hub.current }?.name ?: "Laptop"
     val (icon, text) = when {
@@ -227,22 +247,45 @@ private fun Header(hub: Hub, title: String?, laptop: Boolean, back: () -> Unit, 
         s.phase == Phase.SEARCHING -> null to when (hub.mode) { Mode.USB -> "Finding USB"; Mode.WIFI -> "Finding Wi-Fi"; else -> "Searching" }
         else -> null to "Offline"
     }
-    Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (title != null) Box(Modifier.size(48.dp).tap(CircleShape, color = Bg, onTap = back), contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Ink, modifier = Modifier.size(24.dp))
-        } else Gap(12)
-        Text(title ?: if (hub.usingBt) hub.hid.name else if (hub.laptops.isEmpty()) "SyncPad" else name, color = Ink, fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        // How the laptop is connected says nothing about phones.
-        if (laptop) Row(Modifier.tap(CircleShape, color = S1, onTap = open).height(40.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {},
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val shaky = s.unsteady && !hub.usingBt
-            if (icon != null) Icon(icon, if (hub.usingBt) "Bluetooth" else if (shaky) "${s.via}, unsteady" else s.via, tint = if (shaky) Warn else Accent, modifier = Modifier.size(17.dp))
-            else Dot(s.phase == Phase.SEARCHING)
-            Text(text, color = if (icon != null) Ink else Dim, fontSize = 14.sp, fontWeight = FontWeight.Medium, style = Numbers)
+    val here = if (hub.usingBt) hub.hid.name else if (hub.laptops.isEmpty()) "SyncPad" else name
+    Column(Modifier.fillMaxWidth().background(Deep).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().height(58.dp).padding(start = if (title != null) 4.dp else 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (title != null) Box(Modifier.size(48.dp).tap(CircleShape, color = Deep, held = Deep3, onTap = back), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(24.dp))
+            } else { Logo(); Gap(12) }
+            AnimatedContent(if (title != null && small) title else here, Modifier.weight(1f), transitionSpec = { (fadeIn(tween(180)) + slideInVertically(tween(300, easing = Ease)) { it / 3 }) togetherWith fadeOut(tween(90)) }, label = "bar") {
+                Text(it, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Gap(10)
+            // How the laptop is connected says nothing about phones.
+            if (laptop) Row(Modifier.tap(Pill, color = Deep2, held = Deep3, onTap = open).height(40.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val shaky = s.unsteady && !hub.usingBt
+                if (icon != null) Icon(icon, if (hub.usingBt) "Bluetooth" else if (shaky) "${s.via}, unsteady" else s.via, tint = if (shaky) Color(0xFFFFB454) else Accent, modifier = Modifier.size(17.dp))
+                else Dot(s.phase == Phase.SEARCHING)
+                Text(text, color = if (icon != null) Color.White else BarInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = Numbers)
+            }
         }
+        if (find != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.weight(1f).tap(R12, color = Deep2, held = Deep3, onTap = find).height(44.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                Icon(Icons.Rounded.Search, null, tint = BarInk, modifier = Modifier.size(20.dp))
+                Text("Search", color = BarInk, fontSize = 15.sp)
+            }
+            val dark = look.dark
+            val turn by animateFloatAsState(if (dark) 0f else 1f, spring(.6f, 300f), label = "theme")
+            Box(Modifier.size(48.dp).tap(CircleShape, color = Deep, held = Deep3) { hub.theme = if (dark) 1 else 2 }, contentAlignment = Alignment.Center) {
+                Icon(if (turn < .5f) Icons.Rounded.DarkMode else Icons.Rounded.LightMode, if (dark) "Switch to the light theme" else "Switch to the dark theme", tint = BarInk,
+                    modifier = Modifier.size(21.dp).graphicsLayer { rotationZ = turn * 90f })
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BarLine))
     }
 }
+
+@Composable
+private fun Logo() { val a = Accent; Canvas(Modifier.size(24.dp, 18.dp)) { val r = size.height / 2; drawCircle(Color.White, r * .78f, Offset(size.width - r * .78f, r)); drawCircle(a, r, Offset(r, r)) } }
+
+internal val Scrim get() = if (look.dark) Color.Black.copy(alpha = .6f) else Color(0xFF0E0F0C).copy(alpha = .42f)
 
 /** Where each way of connecting stands, in a few words. */
 fun modeNote(hub: Hub, m: Mode): String {
@@ -273,59 +316,75 @@ fun pickMode(shell: Shell, m: Mode) {
 @Composable
 private fun ModeSheet(shell: Shell, close: () -> Unit, more: () -> Unit) {
     val hub = shell.hub
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(S1)
-        .clickable(remember { MutableInteractionSource() }, null) {}.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Connect with", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Menu)
+        .clickable(remember { MutableInteractionSource() }, null) {}.navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Grip()
+        Text("Connect with", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp))
         Mode.entries.forEach { m ->
             val on = hub.mode == m
-            Row(Modifier.fillMaxWidth().tap(R18, color = if (on) S3 else S1) { pickMode(shell, m); if (m != Mode.BT || hub.hid.phase == HidPhase.CONNECTED) close() }
+            Row(Modifier.fillMaxWidth().tap(R18, color = if (on) Accent else Menu, held = if (on) Accent.copy(alpha = .8f) else S3) { pickMode(shell, m); if (m != Mode.BT || hub.hid.phase == HidPhase.CONNECTED) close() }
                 .heightIn(min = 66.dp).padding(horizontal = 14.dp, vertical = 8.dp).semantics { selected = on },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Icon(modeIcon(m), null, tint = if (on) Accent else Ink, modifier = Modifier.size(24.dp))
+                Icon(modeIcon(m), null, tint = if (on) OnAccent else Ink, modifier = Modifier.size(24.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m.label, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                    Text(modeNote(hub, m), color = Dim, fontSize = 13.sp, lineHeight = 17.sp)
+                    Text(m.label, color = if (on) OnAccent else Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(modeNote(hub, m), color = if (on) OnAccent.copy(alpha = .75f) else Dim, fontSize = 13.sp, lineHeight = 17.sp)
                 }
-                if (on) Icon(Icons.Rounded.Check, "Selected", tint = Accent, modifier = Modifier.size(22.dp))
+                if (on) Icon(Icons.Rounded.Check, "Selected", tint = OnAccent, modifier = Modifier.size(22.dp))
             }
         }
         Action("Connection settings", Modifier.fillMaxWidth().padding(top = 6.dp), onTap = more)
     }
 }
 
+/** The little bar at the top of a sheet. */
 @Composable
-private fun Dot(searching: Boolean) {
-    if (!searching) { Box(Modifier.size(8.dp).clip(CircleShape).background(Dim)); return }
-    val a by rememberInfiniteTransition(label = "dot").animateFloat(.25f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "dot")
-    Box(Modifier.size(8.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(Warn))
-}
+internal fun ColumnScope.Grip() = Box(Modifier.align(Alignment.CenterHorizontally).size(38.dp, 4.dp).clip(CircleShape).background(S3))
 
 @Composable
-private fun Dock(tab: Tab, pick: (Tab) -> Unit) = BoxWithConstraints(
-    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(64.dp).clip(R24).background(S1).padding(6.dp),
-) {
-    val w = maxWidth / Tab.entries.size
-    val x by animateDpAsState(w * tab.ordinal, spring(.8f, Spring.StiffnessMediumLow), label = "dock")
-    Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().clip(R18).background(S3))
-    Row {
-        Tab.entries.forEach { t ->
-            val on = t == tab
-            Column(
-                Modifier.weight(1f).fillMaxHeight().clip(R18)
-                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { pick(t) }.semantics { selected = on },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(t.icon, null, tint = if (on) Accent else Dim, modifier = Modifier.size(22.dp))
-                Text(t.label, color = if (on) Ink else Dim, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium)
+private fun Dot(searching: Boolean) {
+    if (!searching) { Box(Modifier.size(8.dp).clip(CircleShape).background(BarInk)); return }
+    val a by rememberInfiniteTransition(label = "dot").animateFloat(.25f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "dot")
+    Box(Modifier.size(8.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(Color(0xFFFFB454)))
+}
+
+/** The bar of the laptop's window, at the thumb's end: black, with a lime pill that springs to the page in use. */
+@Composable
+private fun Dock(tab: Tab, pick: (Tab) -> Unit) = Column(Modifier.fillMaxWidth().background(Deep).navigationBarsPadding()) {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(BarLine))
+    // Sideways there is little height: the word goes beside its icon.
+    val low = LocalConfiguration.current.screenHeightDp < 480
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (low) 4.dp else 7.dp).height(if (low) 44.dp else 56.dp)) {
+        val w = maxWidth / Tab.entries.size
+        val x by animateDpAsState(w * tab.ordinal, spring(.72f, 420f), label = "dock")
+        val fill = Accent
+        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().padding(horizontal = 3.dp).clip(Pill).background(fill))
+        Row {
+            Tab.entries.forEach { t ->
+                val on = t == tab
+                val src = remember { MutableInteractionSource() }
+                val held by src.collectIsPressedAsState()
+                val scale by animateFloatAsState(if (held) .92f else 1f, spring(.6f, 900f), label = "tab")
+                val ink by animateColorAsState(if (on) OnAccent else BarInk, tween(160), label = "ink")
+                val inside = Modifier.weight(1f).fillMaxHeight().clickable(src, null, role = Role.Tab) { pick(t) }.semantics { selected = on }.graphicsLayer { scaleX = scale; scaleY = scale }
+                @Composable fun both() {
+                    Icon(t.icon, null, tint = ink, modifier = Modifier.size(22.dp))
+                    Text(t.label, color = ink, fontSize = if (low) 13.sp else 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                if (low) Row(inside, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) { both() }
+                else Column(inside, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) { both() }
             }
         }
     }
 }
 
 @Composable
-private fun Welcome(shell: Shell, phones: () -> Unit, bluetooth: () -> Unit) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { if (maxHeight > 210.dp) Illustration() }
-    Text("Your phone,\nin control.", color = Ink, fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
+private fun Welcome(shell: Shell, phones: () -> Unit, bluetooth: () -> Unit) = Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
+        if (maxHeight > 210.dp) Box(Modifier.fillMaxSize().clip(R24).background(Hero).border(1.dp, HeroLine, R24), contentAlignment = Alignment.Center) { Illustration() }
+    }
+    Gap(22)
+    Text("Your phone,\nin control.", color = Ink, fontSize = 42.sp, lineHeight = 43.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.6).sp)
     Gap(10)
     Body("Open SyncPad on your laptop and scan its code. You only do this once.")
     Gap(24)
@@ -339,7 +398,7 @@ private fun Welcome(shell: Shell, phones: () -> Unit, bluetooth: () -> Unit) = C
     Body("On a cable? Press Pair over USB on the laptop.")
     Gap(4)
     Row(Modifier.fillMaxWidth().tap(R12, color = Bg, onTap = phones).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("No laptop? Connect two phones", color = Accent, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        Text("No laptop? Connect two phones", color = Mark, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
     }
     Gap(4)
 }
@@ -352,9 +411,9 @@ private fun Illustration() {
         val u = size.width / 280f
         fun box(x: Float, y: Float, w: Float, h: Float, r: Float, c: androidx.compose.ui.graphics.Color) =
             drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(r * u))
-        box(74f, 8f, 200f, 128f, 14f, S2); box(82f, 16f, 184f, 112f, 8f, Bg)
-        box(56f, 140f, 224f, 12f, 6f, S3)
-        box(0f, 62f, 66f, 124f, 16f, Bg); box(4f, 66f, 58f, 116f, 13f, S3); box(9f, 71f, 48f, 106f, 9f, S1)
+        box(74f, 8f, 200f, 128f, 14f, Deep3); box(77f, 11f, 194f, 122f, 11f, Hero); box(82f, 16f, 184f, 112f, 7f, Deep2)
+        box(56f, 140f, 224f, 12f, 6f, Deep3)
+        box(0f, 62f, 66f, 124f, 16f, Hero); box(4f, 66f, 58f, 116f, 13f, Accent); box(7f, 69f, 52f, 110f, 10f, Hero); box(11f, 73f, 44f, 102f, 7f, Deep2)
         val e = t * t * (3 - 2 * t)
         val fx = 21f + 24f * e; val fy = 148f - 44f * e
         drawCircle(Accent.copy(alpha = .22f), 13f * u, Offset(fx * u, fy * u))
@@ -365,6 +424,6 @@ private fun Illustration() {
             lineTo((cx + 8f) * u, (cy + 21.6f) * u); lineTo((cx + 11.4f) * u, (cy + 20f) * u); lineTo((cx + 8.2f) * u, (cy + 13.4f) * u)
             lineTo((cx + 14f) * u, (cy + 13f) * u); close()
         }
-        drawPath(p, Ink)
+        drawPath(p, HeroInk)
     }
 }

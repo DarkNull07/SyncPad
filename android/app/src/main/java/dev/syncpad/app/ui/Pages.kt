@@ -1,5 +1,6 @@
 package dev.syncpad.app.ui
 
+import androidx.compose.foundation.border
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -42,7 +43,7 @@ import kotlinx.coroutines.delay
 
 // ---- deck
 
-private fun deckIcon(type: String) = when (type) { "open" -> Icons.Rounded.RocketLaunch; "text" -> Icons.AutoMirrored.Rounded.Notes; else -> Icons.Rounded.Keyboard }
+internal fun deckIcon(type: String) = when (type) { "open" -> Icons.Rounded.RocketLaunch; "text" -> Icons.AutoMirrored.Rounded.Notes; else -> Icons.Rounded.Keyboard }
 
 @Composable
 fun DeckPage(shell: Shell) {
@@ -66,9 +67,9 @@ fun DeckPage(shell: Shell) {
         val scale = maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale)
         val tile = 74.dp * scale
         val button = 54.dp * scale
-        val used = 4.dp + (tile + 10.dp) * rows + button + 10.dp + 8.dp
+        val used = 16.dp + (tile + 10.dp) * rows + button + 10.dp + 8.dp
         val pad = maxOf(maxHeight - used, 216.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             deck.indices.chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { i ->
@@ -91,23 +92,22 @@ fun DeckPage(shell: Shell) {
 private fun DeckTile(k: DeckKey, editing: Boolean, modifier: Modifier, onLong: () -> Unit, onTap: () -> Unit) {
     val tint = Tints[k.color.coerceIn(Tints.indices)]
     Column(
-        modifier.clip(R18).background(tint.copy(alpha = .13f)).combinedClickable(onLongClick = onLong, onClick = onTap).padding(horizontal = 11.dp, vertical = 10.dp),
+        modifier.clip(R18).background(if (look.dark) S1 else S1).background(tint.copy(alpha = if (look.dark) .15f else .11f)).border(1.dp, tint.copy(alpha = .22f), R18).combinedClickable(onLongClick = onLong, onClick = onTap).padding(horizontal = 11.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Icon(if (editing) Icons.Rounded.Edit else deckIcon(k.type), null, tint = tint, modifier = Modifier.size(23.dp))
-        Text(k.label, color = Ink, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(k.label, color = Ink, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun DeckEditor(hub: Hub, k: DeckKey?, at: Int, count: Int, close: () -> Unit, shift: (Int) -> Unit, save: (DeckKey?) -> Unit) = Page {
+private fun DeckEditor(hub: Hub, k: DeckKey?, at: Int, count: Int, close: () -> Unit, shift: (Int) -> Unit, save: (DeckKey?) -> Unit) = Page(if (k == null) "New key" else "Edit key") {
     var label by remember { mutableStateOf(k?.label.orEmpty()) }
     var type by remember { mutableStateOf(k?.type ?: "keys") }
     var value by remember { mutableStateOf(k?.value.orEmpty()) }
     var color by remember { mutableIntStateOf(k?.color ?: 0) }
     val types = listOf("keys", "open", "text")
     BackHandler(onBack = close)
-    Text(if (k == null) "New key" else "Edit key", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(4.dp))
     OutlinedTextField(label, { label = it.take(24) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, shape = R18)
     // Each kind keeps its own value, so switching back loses nothing.
     val kept = remember { mutableMapOf<String, String>() }
@@ -133,63 +133,6 @@ private fun DeckEditor(hub: Hub, k: DeckKey?, at: Int, count: Int, close: () -> 
     }
 }
 
-// ---- more
-
-@Composable
-fun MorePage(shell: Shell, open: (String) -> Unit) = Page {
-    val hub = shell.hub
-    hub.update?.let { v ->
-        val p = hub.updating
-        Column(Modifier.fillMaxWidth().tap(R24, enabled = p == null, color = Accent) { hub.installUpdate(shell) }.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Icon(Icons.Rounded.SystemUpdate, null, tint = OnAccent, modifier = Modifier.size(26.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (p == null) "SyncPad $v is out" else "Updating to $v", color = OnAccent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text(when {
-                        p == null -> "Tap to update. Your laptops and settings stay."
-                        p > 1f -> "Installing"
-                        else -> "Downloading, ${(p * 100).toInt()}%"
-                    }, color = OnAccent.copy(alpha = .75f), fontSize = 13.sp, style = Numbers)
-                }
-            }
-            if (p != null) Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(OnAccent.copy(alpha = .2f))) {
-                Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(OnAccent))
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Feature("Laptop files", "Browse, preview, save", Icons.Rounded.FolderOpen) { open("browse") }
-        Feature("Share", "Send and clipboard", Icons.Rounded.SwapVert) { open("files") }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Feature("Media", "Playback and power", Icons.Rounded.PlayCircle) { open("remote") }
-        Feature("Gamepad", if (hub.usingBt) "Real controller" else "Sends keyboard keys", Icons.Rounded.SportsEsports) { open("gamepad") }
-    }
-    Card {
-        RowItem("Share screen", if (hub.mirror.sharing) "Your laptop can see this screen" else "Show and control this phone on the laptop", Icons.Rounded.MobileScreenShare,
-            if (hub.mirror.sharing) Accent else Ink, { open("mirror") })
-        RowItem("Phones", if (hub.phones.all.isEmpty()) "Send things straight to another phone" else hub.phones.all.joinToString(", ") { it.name }, Icons.Rounded.SendToMobile, onTap = { open("p2p") })
-        RowItem("Clipboard history", "What you copied on the laptop and here", Icons.Rounded.ContentPasteSearch, onTap = { open("clips") })
-        RowItem("Internet speed", hub.netSpeed.down?.let { d -> "Last: %.0f down, %.0f up Mbit/s".format(d, hub.netSpeed.up ?: 0.0) } ?: "Download, upload and ping", Icons.Rounded.Speed, onTap = { open("speed") })
-    }
-    Card {
-        RowItem("Connection", when { hub.usingBt -> "Bluetooth"; hub.status.phase == Phase.CONNECTED -> "Connected over ${hub.status.via}"; else -> "Wi-Fi, USB and Bluetooth" },
-            Icons.Rounded.Cable, onTap = { open("connect") })
-        RowItem("Settings", "Pointer, scrolling, gestures", Icons.Rounded.Tune, onTap = { open("settings") })
-    }
-}
-
-@Composable
-private fun RowScope.Feature(title: String, note: String, icon: ImageVector, onTap: () -> Unit) = Column(
-    Modifier.weight(1f).tap(R24, onTap = onTap).padding(18.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
-) {
-    Icon(icon, null, tint = Accent, modifier = Modifier.size(32.dp))
-    Gap(22)
-    Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-    Text(note, color = Dim, fontSize = 13.sp)
-}
-
 // ---- files and clipboard
 
 @Composable
@@ -198,8 +141,8 @@ fun SharePage(shell: Shell) {
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) hub.upload(it) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) hub.upload(it) }
     val net = hub.status.phase == Phase.CONNECTED
-    Page {
-        if (!net) Row(Modifier.fillMaxWidth().clip(R18).background(Warn.copy(alpha = .13f)).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Page("Share", "Files and copied text, both ways.") {
+        if (!net) Row(Modifier.fillMaxWidth().clip(R18).background(WarnBg).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.LinkOff, null, tint = Warn, modifier = Modifier.size(20.dp))
             Body("Connect over Wi-Fi, USB or the internet to share.", Ink)
         }
@@ -214,7 +157,7 @@ fun SharePage(shell: Shell) {
                     if (hub.clipText.isNotEmpty()) Text(if (hub.clipFromLaptop) "From laptop" else "From phone", color = Dim, fontSize = 13.sp)
                 }
                 Text(hub.clipText.ifEmpty { "Nothing shared yet" }, color = if (hub.clipText.isEmpty()) Dim else Ink, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(R12).background(Bg).padding(14.dp))
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(R12).background(S2).padding(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Action("Send", Modifier.weight(1f), enabled = net, icon = Icons.Rounded.ArrowUpward) { hub.sendClip() }
                     Action("Get", Modifier.weight(1f), enabled = net, icon = Icons.Rounded.ArrowDownward) { hub.fetchClip() }
@@ -233,7 +176,7 @@ fun SharePage(shell: Shell) {
         else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Section("Transfers") }
-                if (hub.transfers.any { !it.running }) TextButton({ hub.clearFinished() }) { Text("Clear", color = Dim) }
+                if (hub.transfers.any { !it.running }) Small("Clear") { hub.clearFinished() }
             }
             Card { hub.transfers.forEach { TransferRow(hub, it) } }
             if (hub.transfers.any { it.uri != null }) Body("Received files are in Downloads/SyncPad.", modifier = Modifier.padding(horizontal = 4.dp))
@@ -243,7 +186,7 @@ fun SharePage(shell: Shell) {
 
 @Composable
 internal fun RowScope.SendTile(label: String, icon: ImageVector, enabled: Boolean, onTap: () -> Unit) = Column(
-    Modifier.weight(1f).tap(R24, enabled, if (enabled) Accent else S1, onTap).padding(18.dp),
+    Modifier.weight(1f).tap(R24, enabled, if (enabled) Accent else S1, Accent.copy(alpha = .82f), onTap).then(if (enabled) Modifier else Modifier.border(1.dp, Edge, R24)).padding(18.dp),
 ) {
     val ink = if (enabled) OnAccent else Dim
     Icon(icon, null, tint = ink, modifier = Modifier.size(30.dp))
@@ -271,7 +214,7 @@ internal fun fileIcon(name: String) = when (name.substringAfterLast('.', "").low
 }
 
 @Composable
-private fun TransferRow(hub: Hub, t: Transfer) = Row(
+internal fun TransferRow(hub: Hub, t: Transfer) = Row(
     (if (t.uri != null) Modifier.tap(R18) { hub.open(t) } else Modifier).fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {
@@ -295,7 +238,7 @@ private fun TransferRow(hub: Hub, t: Transfer) = Row(
     if (t.running) Box(Modifier.size(48.dp).tap(CircleShape) { hub.cancel(t) }, contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Cancel", tint = Dim, modifier = Modifier.size(20.dp)) }
     else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
         Icon(if (t.failed || t.state == "Cancelled") Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle, null,
-            tint = if (t.failed) Warn else if (t.state == "Cancelled") Dim else Accent, modifier = Modifier.size(22.dp))
+            tint = if (t.failed) Warn else if (t.state == "Cancelled") Dim else Mark, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -309,7 +252,7 @@ fun MirrorPage(shell: Shell) {
     var ready by remember { mutableStateOf(emptySet<String>()) }
     var addon by remember { mutableStateOf(hub.addon.progress to hub.addon.reason) }
     LaunchedEffect(Unit) { while (true) { ready = Controls.all.filter { runCatching { it.ready }.getOrDefault(false) }.map { it.kind }.toSet(); addon = hub.addon.progress to hub.addon.reason; delay(if (addon.first != null) 200 else 1000) } }
-    Page {
+    Page("Share screen") {
         Card {
             RowItem(when (m.stage) {
                 Mirror.Stage.OFF -> "Not shared"
@@ -391,7 +334,7 @@ internal const val SoundWhy = "Android calls this the microphone. SyncPad uses i
 @Composable
 private fun Way(title: String, ready: Boolean, how: String, icon: ImageVector) =
     RowItem(title, if (ready) "Ready" else how, icon, if (ready) Accent else Ink) {
-        if (ready) Icon(Icons.Rounded.CheckCircle, null, tint = Accent, modifier = Modifier.size(22.dp)) else Text("Not set up", color = Dim, fontSize = 13.sp)
+        if (ready) Icon(Icons.Rounded.CheckCircle, null, tint = Mark, modifier = Modifier.size(22.dp)) else Text("Not set up", color = Dim, fontSize = 13.sp)
     }
 
 // ---- connection
@@ -399,7 +342,7 @@ private fun Way(title: String, ready: Boolean, how: String, icon: ImageVector) =
 @Composable
 fun ConnectPage(shell: Shell) {
     val hub = shell.hub
-    Page {
+    Page("Connection") {
         if (hub.laptops.isNotEmpty()) Card {
             hub.laptops.forEach { l ->
                 val here = l.hostId == hub.current
@@ -409,11 +352,11 @@ fun ConnectPage(shell: Shell) {
                     Phase.OFF -> "Not connected"
                 } + (hub.linkStates[l.hostId]?.label(l.name)?.takeIf { it.isNotEmpty() }?.let { " · $it" }
                     ?: if (l.hostId in hub.linkable) " · Link ready" else ""), Icons.Rounded.Laptop, if (here && hub.status.phase == Phase.CONNECTED) Accent else Ink, { hub.select(l) }) {
-                    TextButton({ hub.forget(l) }) { Text("Forget", color = Dim) }
+                    Small("Forget") { hub.forget(l) }
                 }
             }
         }
-        if (hub.status.unsteady && !hub.usingBt) Row(Modifier.fillMaxWidth().clip(R18).background(Warn.copy(alpha = .13f)).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (hub.status.unsteady && !hub.usingBt) Row(Modifier.fillMaxWidth().clip(R18).background(WarnBg).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.Wifi, null, tint = Warn, modifier = Modifier.size(20.dp))
             Body("This Wi-Fi keeps pausing, which makes the cursor stutter. A USB cable or Bluetooth will be smoother. So will 5 GHz Wi-Fi, if you have it.", Ink)
         }
@@ -458,8 +401,12 @@ fun ConnectPage(shell: Shell) {
 // ---- settings
 
 @Composable
-fun SettingsPage(shell: Shell) = Page {
+fun SettingsPage(shell: Shell) = Page("Settings") {
     val hub = shell.hub
+    Card {
+        RowItem("Theme", if (hub.theme == 0) "Follows Android" else null, if (look.dark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode)
+        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { Segments(Themes, hub.theme) { hub.theme = it } }
+    }
     // Which version this is, and whether it is the newest.
     Card {
         val ago = (System.currentTimeMillis() - hub.updateChecked) / 60_000
@@ -471,8 +418,8 @@ fun SettingsPage(shell: Shell) = Page {
             hub.updateChecked == 0L -> "Not checked yet"
             else -> "Up to date, checked " + when { ago < 2 -> "just now"; ago < 60 -> "$ago min ago"; else -> "${ago / 60} h ago" }
         }, Icons.Rounded.SystemUpdate, if (hub.update != null) Accent else Ink) {
-            if (hub.update != null) TextButton({ hub.installUpdate(shell) }, enabled = hub.updating == null) { Text("Update", color = Accent) }
-            else TextButton({ hub.checkForUpdate(force = true) }, enabled = !hub.updateChecking) { Text("Check now", color = Dim) }
+            if (hub.update != null) Small("Update", color = Mark, enabled = hub.updating == null) { hub.installUpdate(shell) }
+            else Small("Check now", enabled = !hub.updateChecking) { hub.checkForUpdate(force = true) }
         }
     }
     Section("Pointer")

@@ -192,7 +192,7 @@ class PhonesUiTest {
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
         val text = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(b.width, b.height, px)))).text
         val c = (PeerCodes.read(text) as PeerCodes.Read.Phone).code
-        assertEquals(net.me, c.id); assertEquals("Käthe's phone", c.name); assertEquals(2, c.addrs.size)
+        assertEquals(net.me, c.id); assertEquals("Käthe's phone", c.name); assertEquals("only the IPv4 one goes into the code", 1, c.addrs.size)
         assertTrue(has("My phone"))
     }
 

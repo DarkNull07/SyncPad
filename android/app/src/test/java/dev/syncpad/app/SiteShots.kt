@@ -69,7 +69,7 @@ class SiteShots {
     }
 
     private fun screen(name: String, tab: Tab, sub: String? = null, via: String = "USB", rtt: Int = 2, then: () -> Unit = {}) {
-        hub.padHint = false
+        hub.theme = 2; hub.padHint = false
         hub.pair(Laptop("0011223344556677", "8899aabbccddeeff", "ab".repeat(32), "Studio laptop", 9, emptyList()))
         idle(); hub.link.stop(); idle()
         hub.link.onStatus(Status(Phase.CONNECTED, via, rtt, via == "Wi-Fi"))

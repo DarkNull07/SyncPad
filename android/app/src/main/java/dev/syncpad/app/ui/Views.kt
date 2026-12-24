@@ -35,10 +35,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
-const val C_PANEL = 0xFF191B1E.toInt()
-const val C_LINE = 0xFF2A2E32.toInt()
-const val C_TEXT = 0xFFF1F3F2.toInt()
-const val C_DIM = 0xFF8D949A.toInt()
+const val C_PANEL = 0xFF1E1D19.toInt()
+const val C_LINE = 0xFF2E2B26.toInt()
+const val C_TEXT = 0xFFF2EFE6.toInt()
+const val C_DIM = 0xFF9C978A.toInt()
 const val C_ACCENT = 0xFFC8F250.toInt()
 
 /** The trackpad. A plain View, to get unbuffered touch events with the least work per event. */
