@@ -230,7 +230,9 @@ class IrohPeers(
     private fun where(w: Wire, m: JSONObject) {
         w.farFront = m.optBoolean("front", true)
         val (relay, addrs) = PeerPairing.where(m)
-        scope.launch(serial) { learned(w.peer, relay, addrs, System.currentTimeMillis()) }
+        // Between two networks it has none; the last ones are the better guess then.
+        val p = peerOf(w.peer)
+        scope.launch(serial) { learned(w.peer, relay.ifEmpty { p?.relay.orEmpty() }, addrs.ifEmpty { p?.addrs.orEmpty() }, System.currentTimeMillis()) }
         rest()
     }
 

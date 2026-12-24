@@ -367,6 +367,7 @@ class IrohPeersTest {
         try {
             val (id, addrs) = child.inputStream.bufferedReader().readLine().split(' ')
             a.book[id] = Peer(id, "Lone", addrs = addrs.split(','))
+            a.net.greet()                            // it may have called before it was known here, and been refused
             await("connected") { a.net.way(id) == Way.NEARBY }
             a.net.open(id)!!.run { echoes("there"); close() }
             Thread.sleep(6000)                       // so that it was not heard just now

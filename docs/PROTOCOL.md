@@ -643,4 +643,10 @@ a phone sends a few UDP packets within five seconds to port 47813, by broadcast 
 finds a tag meant for it (yesterday's and tomorrow's count too) tries that address through iroh, and answers a call once, only to the caller, with one tag.
 There is no name or id in it, it changes daily, and it proves nothing: iroh does.
 
+While a code is shown or was scanned, its secret (in hex) stands for the scanner's id in these tags, as the two do not know each other yet. So a code still
+works when its addresses are older than the network.
+
+On a Wi-Fi Direct link the one who is told the other's address dials it with the port remembered (or from the code) and also calls there, without
+broadcast, to learn the port if it changed; while it shows a code it calls every six seconds. The owner of the link is not told an address and is found that way.
+
 ### Files and copied text
