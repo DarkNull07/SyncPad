@@ -5,7 +5,7 @@
 .mir.exp{position:fixed;inset:40px 0 0;z-index:8;height:auto;min-height:0;background:var(--bg);app-region:no-drag}
 
 /* the light around the phone, in the colours of its picture */
-.mglow{position:absolute;pointer-events:none;opacity:0;transition:opacity 1.2s}.mir.shown.lit .mglow{opacity:.5}[data-theme=dark] .mir.shown.lit .mglow{opacity:.42}
+.mglow{position:absolute;pointer-events:none;opacity:0;transition:opacity 1.2s}.mir.shown.lit .mglow{opacity:calc(var(--lit,1)*.5)}
 .mglow canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 1.5s linear}.mglow canvas.on{opacity:1}
 
 /* the phone */
@@ -55,7 +55,7 @@ body:has(.mir.takes) .dock.on{transform:translate(-50%,calc(100% + 40px));visibi
 .mbtn[data-tip]:not([data-tip=""])::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 11px);transform:translate(-50%,3px);padding:4px 10px;border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap;background:var(--hero);color:var(--herofg);box-shadow:0 0 0 1px var(--heroline);opacity:0;pointer-events:none;transition:opacity .12s,transform .2s var(--ease)}
 .rail .mbtn[data-tip]:not([data-tip=""])::after{left:calc(100% + 11px);bottom:auto;top:50%;transform:translate(-3px,-50%)}
 .mbtn[data-tip]:is(:hover,:focus-visible)::after{opacity:1;transform:translate(-50%,0);transition-delay:.25s,.25s}.rail .mbtn[data-tip]:is(:hover,:focus-visible)::after{transform:translate(0,-50%)}
-.mbtn[aria-expanded=true]::after{display:none}
+.mbtn[aria-expanded=true]::after{display:none}.inward .mbtn[data-tip]:not([data-tip=""])::after{left:auto;right:calc(100% + 11px)}
 
 /* the phone's sound (sound.js): the button, and its volume while the pointer or the keys are on it */
 .msndbox{position:relative;display:grid}
@@ -64,6 +64,7 @@ body:has(.mir.takes) .dock.on{transform:translate(-50%,calc(100% + 40px));visibi
 .rail .mvol{left:100%;bottom:auto;top:50%;padding:0 0 0 12px;transform:translate(-4px,-50%)}
 .msndbox:is(:hover,:focus-within) .mvol.open{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .15s,transform .25s var(--ease),visibility 0s}.rail .msndbox:is(:hover,:focus-within) .mvol.open{transform:translate(0,-50%)}
 .mvol::before{content:"";position:absolute;inset:0 0 12px;border-radius:99px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 10px 28px var(--shadow)}.rail .mvol::before{inset:0 0 0 12px}
+.inward .mvol{left:auto;right:100%;padding:0 12px 0 0}.inward .mvol::before{inset:0 12px 0 0}
 .mvol{display:flex;align-items:center;gap:8px}.mvol>*{position:relative}
 .mvol input{appearance:none;width:104px;height:38px;margin:0 0 0 16px;background:none;flex:none;cursor:pointer;border-radius:8px}
 .mvol input::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--ink) var(--v,100%),var(--line) var(--v,100%))}
@@ -85,16 +86,16 @@ body:has(.mir.takes) .dock.on{transform:translate(-50%,calc(100% + 40px));visibi
 .mwait{display:flex;align-items:center;gap:10px;margin-top:16px;font-weight:600}.mdone{display:flex;align-items:center;gap:12px}.mdone b{font-weight:600}.mdone i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--acc);color:var(--accink);flex:none;animation:pop .5s cubic-bezier(.34,1.4,.64,1) both}
 
 /* one line of words, only when something needs the person; three hints, once */
-.msay{position:absolute;z-index:4;display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:12px 12px 12px 16px;border-radius:18px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 10px 28px var(--shadow);opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .18s,transform .3s var(--ease),visibility 0s .2s}
+.msay{position:absolute;z-index:4;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;border-radius:18px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 10px 28px var(--shadow);opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .18s,transform .3s var(--ease),visibility 0s .2s}
 .msay.on{opacity:1;visibility:visible;transform:none;transition:opacity .18s,transform .3s var(--ease),visibility 0s}
 .msay>svg{width:18px;height:18px;color:var(--dim)}.msay>div{flex:1;min-width:120px;font-size:13px;line-height:1.35}.msay b{display:block;font-weight:600}.msay small{display:block;font-size:12px;overflow-wrap:anywhere}.msay small b{display:inline;color:var(--ink)}.msay q{quotes:none}
-.msay .ibtn{order:1;align-self:flex-start;margin:-4px -4px 0 0;width:26px;height:26px}.msay .btn{order:2;flex-basis:100%}
+.msay .ibtn{align-self:flex-start;margin:-4px -4px 0 0;width:26px;height:26px}.msay .btn{margin-top:9px}.msay:has(.btn)>svg{align-self:flex-start;margin-top:1px}
 .aside .msay{left:22px;top:var(--top);width:min(300px,var(--free))}.mir:not(.aside) .msay{left:50%;translate:-50%;bottom:var(--foot);width:max(min(100% - 32px,320px),min(var(--pw),380px))}
 .mtips{list-style:none;margin:0;padding:0;position:absolute;z-index:3;display:grid;gap:8px;pointer-events:none}
 .mtips li{display:flex;align-items:center;gap:10px;padding:9px 16px 9px 13px;border-radius:99px;background:var(--hero);color:var(--herofg);box-shadow:0 0 0 1px var(--heroline),0 10px 24px var(--shadow);font-size:13px;font-weight:500;transition:opacity .35s,transform .35s;animation:mtip .5s var(--ease) both;animation-delay:calc(var(--i)*90ms)}
 .mtips li.gone{opacity:0;transform:scale(.94)}@keyframes mtip{from{opacity:0;transform:translateX(10px)}}
 .mtips svg{color:var(--acc)}
-.aside .mtips{right:var(--edge);top:var(--mid);transform:translateY(-50%);justify-items:end}.mir:not(.aside) .mtips{left:50%;transform:translateX(-50%);bottom:var(--foot);justify-items:center;width:max-content}
+.aside .mtips{right:var(--edge);top:var(--mid);transform:translateY(-50%);justify-items:end}.mir:not(.aside) .mtips{left:50%;transform:translateX(-50%);bottom:var(--foot);justify-items:center;width:max-content}.mir:not(.aside):has(.msay.on) .mtips{opacity:0}
 
 /* the picture that was just taken */
 .mthumb{position:absolute;z-index:4;left:22px;bottom:20px;display:grid;justify-items:start;gap:8px;opacity:0;visibility:hidden;transform:translateX(-12px);transition:opacity .25s,transform .3s,visibility 0s .3s}

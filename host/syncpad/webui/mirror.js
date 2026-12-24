@@ -233,7 +233,7 @@ window.MirrorPage = (() => {
     s.left = t.x + 'px'; s.top = t.y + 'px'; s.width = t.w + pad * 2 + 'px'; s.height = t.h + pad * 2 + 'px'; s.padding = pad + 'px'; s.borderRadius = r + pad + 'px'; U.screen.style.borderRadius = r + 'px';
     U.frame.classList.toggle('tight', t.h < 330);
     const right = t.x + t.w + pad * 2, foot = t.y + t.h + pad * 2, over = Math.round(Math.min(t.w, t.h) * .3) + 40;
-    U.root.classList.toggle('rail', t.rail);
+    U.root.classList.toggle('rail', t.rail); U.root.classList.toggle('inward', t.rail && W - right - 64 < 230);      // no room for the volume beside the bar
     U.bar.style.left = (t.rail ? right + 14 : Math.round(W / 2)) + 'px'; U.bar.style.top = (t.rail ? Math.round(t.y + t.h / 2 + pad) : foot + 12) + 'px';
     U.box = { x: t.x, y: t.y, w: t.w + pad * 2, h: t.h + pad * 2, over };
     const g = U.glow.style; g.left = t.x - over + 'px'; g.top = t.y - over + 'px'; g.width = U.box.w + over * 2 + 'px'; g.height = U.box.h + over * 2 + 'px';
@@ -426,7 +426,7 @@ window.MirrorPage = (() => {
   function popAt() {
     const p = U.pop, r = U.root.getBoundingClientRect(), b = U.popBy.getBoundingClientRect(), W = r.width, Ht = r.height, w = p.offsetWidth, h = Math.min(p.offsetHeight, Ht - 20);
     const l = b.left - r.left, t = b.top - r.top; let x, y;
-    if (p.dataset.kind === 'control' && !U.look.hidden) { x = l; y = t + b.height + 8; }
+    if (p.dataset.kind === 'control' && U.popBy === U.look) { if (U.look.hidden) return; x = U.corner.offsetLeft; y = t + b.height + 10; }
     else if (U.root.classList.contains('rail')) { x = l + b.width + 14; if (x + w > W - 10) x = l - w - 14; y = t + b.height / 2 - h / 2; }
     else { x = l + b.width / 2 - w / 2; y = t - h - 14; }
     x = clamp(x, 10, Math.max(10, W - w - 10)); y = clamp(y, 10, Math.max(10, Ht - h - 10));
@@ -452,7 +452,7 @@ window.MirrorPage = (() => {
     if (!U) return;
     const w = words(), key = w ? w.key : ''; if (key !== quiet) quiet = '';
     const on = !!w && !quiet, e = H.esc;
-    if (on) put(U.say, `${icon(w.ic)}<div><b>${e(w.title)}</b>${w.text ? `<small>${w.text}</small>` : ''}${w.part >= 0 ? '<i class="bar"><i></i></i>' : ''}</div>${w.button ? `<button class="btn sm primary" data-sound="again">${w.button}</button>` : ''}${w.part >= 0 ? '' : `<button class="ibtn" data-quiet aria-label="Close">${icon('x')}</button>`}`);
+    if (on) put(U.say, `${icon(w.ic)}<div><b>${e(w.title)}</b>${w.text ? `<small>${w.text}</small>` : ''}${w.part >= 0 ? '<i class="bar"><i></i></i>' : ''}${w.button ? `<button class="btn sm primary" data-sound="again">${w.button}</button>` : ''}</div>${w.part >= 0 ? '' : `<button class="ibtn" data-quiet aria-label="Close">${icon('x')}</button>`}`);
     if (on && w.part >= 0) U.say.querySelector('.bar i').style.width = w.part * 100 + '%';
     U.say.classList.toggle('on', on); U.say.inert = !on;
   }
@@ -506,8 +506,9 @@ window.MirrorPage = (() => {
       x.drawImage(U.canvas, o, o, w - 2 * o, h - 2 * o);
       U.probe.drawImage(c, o + (w - 2 * o) * .3, o + (h - 2 * o) * .3, (w - 2 * o) * .4, (h - 2 * o) * .4, 0, 0, 8, 8);
       U.lights[U.lamp].classList.add('on'); U.lights[U.lamp ^ 1].classList.remove('on'); U.root.classList.add('lit');
-      const d = U.probe.getImageData(0, 0, 8, 8).data; let most = 0;
-      for (let i = 0; i < d.length; i++) if ((i & 3) !== 3 && d[i] > most) most = d[i];
+      const d = U.probe.getImageData(0, 0, 8, 8).data; let most = 0, all = 0;
+      for (let i = 0; i < d.length; i += 4) { const v = Math.max(d[i], d[i + 1], d[i + 2]); all += v; if (v > most) most = v; }
+      U.glow.style.setProperty('--lit', clamp((all / 64 - 24) / 90, 0, 1).toFixed(2));       // a dark picture gives no light
       U.blackAt = most > 3 ? 0 : U.blackAt || now;
     }
     const black = !!U.blackAt && now - U.blackAt > 2500;
@@ -599,15 +600,16 @@ window.MirrorPage = (() => {
   function mount(el, helpers) {
     if (U) unmount();
     H = { api: () => Promise.resolve(null), toast: () => {}, svg: () => '', esc: s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), ...helpers };
+    // The bar comes before the phone: once the keys go to the phone, Shift Tab is the way back to it.
     el.innerHTML = `<div class="mir">
       <div class="mglow" aria-hidden="true"><canvas width="2" height="2"></canvas><canvas width="2" height="2"></canvas></div>
       <div class="mcorner"><header class="mhead"><h1>Phone screen</h1><p class="sub" data-sub hidden></p></header>
         <button class="mchip" aria-expanded="false" hidden><i class="mdot"></i><b></b><span class="meye" hidden>${icon('eye')}<span>sees this laptop</span></span><span class="mfacts"><span data-line></span></span></button><button class="mlook" aria-haspopup="dialog" aria-expanded="false" hidden>${icon('eye')}View only</button></div>
+      <div class="mbar" role="toolbar" aria-label="Phone buttons"><span class="mnav">${barButton('data-nav="back"', 'back', 'Back')}${barButton('data-nav="home"', 'home', 'Home')}${barButton('data-nav="recents"', 'recents', 'Recent apps')}${barButton('data-nav="notifications"', 'bell', 'Notifications')}<span class="msep"></span></span>
+        ${sound.bar}${barButton('data-snap', 'camera', 'Take a picture')}${barButton('data-expand', 'expand', 'Fill the window (F11)')}${barButton('data-pop aria-haspopup="dialog" aria-expanded="false"', 'more', 'More and help')}<span class="msep"></span>${barButton('data-do="stop"', 'stop', 'Stop', 'mstop')}</div>
       <div class="mframe"><div class="mscreen"><canvas width="2" height="2" role="img"></canvas><div class="mover" role="status"></div><div class="mflash"></div>
         <textarea class="mtype" aria-label="Phone screen. What you type goes to the phone. Shift Tab leaves." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" disabled></textarea>
         <div class="mland" aria-hidden="true"><span>${icon('down')}</span><b></b></div></div></div>
-      <div class="mbar" role="toolbar" aria-label="Phone buttons"><span class="mnav">${barButton('data-nav="back"', 'back', 'Back')}${barButton('data-nav="home"', 'home', 'Home')}${barButton('data-nav="recents"', 'recents', 'Recent apps')}${barButton('data-nav="notifications"', 'bell', 'Notifications')}<span class="msep"></span></span>
-        ${sound.bar}${barButton('data-snap', 'camera', 'Take a picture')}${barButton('data-expand', 'expand', 'Fill the window (F11)')}${barButton('data-pop aria-haspopup="dialog" aria-expanded="false"', 'more', 'More and help')}<span class="msep"></span>${barButton('data-do="stop"', 'stop', 'Stop', 'mstop')}</div>
       <ul class="mtips" role="status"></ul><div class="msay" role="status" inert></div>
       <div class="mthumb" role="status" inert><img alt="The picture you took. Open it." role="button" tabindex="0" draggable="true"><span></span></div>
     </div>`;
