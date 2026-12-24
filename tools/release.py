@@ -32,6 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOST, ANDROID, WEB, OUT = ROOT / "host", ROOT / "android", ROOT / "web", ROOT / "dist" / "release"
 LOCAL = ROOT / "Syncpad executables"
+RECENT = 3                               # versions the site lists before "Show older versions"
 REPO, SITE = "DarkNull07/SyncPad", "https://syncpad-dark.vercel.app"
 ADDON = "SyncPad-Control.apk"            # the optional accessibility app; android/control, always SyncPad's own version
 APPS = ["SyncPad.exe", "SyncPad.apk", ADDON]                            # on the website
@@ -156,6 +157,24 @@ def sha(n):
     return hashlib.sha256((OUT / n).read_bytes()).hexdigest()
 
 
+def history(log):
+    """Every version in the changelog as the site shows it, so the site never needs a second list:
+    the newest open, a few more under it, and the rest behind one button."""
+    esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    rows = []
+    for v, d, body in re.findall(r"^## ([\d.]+), (.*?)\n\n(.*?)(?=^## |\Z)", log, re.S | re.M):
+        notes = [esc(x[2:]) for x in body.strip().splitlines() if x.startswith("- ")]
+        rows.append(f'<li><details{"" if rows else " open"}><summary><h3>{v} <span>{esc(d)}</span></h3></summary><ul class="notes">'
+                    + "".join(f"<li>{x}</li>" for x in notes) + "</ul></details></li>")
+    if len(rows) != len(re.findall(r"^## ", log, re.M)):
+        die("a changelog entry is not written as '## version, date'")
+    html, older = "".join(rows[:RECENT]), rows[RECENT:]
+    if older:
+        html += (f'<li><details class="older"><summary><span class="more">Show {len(older)} older versions</span>'
+                 f'<span class="less">Hide older versions</span></summary><ul>{"".join(older)}</ul></details></li>')
+    return html
+
+
 def update_site(version, date):
     p = WEB / "index.html"
     s = p.read_text("utf-8")
@@ -173,11 +192,7 @@ def update_site(version, date):
         s, n = re.subn(rf'data-full="{k}" data-sum="[0-9a-f]*"', f'data-full="{k}" data-sum="{sha(name)}"', s)
         if n != 1:
             die(f"the site has no checksum for {k}")
-    # The newest few entries of the changelog, so the site never needs a second list.
-    blocks = re.findall(r"^## ([\d.]+), (.*?)\n\n(.*?)(?=^## |\Z)", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.S | re.M)[:3]
-    esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    html = "".join(f"<li><h3>{v} <span>{esc(d)}</span></h3><ul>" + "".join(f"<li>{esc(x[2:])}</li>" for x in body.strip().splitlines() if x.startswith("- ")) + "</ul></li>"
-                   for v, d, body in blocks)
+    html = history((ROOT / "CHANGELOG.md").read_text("utf-8"))
     s, n = re.subn(r"(<!--log-->).*?(<!--/log-->)", lambda m: m.group(1) + html + m.group(2), s, flags=re.S)
     if n != 1:
         die("the site has no place for the changelog")
