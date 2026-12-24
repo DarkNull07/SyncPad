@@ -285,18 +285,20 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     // ================================================================ the other phone comes and goes
     private fun way(peer: String, way: Way) {
         if (book[peer] == null) return
-        val l = lanes[peer] ?: return                               // nothing was ever said to it
-        val mine = batches.values.filter { it.peer == peer && !it.moved && it.open }
+        val l = lanes[peer] ?: if (way == Way.NONE) return else lane(peer).also { owe(it, "hi", { PeerWire.hi() }) {} }       // the first time since SyncPad was started
         if (way == Way.NONE) {
             if (l.since != 0L) return
             away(l)
-            mine.filter { it.undecided }.forEach(::offer)           // is it really gone?
+            batches.values.filter { it.peer == peer && it.undecided }.forEach(::offer)       // is it really gone?
         } else {
             reached(l)
             // It may have been restarted, or an answer got lost.
-            mine.filter { clock() - it.saidAt > 2000 }.forEach(::offer)
+            again(l)
         }
     }
+
+    /** What is not over is offered once more. */
+    private fun again(l: Lane) = batches.values.filter { it.peer == l.peer && !it.moved && it.open && clock() - it.saidAt > 2000 }.forEach(::offer)
 
     private fun reached(l: Lane) { l.since = 0; l.tries = 0; l.ring(); post(l) }
     private fun away(l: Lane) { if (l.since == 0L) { l.since = clock(); main.postDelayed({ consider(l) }, PATIENCE + 50) } }
@@ -436,6 +438,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
         if (l.gone) return PeerWire.no("unpaired")
         val id = PeerWire.id(m.optString("id"))
         when (m.optString("a")) {
+            "hi" -> again(l)
             "offer" -> return offered(l, m)
             "answer" -> {
                 val b = batches[m.optString("b")]?.takeIf { it.peer == l.peer } ?: return PeerWire.no("gone")

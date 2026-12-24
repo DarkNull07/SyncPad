@@ -364,7 +364,8 @@ class PeerShareTest {
         await("question") { b.share.question != null }
         b.share = b.start()
         assertNull(b.share.question)
-        a.net.tell(Way.NEARBY)                                           // it says hello
+        still(200)
+        b.net.tell(Way.NEARBY)                                           // it sees the other one, which may not have noticed anything
         await("asked again") { b.share.question != null }
         val old = a.share
         a.share = a.start()                                              // now the sender knows nothing of it

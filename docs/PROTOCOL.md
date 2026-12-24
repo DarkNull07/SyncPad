@@ -302,12 +302,14 @@ unfinished ends when the laptop's SyncPad closes; the folder is emptied then and
 
 On the control channel, laptop to phone:
 
-- `{"t":"phones","on":bool,"list":[{"h","name","live","auto"}]}`: the other phones, again whenever it changes. `h` is a random
+- `{"t":"phones","on":bool,"list":[{"h","name","live","auto","r"}]}`: the other phones, again whenever it changes. `h` is a random
   word that means that phone to this phone only, until the laptop's SyncPad closes. `auto`: this phone always accepts from it.
-  `on` is the owner's switch on the laptop. Paired laptops are never listed.
+  `on` is the owner's switch on the laptop. Paired laptops are never listed. `r` is there once the laptop knows that phone's iroh
+  id: the first 16 hex digits of SHA-256(`syncpad-phone ` + the id in hex). A phone that is paired with it directly recognises it.
 - `{"t":"p2p","a":"items","items":[{"id","b","dir":"in"|"out","kind":"file"|"clip","name","size","who","state","why","full","given"}]}`:
   what changed. The first one after connecting also has `ids`, everything the laptop knows of. `b` is the same for what was sent
-  together, `full` means all of it is on the laptop, `given` how much went on to the other phone, size -1 is unknown.
+  together, `full` means all of it is on the laptop, `given` how much went on to the other phone, size -1 is unknown. What should have
+  gone directly also has `d` and `r` for its receiver, see "Files and copied text" below.
 - `{"t":"p2p","a":"again","ids"}`: please send these again. `{"t":"p2p","a":"wantclip","h","name"}`: ask the person here whether
   to send the clipboard to that phone.
 
@@ -323,7 +325,7 @@ Phone to laptop: `{"t":"p2p","a":"answer","b","ok","always"}`, `{"a":"cancel","i
 On a file channel, any number of these one after the other. The laptop answers `{"t":"err","s"}` when it refuses:
 
 - `{"t":"p2p","a":"send","key","to":h,"files":[{"name","size"}]}` or `{"a":"clip","key","to","s","secret"}`, answer `{"t":"ok","ids"}`. The
-  same `key` again gives the same ids. The other phone is asked from here on.
+  same `key` again gives the same ids. The other phone is asked from here on. Either may have `d`, 8 to 32 hex digits, which goes on to it.
 - `{"a":"put","id"}`, answer `{"t":"go","at","full"}`: data frames `20 | bytes` from byte `at` on, then `{}` if the size was -1,
   then the laptop says `{"t":"done"}`. With `full` nothing is left to send.
 - `{"a":"get","id","at"}` once accepted, answer `{"t":"go","name","size","at"}`, data frames, `{"t":"done","size"}`, then the phone
@@ -597,3 +599,39 @@ A stream is a row of frames: length u32 big endian, then at most 1 MiB. The firs
 ### Pairing and finding each other
 
 ### Files and copied text
+
+Code: `android/.../peer/PeerShare.kt`, `PeerWire.kt`. Every exchange is a short stream, and either phone opens one when it has something
+to say. A message is a JSON frame of at most 128 KiB with `a`; file bytes are frames `20 | bytes` of up to 512 KiB, 32 KiB through a
+relay. Several exchanges may follow each other on one stream; who opened it closes it, after the last answer. Everything may be said
+twice: the second time changes nothing and gets the same answer. Ids are 32 random hex digits (8 to 32 are taken).
+
+| First message | From | Answer |
+|---|---|---|
+| `{"a":"offer","b","items":[{"id","kind":"file"\|"clip","name","size"}]}` | sender | `{"a":"answer","b","items":[{"id","state","why"}]}`: how each one stands there. States are those of "Phone to phone", and `moved` |
+| `{"a":"answer","b","ok":bool}` | receiver | `{"a":"ok"}` |
+| `{"a":"get","id","at"}` | receiver | the file or text, see below. It says yes as well, if the answer is still on its way |
+| `{"a":"saved","id"}` | receiver | `ok`. Only needed when the stream ended right after the last byte |
+| `{"a":"cancel","id","why"}` | either | `ok`. `why` is `read` or `changed` from the sender, `space`, `save` or `hash` from the receiver, or nothing: the person did it |
+| `{"a":"hi"}` | either | `ok`. SyncPad was started again: what is not over is to be offered once more |
+
+`{"a":"no","why"}` instead: `gone` (unknown here), `moved` (goes through the laptop), `cancelled`, `read`, `changed`, `full` (200 are
+waiting already), `unpaired`, `bad`.
+
+After `get` the sender says `{"a":"go","size","at","secret"}`, then data frames from byte `at` on, then `{"a":"end","size","sha"}` with
+the SHA-256 of the whole file, not only of this part. An empty data frame only says that it is still there; one comes at least every
+4 s. Meanwhile the receiver says `{"a":"at","n"}` about three times a second: how far it is. At the end it checks size and sum, and
+only then says `{"a":"saved"}`, answered by `ok`. Text goes the same way, as UTF-8, and `size` is then in bytes. An unknown size is -1.
+
+- The receiver fetches, so after a dropout it asks again from the byte it has. The newest `get` for a file counts. The sender remembers
+  the sum every 16 MB, and refuses to go on (`changed`) if the file has another time of change than before. When no app says that
+  time, it reads and compares what it sent already.
+- A phone can only fetch, answer or cancel what is between the two of them. A batch that was offered does not grow.
+- An offer waits for up to a day, as long as SyncPad is not closed, and goes out when the other phone is there. Whoever connects again
+  offers once more what is not over, so a lost answer or a restart on the other side is made up for.
+
+**Through the laptop instead.** When the other phone was not reached for 8 seconds, and this phone's laptop lists a connected phone whose
+`r` fits, a batch that nobody answered or fetched yet goes that way, once: it is sent as `send` or `clip` with `d` = its `b`. From
+then on the sender answers `moved` to anything about it. The receiver gets `d` with it from the laptop, takes away its own question for `b` if
+there is one, passes on the answer if one was given already, and answers a late offer of `b` with `moved`. So nobody is asked twice, in
+whatever order the two arrive. If the laptop refuses the batch, it waits for the direct way again and is not moved a second time. An older
+laptop sends no `r`; then it just waits.

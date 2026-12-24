@@ -63,6 +63,8 @@ object PeerWire {
     fun saved(id: String): JSONObject = msg("saved").put("id", id)
 
     // ---- both
+    /** The first word since SyncPad was started: what it was offered before, it does not know any more. */
+    fun hi(): JSONObject = msg("hi")
     fun cancel(id: String, why: String = ""): JSONObject = msg("cancel").put("id", id).apply { if (why.isNotEmpty()) put("why", why) }
     fun ok(): JSONObject = msg("ok")
     fun no(why: String): JSONObject = msg("no").put("why", why)
