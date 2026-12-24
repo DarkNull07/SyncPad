@@ -123,7 +123,8 @@ class PhonesUiTest {
     }
     private fun laptop(vararg names: String) {
         hub.pair(Laptop("0011223344556677", "8899aabbccddeeff", "ab".repeat(32), "MY-PC", 9, emptyList()))
-        idle()
+        // It looks for the laptop now; that it is not connected must have been said before the list comes, as it empties it.
+        idle(); hub.link.stop(); Thread.sleep(50); idle()
         hub.p2p.told(org.json.JSONObject().put("t", "phones").put("on", true).put("list", org.json.JSONArray().apply {
             names.forEachIndexed { i, n -> put(org.json.JSONObject().put("h", "h$i").put("name", n).put("live", i == 0).put("auto", false)) } }))
     }

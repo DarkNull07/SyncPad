@@ -2,7 +2,7 @@
 
 Your Android phone as a trackpad, keyboard, air mouse, presenter, gamepad, shortcut deck,
 file/clipboard link and screen viewer for a Windows laptop. Over Wi-Fi, USB or Bluetooth.
-The laptop can show and control the phone too, remembers what you copied, and passes files from one phone to another.
+The laptop can show and control the phone too and remembers what you copied. Two phones can send files straight to each other, without a laptop.
 And with **Laptop Link**, two Windows laptops share one mouse and keyboard, or one shows and controls the other in a window.
 
 **Download: [syncpad-dark.vercel.app](https://syncpad-dark.vercel.app)**, or from [Releases](https://github.com/DarkNull07/SyncPad/releases).
@@ -51,7 +51,7 @@ programs running as administrator there need SyncPad's *Lock screen and admin wi
 ## Your phone's screen on the laptop (0.9)
 
 Open *Phone screen* in the laptop window and press *Start*, then agree on the phone. The phone's screen shows live, over USB,
-Wi-Fi or the internet, and turns when the phone turns. The page has Back, Home, Recent apps, Notifications, Expand and Stop.
+Wi-Fi or the internet, and turns when the phone turns. The bar beside it has Back, Home, Recent apps, Notifications, Take a picture, Expand and Stop; drop files on the phone to send them.
 
 - **Control it:** click to tap, hold, drag to swipe, wheel to scroll, right-click for Back, and type with the laptop's keyboard.
   It is off until you allow it: press *Ask the phone* on the laptop, or turn on *Let my laptop control this phone* in More > Share screen on the
@@ -76,11 +76,25 @@ your phones: up to 200 entries, with search, pins, copy again and send to a devi
 - What a password manager or app marks as secret is never kept, nor are SyncPad's own pairing links and codes. A password copied from an ordinary text is kept like any text.
 - Every paired phone can look through the list while it is connected.
 
-## Phone to phone (0.10)
+## Phone to phone
 
-Files and copied text from one paired phone to another. Both are paired with the laptop, which passes everything on and has to be on. On the phone: *Send to another phone* in the share menu or
-under More. On the laptop: More > *Phone to phone* (choosing files there needs *Phone files* on the sending phone). The other phone is asked first, unless it chose to always accept from that one; an
-unanswered file waits for up to a day. The laptop keeps a file in a temporary folder until it is passed on, and copied text in memory only. This is new and not yet widely tested on two real phones.
+**Directly (0.12), without a laptop.** On both phones open *More > Phones*. One shows its code, the other scans it, and the first one taps *Pair*. From then on photos, files and copied
+text go straight from one to the other, end-to-end encrypted.
+
+- On the same Wi-Fi or a hotspot they find each other by themselves; on different networks they connect over the internet, directly where the networks allow it, otherwise through a relay that cannot read anything.
+- No network at all? *No Wi-Fi? Connect the phones directly* links the two by radio (Wi-Fi Direct). Both people tap it.
+- The other phone is asked first, unless it chose *Always accept* from that one. A transfer that is cut off goes on where it stopped, and a file is kept only if it arrived whole.
+- *Stay reachable* receives while SyncPad is closed, for a little more battery and with a notification. It is off from the start.
+
+**Through the laptop (0.10).** Phones that are paired with the same laptop can also send to each other through it, and two directly paired phones use that way by themselves when they cannot reach each other.
+On the laptop: More > *Phone to phone* (choosing files there needs *Phone files* on the sending phone). An unanswered file waits for up to a day. The laptop keeps a file in a temporary folder until it is passed on, and copied text in memory only.
+
+Phone to phone is new and not yet widely tested on two real phones, above all the radio link.
+
+## The phone app
+
+Since 0.12 it looks like the laptop window: light, dark, or as Android has it (More > Settings, or the sun and moon under More). *More* opens with a map of your devices: how each is connected,
+its delay and this phone's battery, with quick actions below. *Search* there finds pages, settings, your deck keys and things to do on the laptop.
 
 ## The laptop window
 
@@ -145,7 +159,7 @@ A paired phone has full control of the laptop, so press *Forget* if you lose it.
 What the clipboard history keeps, and what never, is under [Clipboard history](#clipboard-history-010).
 
 Away from home, iroh's free address and relay servers help the two find each other. A relay sees only
-encrypted traffic, plus addresses and amounts. Both apps ask GitHub for the newest version number now
+encrypted traffic, plus addresses and amounts. The same goes for two phones paired directly. A phone's pairing code works once and for two minutes. Both apps ask GitHub for the newest version number now
 and then; turn that off in Settings. Nothing else leaves your devices.
 
 ## Updates

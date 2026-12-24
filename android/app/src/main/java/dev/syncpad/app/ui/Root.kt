@@ -248,6 +248,7 @@ private fun Header(hub: Hub, title: String?, small: Boolean, laptop: Boolean, fi
         else -> null to "Offline"
     }
     val here = if (hub.usingBt) hub.hid.name else if (hub.laptops.isEmpty()) "SyncPad" else name
+    val low = LocalConfiguration.current.screenHeightDp < 480            // sideways: no height for a second row
     Column(Modifier.fillMaxWidth().background(Deep).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(58.dp).padding(start = if (title != null) 4.dp else 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (title != null) Box(Modifier.size(48.dp).tap(CircleShape, color = Deep, held = Deep3, onTap = back), contentAlignment = Alignment.Center) {
@@ -257,6 +258,7 @@ private fun Header(hub: Hub, title: String?, small: Boolean, laptop: Boolean, fi
                 Text(it, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Gap(10)
+            if (find != null && low) Box(Modifier.size(48.dp).tap(CircleShape, color = Deep, held = Deep3, onTap = find), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, "Search", tint = BarInk, modifier = Modifier.size(22.dp)) }
             // How the laptop is connected says nothing about phones.
             if (laptop) Row(Modifier.tap(Pill, color = Deep2, held = Deep3, onTap = open).height(40.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -266,7 +268,7 @@ private fun Header(hub: Hub, title: String?, small: Boolean, laptop: Boolean, fi
                 Text(text, color = if (icon != null) Color.White else BarInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = Numbers)
             }
         }
-        if (find != null) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (find != null && !low) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.weight(1f).tap(R12, color = Deep2, held = Deep3, onTap = find).height(44.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                 Icon(Icons.Rounded.Search, null, tint = BarInk, modifier = Modifier.size(20.dp))
                 Text("Search", color = BarInk, fontSize = 15.sp)

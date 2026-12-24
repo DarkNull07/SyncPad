@@ -141,7 +141,7 @@ class SiteShots {
         fun await(ok: () -> Boolean) { val end = System.currentTimeMillis() + 12_000; while (!ok()) { check(System.currentTimeMillis() < end); idle(30) } }
         try {
             hub.pair(Laptop.parse(p.inputStream.bufferedReader().readLine())!!)
-            rule.setContent { Root(shell(), Tab.MORE, "browse") }
+            hub.theme = 2; rule.setContent { Root(shell(), Tab.MORE, "browse") }
             await { hub.status.phase == Phase.CONNECTED && has("Drives") }
             rule.onNodeWithText("SyncPad").performScrollTo().performClick()
             await { has("packing list.txt") }
