@@ -192,7 +192,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
             list.forEach { if (ok) it.item = it.item.copy(state = Item.ACCEPTED) else finish(it, Item.DECLINED) }
             val b = batch.substringAfter(' ')
             owe(lane(r.peer), "answer $b", { PeerWire.answer(b, ok) }) { m ->
-                if (m.optString("why") == "gone") rows.filter { it.item.batch == batch && !it.item.out }.forEach { finish(it, Item.FAILED, "restarted") }
+                if (m.optString("why") in setOf("gone", "unpaired")) rows.filter { it.item.batch == batch && !it.item.out }.forEach { finish(it, Item.FAILED, "restarted") }
             }
             if (ok) list.forEach(::take)                            // at once: fetching says yes as well
         }
@@ -369,6 +369,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
 
     /** The other phone has to hear this, now or once it is there. */
     private fun owe(l: Lane, key: String, body: () -> JSONObject?, heard: (JSONObject) -> Unit) {
+        if (book[l.peer] == null) return
         l.owed.remove(key)
         l.owed[key] = Letter(body, heard)
         while (l.owed.size > 600) l.owed.remove(l.owed.keys.first())
@@ -459,7 +460,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     }
 
     /** What this phone sends to that one, and nobody else's. */
-    private fun mine(l: Lane, id: String) = rows.firstOrNull { it.item.out && it.peer == l.peer && it.item.id == id && !it.item.over }
+    private fun mine(l: Lane, id: String) = batches.values.firstOrNull { it.peer == l.peer && !it.moved && id in it.ids }?.rows?.firstOrNull { it.item.id == id && !it.item.over }
     private fun batch(r: P2p.Row) = batches[r.item.batch.substringAfter(' ')]
 
     private fun offered(l: Lane, m: JSONObject): JSONObject {
@@ -558,11 +559,11 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
         val full = ArrayBlockingQueue<Piece>(DEPTH + 2)
         private val free = ArrayBlockingQueue<ByteArray>(DEPTH + 2)
         @Volatile var closed = false; private set
+        private val length = size + 1
         init {
-            repeat(DEPTH) { free.add(ByteArray(if (it == 0) size + 1 else 0)) }
+            repeat(DEPTH) { free.add(ByteArray(if (it == 0) length else 0)) }
             pool.execute { try { src.read(at, this) } catch (e: Failed) { full.offer(Piece(why = e.why)) } catch (_: Exception) { full.offer(Piece(why = "read")) } }
         }
-        private val length = size + 1
         fun empty(): ByteArray = free.take().let { if (it.size == length) it else ByteArray(length) }        // a small file needs only one
         fun put(p: Piece) { full.offer(p) }
         fun back(b: ByteArray) { free.offer(b) }
@@ -573,12 +574,14 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     private fun give(l: Lane, t: Talk, id: String, at: Long): Boolean {
         var no = "gone"
         val r = onMain {
-            val r = rows.firstOrNull { it.item.out && it.peer == l.peer && it.item.id == id }
+            val b = batches.values.firstOrNull { it.peer == l.peer && id in it.ids }
+            val r = b?.rows?.firstOrNull { it.item.id == id }
             when {
-                r == null -> { if (batches.values.any { it.peer == l.peer && it.moved && id in it.ids }) no = "moved"; null }
+                b?.moved == true -> { no = "moved"; null }
+                r == null -> null
                 r.item.over -> { if (r.item.state == Item.CANCELLED) no = "cancelled" else if (r.item.why in PeerWire.SENDER) no = r.item.why; null }
                 else -> {
-                    batch(r)?.answered = true                       // only its person could make it ask for this
+                    b.answered = true                               // only its person could make it ask for this
                     r.item = r.item.copy(state = Item.ACCEPTED, full = false)
                     r.line?.let { old -> pool.execute { runCatching { old.close() } } }         // the newest one counts
                     r.line = t; r.lost = false; r.moved = at.coerceAtLeast(0)
@@ -665,7 +668,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
         var t: Talk? = null
         try {
             val uri = save(r.item.name) { out -> t = fetch(r, l, out, Long.MAX_VALUE).first }
-            confirm(r, l, t!!)
+            t?.let { confirm(r, l, it) }
             t = null
             return uri
         } catch (e: Exception) {
@@ -676,15 +679,14 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
     private fun pullText(r: P2p.Row, l: Lane): Uri? {
         val out = ByteArrayOutputStream()
         val (t, secret) = fetch(r, l, out, PeerWire.TEXT_BYTES)
-        t.use {
-            onMain { if (r.item.over) throw Refused(); copied(String(out.toByteArray()).take(P2pWire.MAX_TEXT), secret); hub.notice = "Copied from ${r.item.who}" }
-            confirm(r, l, t)
-        }
+        try { onMain { if (!r.item.over) { copied(String(out.toByteArray()).take(P2pWire.MAX_TEXT), secret); hub.notice = "Copied from ${r.item.who}" } } }
+        catch (e: Exception) { t.close(); throw Failed("save") }
+        confirm(r, l, t)
         return null
     }
 
     /** Tells the sender that it is saved, while the next file is on its way already. */
-    private fun confirm(r: P2p.Row, l: Lane, t: Talk) {
+    private fun confirm(r: P2p.Row, l: Lane, t: Talk) = job(pool) {
         val id = r.item.id
         try { t.say(PeerWire.saved(id)); t.hear() } catch (_: Exception) { main.post { owe(l, "saved $id", { PeerWire.saved(id) }) {} } }
         t.close()
@@ -730,6 +732,7 @@ class PeerShare internal constructor(private val ctx: Context, private val hub: 
             if (tries > 1) main.post { if (!r.item.over) r.lost = true }
             if (wait == null) { l.asleep = true; main.post { hub.mirrorEnded() } }      // nothing is held for it any more
             try { l.rest(seen, wait ?: (LIFE / 24)) } finally { l.asleep = false }
+            if (l.rings != seen) tries = minOf(tries, 2)
         }
         @Suppress("UNREACHABLE_CODE") error("")
     }
