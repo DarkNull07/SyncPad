@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SyncPad: your phone is the trackpad</title>
-<meta name="description" content="SyncPad turns an Android phone into a trackpad, keyboard, air mouse, shortcut deck, gamepad and file browser for a Windows laptop, shows and controls the phone on the laptop, and lets one laptop control another. Over USB, Wi-Fi, Bluetooth or the internet. Free and open source.">
-<meta name="theme-color" content="#0D0E10">
+<meta name="description" content="SyncPad turns an Android phone into a trackpad, keyboard, air mouse, shortcut deck, gamepad and file browser for a Windows laptop, shows and controls the phone on the laptop, sends files between phones, and lets one laptop control another. Over USB, Wi-Fi, Bluetooth or the internet. Free and open source.">
+<meta name="theme-color" content="#0E0F0C">
 <meta property="og:title" content="SyncPad: your phone is the trackpad">
 <meta property="og:description" content="Trackpad, keyboard, air mouse, deck and files for your Windows laptop, and the phone's screen on the laptop. Free and open source.">
 <meta property="og:image" content="https://syncpad-dark.vercel.app/img/og.png">
@@ -14,269 +14,253 @@
 <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/hanken.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#download">Skip to download</a>
-<canvas class="field" aria-hidden="true"></canvas>
 
-<nav class="nav glass" aria-label="Main">
-  <a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="8.5" y="3.5" width="15" height="25" rx="4.5"/><circle cx="16" cy="12" r="2.6"/></svg>SyncPad</a>
-  <a class="opt" href="#connect">Connections</a>
-  <a class="opt" href="#does">Features</a>
-  <a class="opt" href="#mirror">Phone screen</a>
-  <a class="opt" href="#link">Laptops</a>
-  <a class="opt" href="#safe">Security</a>
-  <a class="hub" href="https://github.com/DarkNull07/SyncPad">GitHub<span class="stars-n" hidden></span></a>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.6M12 19.4V21M3 12h1.6M19.4 12H21M5.6 5.6l1.2 1.2M17.2 17.2l1.2 1.2M5.6 18.4l1.2-1.2M17.2 6.8l1.2-1.2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.2A8 8 0 0 1 9.8 4 8 8 0 1 0 20 14.2z"/></symbol>
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M9 11V6.5a2 2 0 0 1 4 0V11M13 10.5a1.8 1.8 0 0 1 3.5 0v1a1.7 1.7 0 0 1 3 1V15a6 6 0 0 1-6 6h-1.8a6 6 0 0 1-4.6-2.2L4.6 15.4a1.7 1.7 0 0 1 2.5-2.3L9 15"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M4.5 9.5a11 11 0 0 1 15 0M7.5 13a6.5 6.5 0 0 1 9 0M10.5 16.4a2.3 2.3 0 0 1 3 0M12 19.5v.1"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.8"/><path d="M10.8 18.5h2.4"/></symbol>
+  <symbol id="i-lap" viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10.5" rx="1.8"/><path d="M2.5 19h19"/></symbol>
+  <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+  <symbol id="i-o" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.4-2h5.2L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.2"/></symbol>
+  <symbol id="i-pic" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 5-4.5 3 2.5 3-3 4 4"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 4h12v16H6zM9 9h6M9 13h6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 0 0-13 0c0 5 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2.5"/><path d="M7 10.5h.1M10.5 10.5h.1M14 10.5h.1M17 10.5h.1M8.5 14h7"/></symbol>
+  <symbol id="i-ptr" viewBox="0 0 24 24"><path d="M6 4v14.5l3.9-3.6 2.6 5.9 2.6-1.2-2.6-5.7h5.3z"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-.8 6 3.3 3.5h-11L9.8 10zM12 13.5V20"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h8"/></symbol>
+  <symbol id="i-url" viewBox="0 0 24 24"><path d="m10 14 4-4M11 7.5l1.5-1.5a3.9 3.9 0 0 1 5.5 5.5L16.5 13M13 16.5 11.5 18A3.9 3.9 0 0 1 6 12.5L7.5 11"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><path d="M9 19c-4 1.3-4-2-5.5-2.5M15 21v-3.3c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.4 3 5.4 3.3 5.4 3.3a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.7c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
+  <symbol id="i-cur" viewBox="0 0 24 30"><path d="M2 2v21.5l5.4-5 3.7 8.6 4-1.7-3.7-8.4h7.6z"/></symbol>
+</defs></svg>
+
+<header class="top">
+  <a class="brand" href="#top"><i class="logo" aria-hidden="true"></i>SyncPad</a>
+  <nav class="nav" aria-label="Main">
+    <i class="ind" aria-hidden="true"></i>
+    <a href="#connect">Connect</a>
+    <a href="#does">Features</a>
+    <a href="#mirror">Phone screen</a>
+    <a href="#link">Laptops</a>
+    <a href="#phones">Phones</a>
+    <a href="#safe">Security</a>
+  </nav>
+  <button class="find" type="button" data-find aria-label="Search" aria-keyshortcuts="Control+K"><svg><use href="#i-find"/></svg><span>Search</span><kbd>Ctrl</kbd><kbd>K</kbd></button>
+  <a class="ib hub" href="https://github.com/DarkNull07/SyncPad" aria-label="SyncPad on GitHub"><svg><use href="#i-git"/></svg><span class="stars-n" hidden></span></a>
+  <button class="ib thm" type="button" data-theme-toggle aria-label="Switch between light and dark"><svg class="sun"><use href="#i-sun"/></svg><svg class="moon"><use href="#i-moon"/></svg></button>
   <a class="go" href="#download">Download</a>
-</nav>
+</header>
 
 <main id="top">
 
 <section class="hero">
+  <h1>Your phone is the trackpad.</h1>
   <div class="say">
-    <h1><span class="ln"><i>Your phone</i></span> <span class="ln"><i>is the trackpad.</i></span></h1>
-    <div class="row">
-      <p class="lead">A precise trackpad, a full keyboard, an air mouse and your laptop's files, in your hand. And the phone's screen on the laptop, when you want it the other way round. For Android and Windows, free and open source.</p>
-      <p class="acts">
-        <a class="btn main" data-dl="windows" href="/download/windows">Get it for Windows</a>
-        <a class="btn" data-dl="android" href="/download/android">Get it for Android</a>
-      </p>
+    <p class="lead">A precise trackpad, a full keyboard, an air mouse and your laptop's files, in your hand. And the phone's screen on the laptop, when you want it the other way round.</p>
+    <div class="acts">
+      <a class="btn main" data-dl="windows" href="/download/windows">Get it for Windows</a>
+      <a class="btn" data-dl="android" href="/download/android">Get it for Android</a>
+      <p class="fine">Free and open source. Android 9 or newer, Windows 10 or 11.</p>
     </div>
   </div>
 
-  <div class="stage" role="img" aria-label="A phone controlling a laptop. Dragging on the phone moves the cursor on the laptop, and tapping picks up the sun.">
-    <div class="laptop">
-      <div class="lid"><div class="lcd">
-        <svg class="sky" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs>
-            <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop class="s0" offset="0"/><stop class="s1" offset=".78"/></linearGradient>
-            <radialGradient id="h"><stop class="h0" offset="0" stop-opacity=".55"/><stop class="h1" offset="1" stop-opacity="0"/></radialGradient>
-          </defs>
-          <rect width="1600" height="1000" fill="url(#g)"/>
-          <g class="stars" fill="#fff"></g>
-          <circle class="halo" r="330" fill="url(#h)"/>
-          <circle class="sun" r="84"/>
-          <path class="m1" d="M0 640C180 560 330 690 520 600S860 500 1030 610s340 60 570-60v450H0z"/>
-          <path class="m2" d="M0 740c220-110 380 70 600-20s420-120 620 10 240 40 380-20v290H0z"/>
-          <path class="m3" d="M0 860c260-90 470 60 760-30s520-60 840 40v130H0z"/>
-        </svg>
-        <span class="clock">5:42</span>
-        <svg class="cursor" viewBox="0 0 24 30" aria-hidden="true"><path d="M2 2v21.5l5.4-5 3.7 8.6 4-1.7-3.7-8.4h7.6z"/></svg>
-      </div></div>
-      <div class="deckbase"></div>
+  <div class="stage play">
+    <div class="laptop" aria-hidden="true">
+      <div class="lcd">
+        <svg class="wall" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop class="s0" offset="0"/><stop class="s1" offset=".8"/></linearGradient></defs><rect width="1600" height="1000" fill="url(#g)"/><circle class="orb" cx="1290" cy="250" r="92"/><path class="m1" d="M0 640C180 560 330 690 520 600S860 500 1030 610s340 60 570-60v450H0z"/><path class="m2" d="M0 740c220-110 380 70 600-20s420-120 620 10 240 40 380-20v290H0z"/><path class="m3" d="M0 860c260-90 470 60 760-30s520-60 840 40v130H0z"/></svg>
+        <div class="w" data-page="home">
+          <div class="w-t"><i class="logo"></i><b>SyncPad</b><span class="w-s"><svg><use href="#i-find"/></svg>Search</span><button tabindex="-1" type="button" class="w-sun" data-hit="sun"><svg class="sun"><use href="#i-sun"/></svg><svg class="moon"><use href="#i-moon"/></svg></button><i class="w-c"></i><i class="w-c m"></i><i class="w-c x"></i></div>
+          <div class="w-n"><i class="ind"></i><button tabindex="-1" type="button" data-hit="home">Overview</button><button tabindex="-1" type="button" data-hit="laps">Laptops</button><button tabindex="-1" type="button" data-hit="files">Files</button><button tabindex="-1" type="button" data-hit="screen">Phone screen</button></div>
+          <div class="w-b">
+            <div class="w-p" data-p="home"><div class="w-h">SyncPad</div>
+              <div class="w-map"><svg viewBox="0 0 100 36" preserveAspectRatio="none"><path class="air" d="M50 17H16"/><path d="M50 17H84"/></svg>
+                <span class="n" data-x="1"><i class="dv lap2"></i><b>Kitchen laptop</b><small>Wi-Fi · 5 ms</small></span><span class="n me" data-x="2"><i class="dv lap2"></i><b>This laptop</b><small>Ready</small></span><span class="n" data-x="3"><i class="dv ph2"></i><b>Your phone</b><small>USB · 2 ms</small></span></div>
+              <div class="w-q"><span>Send files</span><span>Copy text</span><span>See the phone</span></div></div>
+            <div class="w-p" data-p="laps"><div class="w-h">Laptops</div><div class="w-arr"><span>This laptop</span><i></i><span class="o">Kitchen laptop</span></div></div>
+            <div class="w-p" data-p="files"><div class="w-h">Files</div><div class="w-f"><p><i>MP4</i><span><b>trail-run-final.mp4</b><u></u></span></p><p><i>PDF</i><span><b>Reading list.pdf</b><small>Saved</small></span></p><p><i>JPG</i><span><b>ridge at dawn.jpg</b><small>Sent to your phone</small></span></p></div></div>
+            <div class="w-p" data-p="screen"><div class="w-ph"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="w-bar"><i></i><i></i><i></i><i></i></div></div>
+          </div>
+        </div>
+        <svg class="cursor" viewBox="0 0 24 30"><path d="M2 2v21.5l5.4-5 3.7 8.6 4-1.7-3.7-8.4h7.6z"/></svg>
+      </div>
+      <div class="base"></div>
     </div>
-    <div class="phone hero-phone">
-      <img src="/img/pad.webp" width="540" height="1110" alt="" fetchpriority="high">
+    <div class="phone hero-phone" role="img" aria-label="The SyncPad trackpad on a phone. Drag on it to move the pointer on the laptop behind it. Tapping the sun there turns this page light or dark.">
+      <img class="d" src="/img/pad.webp" width="540" height="1110" alt="" fetchpriority="high"><img class="l" src="/img/pad-light.webp" width="540" height="1110" alt="" loading="lazy">
       <div class="touch"><i class="finger"></i></div>
-      <span class="hint">Drag here. Tap the sun.</span>
+      <span class="hint">Drag here.<br>Tap the <em class="hd">sun</em><em class="hl">moon</em>.</span>
     </div>
   </div>
 </section>
 
 <section class="connect" id="connect">
-  <div class="pin">
-    <header><h2>Near or far. It picks the best way.</h2></header>
-    <div class="word" aria-hidden="true"><span>USB</span><span>Wi-Fi</span><span>Bluetooth</span><span>Anywhere</span></div>
+  <header class="split"><h2>Near or far, it finds the way.</h2><p class="lead">Drag the phone away from the laptop. On Automatic, SyncPad uses the cable first, then Wi-Fi, then the internet.</p></header>
+  <div class="stage reach">
     <canvas class="wire" aria-hidden="true"></canvas>
-    <ol class="modes">
-      <li class="on"><h3>USB</h3><p>The smooth one. About 2 ms to the laptop, on any network or none.</p></li>
-      <li><h3>Wi-Fi</h3><p>No cable, every feature. It finds your laptop and comes back by itself.</p></li>
-      <li><h3>Bluetooth</h3><p>A real mouse, keyboard and game controller. Nothing to install on the computer.</p></li>
-      <li><h3>Anywhere</h3><p>Another Wi-Fi, or mobile data. It finds your laptop over the internet and goes direct when the networks allow.</p></li>
-    </ol>
-    <p class="fine">Delay as shown by the app on a tested phone. Yours depends on your hardware and network.</p>
+    <div class="dv lapdv" aria-hidden="true"></div>
+    <div class="dv phdv" aria-hidden="true"><img src="/img/pad.webp" width="540" height="1110" alt="" loading="lazy" draggable="false"></div>
+    <span class="tag" aria-hidden="true">USB</span>
   </div>
+  <div class="modes" role="group" aria-label="Ways to connect">
+    <button type="button" class="on"><b>USB</b><span>The smooth one. About 2 ms to the laptop, on any network or none.</span></button>
+    <button type="button"><b>Bluetooth</b><span>A real mouse, keyboard and game controller, with nothing to install on the computer. You pick this one yourself.</span></button>
+    <button type="button"><b>Wi-Fi</b><span>No cable, every feature. It finds your laptop and comes back by itself.</span></button>
+    <button type="button"><b>Anywhere</b><span>Another Wi-Fi, or mobile data. It goes direct when the networks allow.</span></button>
+  </div>
+  <p class="fine">Delay as shown by the app on a tested phone. Yours depends on your hardware and network.</p>
 </section>
 
 <section class="does" id="does">
-  <header><h2>One phone,<br>a desk's worth of input.</h2></header>
-  <div class="track">
-    <div class="holder"><div class="phone show">
-      <img data-i="0" class="on" src="/img/pad.webp" width="540" height="1110" alt="The trackpad screen" loading="lazy">
-      <img data-i="1" src="/img/shortcut.webp" width="540" height="1110" alt="Building a shortcut from Win, Shift and S, then Ctrl and V" loading="lazy">
-      <img data-i="2" src="/img/air.webp" width="540" height="1110" alt="The air mouse, held to point" loading="lazy">
-      <img data-i="3" src="/img/files.webp" width="540" height="1110" alt="Browsing a laptop folder on the phone" loading="lazy">
-      <img data-i="4" src="/img/share.webp" width="540" height="1110" alt="Sending files with progress" loading="lazy">
-      <img data-i="5" class="wide" src="/img/gamepad.webp" width="1110" height="526" alt="The game controller" loading="lazy">
-      <span class="dots"><i></i><i></i><i></i></span>
-    </div>
-      <div class="fx caps" data-f="1" aria-hidden="true"><b>Win</b><b>Shift</b><b>S</b></div>
-      <div class="fx pics" data-f="3" aria-hidden="true"><i></i><i></i></div>
-      <div class="fx send" data-f="4" aria-hidden="true"><span>trail-run-final.mp4</span><u><i></i></u></div>
-    </div>
-    <div class="steps">
-      <article><h3>A trackpad that feels like one</h3><p>Slow fingers get precision, fast ones cross the screen. Two-finger scrolling with momentum, pinch, tap and drag, three and four finger swipes. A lost Wi-Fi packet never loses movement.</p></article>
-      <article><h3>Shortcuts you record, not spell</h3><p>Press the keys on your laptop and they land on your phone as a deck key. Chain several to run in order. Or tap them together from a key grid.</p></article>
-      <article><h3>Point from across the room</h3><p>Hold the button and move the phone. It reads gravity, so it works however you hold it. Slides mode adds a timer, a laser and one very large Next.</p></article>
-      <article><h3>Your laptop's files, in hand</h3><p>Browse, search and preview. Save a file to your phone, take a whole folder as a zip, or open something on the laptop. Deleting only ever means the Recycle Bin.</p></article>
-      <article><h3>Send things without thinking</h3><p>Share from any app, or drop files on the SyncPad window. You see the progress and speed, and you can cancel. The clipboard can follow you too.</p></article>
-      <article><h3>Turn it sideways and play</h3><p>Over Bluetooth, Windows sees a real controller with no driver. Over USB and Wi-Fi it presses keyboard keys instead.</p></article>
-    </div>
+  <header class="split"><h2>One phone, a desk's worth of input.</h2>
+    <div class="seg tabs" role="group" aria-label="Show a feature"><i class="ind" aria-hidden="true"></i><button type="button">Pad</button><button type="button">Deck</button><button type="button">Air</button><button type="button">Files</button><button type="button">Share</button><button type="button">Play</button><button type="button">More</button></div></header>
+  <div class="rail" tabindex="0" role="region" aria-label="Features, scroll sideways">
+    <article class="black" data-n="pad"><div class="stage"><div class="phone"><img class="d" src="/img/pad.webp" width="540" height="1110" alt="Trackpad" loading="lazy" draggable="false"><img class="l" src="/img/pad-light.webp" width="540" height="1110" alt="Trackpad" loading="lazy" draggable="false"></div></div><h3>A trackpad that feels like one</h3><p>Slow fingers get precision, fast ones cross the screen. Two-finger scrolling with momentum, pinch, tap and drag, three and four finger swipes. A lost Wi-Fi packet never loses movement.</p></article>
+    <article class="lime" data-n="deck"><div class="stage"><div class="phone"><img class="d" src="/img/deck.webp" width="540" height="1110" alt="The deck" loading="lazy" draggable="false"><img class="l" src="/img/deck-light.webp" width="540" height="1110" alt="The deck" loading="lazy" draggable="false"></div></div><h3>Shortcuts you record, not spell</h3><p>Press the keys on your laptop and they land on your phone as a deck key. Chain several to run in order. Or tap them together from a key grid.</p></article>
+    <article class="black" data-n="air"><div class="stage"><div class="phone"><img class="d" src="/img/air.webp" width="540" height="1110" alt="The air mouse, held to point" loading="lazy" draggable="false"><img class="l" src="/img/air-light.webp" width="540" height="1110" alt="The air mouse, held to point" loading="lazy" draggable="false"></div></div><h3>Point from across the room</h3><p>Hold the button and move the phone. It reads gravity, so it works however you hold it. Slides mode adds a timer, a laser and one very large Next.</p></article>
+    <article class="card" data-n="files"><div class="stage"><div class="phone"><img class="d" src="/img/files.webp" width="540" height="1110" alt="A laptop folder on the phone" loading="lazy" draggable="false"><img class="l" src="/img/files-light.webp" width="540" height="1110" alt="A laptop folder on the phone" loading="lazy" draggable="false"></div></div><h3>Your laptop's files, in hand</h3><p>Browse, search and preview. Save a file to your phone, take a whole folder as a zip, or open something on the laptop. Deleting only ever means the Recycle Bin.</p></article>
+    <article class="black" data-n="share"><div class="stage"><div class="phone"><img class="d" src="/img/share.webp" width="540" height="1110" alt="Sending files with progress" loading="lazy" draggable="false"><img class="l" src="/img/share-light.webp" width="540" height="1110" alt="Sending files with progress" loading="lazy" draggable="false"></div></div><h3>Send things without thinking</h3><p>Share from any app, or drop files on the SyncPad window. You see the progress and speed, and you can cancel. The clipboard can follow you too.</p></article>
+    <article class="lime land" data-n="gamepad"><div class="stage"><div class="phone"><img class="d" src="/img/gamepad.webp" width="1110" height="526" alt="The game controller" loading="lazy" draggable="false"><img class="l" src="/img/gamepad-light.webp" width="1110" height="526" alt="The game controller" loading="lazy" draggable="false"></div></div><h3>Turn it sideways and play</h3><p>Over Bluetooth, Windows sees a real controller with no driver. Over USB and Wi-Fi it presses keyboard keys instead.</p></article>
+    <article class="card" data-n="home"><div class="stage"><div class="phone"><img class="d" src="/img/home.webp" width="540" height="1110" alt="The device map under More" loading="lazy" draggable="false"><img class="l" src="/img/home-light.webp" width="540" height="1110" alt="The device map under More" loading="lazy" draggable="false"></div></div><h3>Everything in its place</h3><p>More starts with a map of your devices: how each is connected, its delay and what you can do next. Search finds pages, settings, deck keys and things to do on the laptop.</p></article>
   </div>
 </section>
 
 <section class="mirror" id="mirror">
-  <h2>Now the other way:<br>your phone, on the laptop.</h2>
-  <p class="lead">Press Start on the laptop and agree on the phone. Its screen is there, live, and your mouse and keyboard work on it. Over a cable, Wi-Fi or the internet.</p>
-  <div class="both">
-    <svg class="pic see" viewBox="0 0 640 336" role="img" aria-label="A phone's screen shown inside a window on a laptop. A click on an app in the window opens it on the phone too.">
-      <defs>
-        <clipPath id="pc"><rect width="100" height="206" rx="13"/></clipPath>
-        <g id="ph" clip-path="url(#pc)">
-          <rect class="p-bg" width="100" height="206"/>
-          <rect class="p-t a" x="10" y="26" width="22" height="22" rx="7"/><rect class="p-t b" x="39" y="26" width="22" height="22" rx="7"/><rect class="p-t c" x="68" y="26" width="22" height="22" rx="7"/>
-          <rect class="p-t d" x="10" y="57" width="22" height="22" rx="7"/><rect class="p-t e" x="39" y="57" width="22" height="22" rx="7"/><rect class="p-t a" x="68" y="57" width="22" height="22" rx="7"/>
-          <rect class="p-t c" x="10" y="88" width="22" height="22" rx="7"/><rect class="p-t b" x="39" y="88" width="22" height="22" rx="7"/>
-          <g class="p-app"><rect class="p-e" width="100" height="206" rx="13"/><rect class="p-l" x="12" y="28" width="46" height="9" rx="4.5"/><rect class="p-l q" x="12" y="50" width="76" height="40" rx="8"/><rect class="p-l q" x="12" y="98" width="76" height="6" rx="3"/><rect class="p-l q" x="12" y="111" width="58" height="6" rx="3"/><rect class="p-l q" x="12" y="132" width="76" height="40" rx="8"/></g>
-          <rect class="p-h" x="34" y="197" width="32" height="3" rx="1.5"/>
-        </g>
-      </defs>
-      <rect class="v-lid" x="22" y="14" width="452" height="300" rx="16"/><rect class="v-lcd" x="34" y="26" width="428" height="276" rx="8"/><rect class="v-base" x="0" y="318" width="496" height="14" rx="7"/>
-      <rect class="v-win" x="62" y="44" width="372" height="242" rx="12"/><circle class="v-dot" cx="80" cy="58" r="3"/><circle class="v-dot" cx="92" cy="58" r="3"/><circle class="v-dot" cx="104" cy="58" r="3"/>
-      <rect class="v-line" x="84" y="92" width="92" height="12" rx="6"/><rect class="v-line q" x="84" y="116" width="116" height="7" rx="3.5"/><rect class="v-line q" x="84" y="131" width="84" height="7" rx="3.5"/><rect class="v-live" x="84" y="160" width="54" height="22" rx="11"/>
-      <use href="#ph" x="262" y="70"/>
-      <path class="v-wire" d="M480 200C500 172 508 172 524 190"/>
-      <rect class="v-phone" x="526" y="108" width="110" height="216" rx="18"/><use href="#ph" x="531" y="113"/>
-      <circle class="v-ring" cx="312" cy="138" r="17"/>
-      <g class="v-ptr"><path d="M0 0V24L6.6 18.1 11.4 28.3 15.7 26.4 11 16.5H19.4Z"/></g>
-    </svg>
-    <dl class="same">
-      <div><dt>Click, hold and drag</dt><dd>Tap, press, swipe</dd></div>
-      <div><dt>Wheel</dt><dd>Scroll</dd></div>
-      <div><dt>Right button</dt><dd>Back</dd></div>
-      <div><dt>Middle button</dt><dd>Home</dd></div>
-      <div><dt>Keyboard</dt><dd>Types on the phone</dd></div>
-    </dl>
+  <header class="split"><h2>Now the other way: your phone, on the laptop.</h2><p class="lead">Press Start on the laptop and agree on the phone. Its screen is there, live, and your mouse and keyboard work on it. Try it: these two are connected.</p></header>
+  <div class="duo">
+    <div class="win">
+      <div class="win-t"><i class="logo" aria-hidden="true"></i><b>SyncPad</b><small>Phone screen</small></div>
+      <div class="win-b">
+        <ul class="tips"><li><svg><use href="#i-ptr"/></svg>Click to tap</li><li><svg><use href="#i-back"/></svg>Right click goes back</li><li><svg><use href="#i-keys"/></svg>Just type, it lands on the phone</li></ul>
+        <div class="phone vph" tabindex="0" role="application" aria-label="A small phone you can use here. Press its apps, or open Notes and type."><div class="pui">
+          <div class="p-home"><time>9:41</time><div class="p-g"><button type="button" data-app="photos"><i><svg><use href="#i-pic"/></svg></i>Photos</button><button type="button" data-app="notes"><i><svg><use href="#i-note"/></svg></i>Notes</button><button type="button" data-app="music"><i><svg><use href="#i-play"/></svg></i>Music</button><button type="button" data-app="map"><i><svg><use href="#i-map"/></svg></i>Map</button></div></div>
+          <div class="p-app" data-a="photos"><b>Photos</b><div class="p-ph"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          <div class="p-app" data-a="notes"><b>Notes</b><p class="p-n"></p></div>
+          <div class="p-app" data-a="music"><b>Music</b><div class="p-m"><i></i><i></i><i></i><i></i><i></i></div><small>Hear it on the laptop too, if you like.</small></div>
+          <div class="p-app" data-a="map"><b>Map</b><svg class="p-r" viewBox="0 0 100 130"><path class="r0" d="M-5 40C30 30 40 70 105 55M30-5C40 40 20 80 45 135M80-5C70 30 85 90 70 135"/><path class="r1" d="M18 110C30 80 26 62 40 58s30 4 38-22"/><circle cx="78" cy="36" r="5"/></svg></div>
+        </div></div>
+        <div class="tools" role="toolbar" aria-label="Phone buttons"><button type="button" data-t="back" aria-label="Back"><svg><use href="#i-back"/></svg></button><button type="button" data-t="home" aria-label="Home"><svg><use href="#i-o"/></svg></button><button type="button" data-t="pic" aria-label="Take a picture of the screen"><svg><use href="#i-cam"/></svg></button></div>
+        <div class="snap" aria-hidden="true"><div></div><span>Copied and saved</span></div>
+      </div>
+    </div>
+    <div class="phone real" aria-hidden="true"></div>
   </div>
-  <dl class="rows">
-    <div><dt>Set up with the cable</dt><dd>This feels best. Turn on USB debugging, plug the phone in and press Set up over the cable. You can unplug it afterwards. When the phone restarts, plug it in once more. Some phones also need a switch in Developer options, and SyncPad tells you which.</dd></div>
-    <div><dt>Or without any cable</dt><dd><a href="#download">SyncPad Control</a> is a small add-on app that taps and types for your laptop. SyncPad fetches it for you, and you switch it on in Android's accessibility settings.</dd></div>
-    <div><dt>The phone decides</dt><dd>Android asks before anything is shown. Looking is not touching: control stays off until you allow it, and Ask the phone brings that question up there. You can stop from either side.</dd></div>
-    <div><dt>Start without asking</dt><dd>Turn this on if the question gets in your way. Start on the laptop is then enough while SyncPad is open on the phone, and sharing goes on after the phone locks: unlock it within ten minutes and the picture is back. It needs the cable once, and on some phones a developer option.</dd></div>
-    <div><dt>Its sound too, if you like</dt><dd>Press the speaker, allow it on the phone, and what its apps play comes out of the laptop. The phone goes on playing, so turn it down there if you hear it twice. Off until you ask for it, and only with Android 10 or newer.</dd></div>
-    <div><dt>What you will not see or hear</dt><dd>Apps that protect their content, such as banking and some video, stay black. Calls and some music and video apps do not share their sound.</dd></div>
-  </dl>
+  <div class="more">
+    <details><summary>Set up with the cable</summary><p>This feels best. Turn on USB debugging, plug the phone in and press Set up over the cable. You can unplug it afterwards. When the phone restarts, plug it in once more. Some phones also need a switch in Developer options, and SyncPad tells you which.</p></details>
+    <details><summary>Or without any cable</summary><p><a href="#download">SyncPad Control</a> is a small add-on app that taps and types for your laptop. SyncPad fetches it for you, and you switch it on in Android's accessibility settings.</p></details>
+    <details><summary>The phone decides</summary><p>Android asks before anything is shown. Looking is not touching: control stays off until you allow it, and Ask the phone brings that question up there. You can stop from either side.</p></details>
+    <details><summary>Start without asking</summary><p>Turn this on if the question gets in your way. Start on the laptop is then enough while SyncPad is open on the phone, and sharing goes on after the phone locks: unlock it within ten minutes and the picture is back. It needs the cable once, and on some phones a developer option.</p></details>
+    <details><summary>Its sound too, if you like</summary><p>Press the speaker, allow it on the phone, and what its apps play comes out of the laptop. The phone goes on playing, so turn it down there if you hear it twice. Off until you ask for it, and only with Android 10 or newer.</p></details>
+    <details><summary>What you will not see or hear</summary><p>Apps that protect their content, such as banking and some video, stay black. Calls and some music and video apps do not share their sound.</p></details>
+  </div>
 </section>
 
 <section class="link" id="link">
-  <h2>Two laptops, two ways.</h2>
-  <p class="lead">Run SyncPad on both Windows laptops. Share one mouse and keyboard across them, or open the other one's screen in a window. Pick either, or use both.</p>
+  <header class="split"><h2>Two laptops, two ways.</h2><p class="lead">Run SyncPad on both Windows laptops. Share one mouse and keyboard across them, or open the other one's screen in a window. Pick either, or use both.</p></header>
   <div class="ways">
-    <article>
-      <svg class="pic one" viewBox="0 0 480 214" aria-hidden="true">
-        <g class="w-me"><rect x="36" y="30" width="184" height="118" rx="9"/><rect class="w-base" x="22" y="152" width="212" height="38" rx="8"/></g><rect class="w-key k0" x="66" y="172" width="16" height="9" rx="2.5"/><rect class="w-key k1" x="86" y="172" width="16" height="9" rx="2.5"/><rect class="w-key k2" x="106" y="172" width="16" height="9" rx="2.5"/><rect class="w-key k3" x="126" y="172" width="16" height="9" rx="2.5"/><rect class="w-key k4" x="146" y="172" width="16" height="9" rx="2.5"/><rect class="w-key k5" x="166" y="172" width="16" height="9" rx="2.5"/>
-        <g class="w-ot"><rect x="260" y="30" width="184" height="118" rx="9"/><rect class="w-base" x="246" y="152" width="212" height="8" rx="4"/></g>
-        <rect class="w-note" x="282" y="52" width="104" height="36" rx="7"/><text class="w-type" x="293" y="76"><tspan class="t0">H</tspan><tspan class="t1">e</tspan><tspan class="t2">l</tspan><tspan class="t3">l</tspan><tspan class="t4">o</tspan></text>
-        <path class="w-glow" d="M220 40V138M260 40V138"/>
-        <text class="w-lb" x="128" y="208">This laptop</text><text class="w-lb" x="352" y="180">Other laptop</text><g class="w-ptr"><path d="M0 0V18L5 13.6 8.6 21.2 11.8 19.8 8.3 12.4H14.6Z"/></g>
-      </svg>
+    <article class="wide">
+      <div class="stage cross" aria-hidden="true">
+        <div class="dv lapdv a"><b>This laptop</b></div><i class="seam"></i><div class="dv lapdv b"><b>Kitchen laptop</b></div>
+        <div class="cap"><i><svg><use href="#i-ptr"/></svg></i>Controlling Kitchen laptop<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Esc</kbd></div>
+        <svg class="cursor" viewBox="0 0 24 30"><path d="M2 2v21.5l5.4-5 3.7 8.6 4-1.7-3.7-8.4h7.6z"/></svg>
+      </div>
       <h3>Share mouse and keyboard</h3>
       <p>For two laptops side by side. Push the pointer past the edge of this screen and it is on the other laptop, and your touchpad, wheel and keys go with it. Come back the same way.</p>
     </article>
     <article>
-      <svg class="pic two" viewBox="0 0 480 214" aria-hidden="true">
+      <div class="stage look"><svg class="pic two" viewBox="0 0 480 214" aria-hidden="true">
         <g class="w-me"><rect x="30" y="18" width="248" height="156" rx="10"/><rect class="w-base" x="12" y="178" width="284" height="9" rx="4.5"/></g>
         <rect class="w-win" x="58" y="36" width="192" height="120" rx="8"/><circle class="w-dot" cx="70" cy="45" r="2.5"/><circle class="w-dot" cx="79" cy="45" r="2.5"/>
         <path class="w-pane" d="M58 54H250V148A8 8 0 0 1 242 156H66A8 8 0 0 1 58 148Z"/><rect class="w-sc" x="78" y="68" width="60" height="7" rx="3.5"/><rect class="w-sc" x="78" y="82" width="92" height="7" rx="3.5"/><rect class="w-sc" x="78" y="96" width="76" height="7" rx="3.5"/><rect class="w-hit" x="78" y="118" width="56" height="22" rx="7"/>
         <path class="v-wire" d="M306 100C322 78 334 78 350 96"/>
         <g class="w-ot"><rect x="360" y="66" width="98" height="64" rx="7"/><rect class="w-base" x="350" y="133" width="118" height="6" rx="3"/></g><rect class="w-sc" x="371" y="76" width="34" height="4" rx="2"/><rect class="w-sc" x="371" y="84" width="52" height="4" rx="2"/><rect class="w-sc" x="371" y="92" width="43" height="4" rx="2"/><rect class="w-hit" x="371" y="104" width="31" height="12" rx="4"/>
         <circle class="w-ring" cx="106" cy="129" r="15"/>
-        <text class="w-lb" x="154" y="206">This laptop</text><text class="w-lb" x="409" y="158">Other laptop</text><g class="w-ptr"><path d="M0 0V18L5 13.6 8.6 21.2 11.8 19.8 8.3 12.4H14.6Z"/></g>
-      </svg>
+        <text class="w-lb" x="154" y="206">This laptop</text><text class="w-lb" x="409" y="158">Kitchen laptop</text><g class="w-ptr"><path d="M0 0V18L5 13.6 8.6 21.2 11.8 19.8 8.3 12.4H14.6Z"/></g>
+      </svg></div>
       <h3>View and control</h3>
       <p>For a laptop in another room, or another city. Its screen opens in a window here, and what you click and type happens there. Full screen, a choice of display and picture quality, or only watch.</p>
     </article>
   </div>
-  <dl class="rows">
-    <div><dt>Keys to switch and to come back</dt><dd><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>&larr;</kbd> <kbd>&rarr;</kbd> moves between laptops, <kbd>Scroll Lock</kbd> comes back. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Esc</kbd> always hands control back at once, on either laptop, and no key is left held down.</dd></div>
-    <div><dt>No secret watching</dt><dd>The laptop being viewed shows who is connected, on top of everything, with a Stop button. Stop also keeps that laptop out for half a minute.</dd></div>
-    <div><dt>Copy here, paste there</dt><dd>Text, pictures and formatted text follow you between laptops. Drag files from Explorer across the edge and they land in the folder under the pointer, or on the Desktop.</dd></div>
-    <div><dt>Paired with a code</dt><dd>Both laptops show the same 6-digit code, and you agree on the one being controlled. On different networks, type the code one of them shows. Each laptop decides what the other may do: control, clipboard, and files always, after asking, or never.</dd></div>
-    <div><dt>A cable, if you have one</dt><dd>Plug the right cable between the two and SyncPad moves to it by itself. Unplug it and it goes back to Wi-Fi. Only some cables can do this, and the app shows you which.</dd></div>
-  </dl>
-  <h3 class="sub" id="cables">Cables between two laptops</h3>
-  <ul class="cables">
+  <div class="more">
+    <details><summary>Keys to switch and to come back</summary><p><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>&larr;</kbd> <kbd>&rarr;</kbd> moves between laptops, <kbd>Scroll Lock</kbd> comes back. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Esc</kbd> always hands control back at once, on either laptop, and no key is left held down.</p></details>
+    <details><summary>No secret watching</summary><p>The laptop being viewed shows who is connected, on top of everything, with a Stop button. Stop also keeps that laptop out for half a minute.</p></details>
+    <details><summary>Copy here, paste there</summary><p>Text, pictures and formatted text follow you between laptops. Drag files from Explorer across the edge and they land in the folder under the pointer, or on the Desktop.</p></details>
+    <details><summary>Paired with a code</summary><p>Both laptops show the same 6-digit code, and you agree on the one being controlled. On different networks, type the code one of them shows. Each laptop decides what the other may do: control, clipboard, and files always, after asking, or never.</p></details>
+    <details><summary>A cable, if you have one</summary><p>Plug the right cable between the two and SyncPad moves to it by itself. Unplug it and it goes back to Wi-Fi. Only some cables can do this, and the app shows you which.</p></details>
+    <details id="cables"><summary>Which cables work between two laptops?</summary><ul class="cables">
     <li><svg viewBox="0 0 104 30" aria-hidden="true"><rect x="1" y="10" width="15" height="10" rx="4.5"/><path d="M5.5 15h6"/><path d="M16 15H88"/><g transform="matrix(-1 0 0 1 104 0)"><rect x="1" y="10" width="15" height="10" rx="4.5"/><path d="M5.5 15h6"/></g><path class="bolt" d="m54.5 3-9 13h6l-2 11 9-14h-6z"/></svg><div><b>USB-C to USB-C, both with USB4 or Thunderbolt</b><small>Look for a lightning bolt or &ldquo;USB4&rdquo; beside the port.</small></div><span class="vd yes">Works, fastest</span></li>
     <li><svg viewBox="0 0 104 30" aria-hidden="true"><path d="M16 7.5H1.5v15H16z"/><path d="M4.5 7.5v4M7.5 7.5v4M10.5 7.5v4"/><path d="M16 15H88"/><g transform="matrix(-1 0 0 1 104 0)"><path d="M16 7.5H1.5v15H16z"/><path d="M4.5 7.5v4M7.5 7.5v4M10.5 7.5v4"/></g></svg><div><b>Network (Ethernet) cable</b><small>Between the network ports of the two laptops.</small></div><span class="vd yes">Works</span></li>
     <li><svg viewBox="0 0 104 30" aria-hidden="true"><path d="M16 8.5H1.5v13H16z"/><rect class="f" x="4" y="11" width="9" height="3.4"/><path d="M16 15H88"/><g transform="matrix(-1 0 0 1 104 0)"><path d="M16 7.5H1.5v15H16z"/><path d="M4.5 7.5v4M7.5 7.5v4M10.5 7.5v4"/></g><rect class="f" x="24" y="9" width="20" height="12" rx="3"/></svg><div><b>USB-to-Ethernet adapter and a network cable</b><small>One adapter for each laptop without a network port.</small></div><span class="vd yes">Works</span></li>
     <li><svg viewBox="0 0 104 30" aria-hidden="true"><path d="M16 8.5H1.5v13H16z"/><rect class="f" x="4" y="11" width="9" height="3.4"/><path d="M16 15H88"/><g transform="matrix(-1 0 0 1 104 0)"><path d="M16 8.5H1.5v13H16z"/><rect class="f" x="4" y="11" width="9" height="3.4"/></g><rect class="f" x="42" y="9" width="20" height="12" rx="3"/></svg><div><b>USB &ldquo;link&rdquo; or &ldquo;transfer&rdquo; cable</b><small>With a small box in the middle. Works if Windows sees it as a network.</small></div><span class="vd">Some work</span></li>
     <li><svg viewBox="0 0 104 30" aria-hidden="true"><rect x="1" y="10" width="15" height="10" rx="4.5"/><path d="M5.5 15h6"/><path d="M16 15H88"/><g transform="matrix(-1 0 0 1 104 0)"><rect x="1" y="10" width="15" height="10" rx="4.5"/><path d="M5.5 15h6"/></g></svg><div><b>USB-C without USB4 or Thunderbolt, or USB-A to USB-C</b><small>Fine for a phone, but it carries nothing between two laptops.</small></div><span class="vd no">Does not work</span></li>
     <li><svg viewBox="0 0 104 30" aria-hidden="true"><path d="M16 8.5H1.5v13H16z"/><rect class="f" x="4" y="11" width="9" height="3.4"/><path d="M16 15H88"/><g transform="matrix(-1 0 0 1 104 0)"><path d="M16 8.5H1.5v13H16z"/><rect class="f" x="4" y="11" width="9" height="3.4"/></g></svg><div><b>USB-A to USB-A</b><small>Do not plug it in. It can damage a port.</small></div><span class="vd no">Never</span></li>
-  </ul>
+  </ul></details>
+  </div>
   <p class="fine">Laptop cables and View and control are new and have not been tried on many machines yet. If yours behaves differently, please <a href="https://github.com/DarkNull07/SyncPad/issues">say so</a>.</p>
 </section>
 
-<section class="pass" id="clips">
-  <h2>Copied once.<br>Found again later.</h2>
-  <p class="lead">Your laptop remembers what you copied on it and on your phone. It also passes files and copied text from one phone to another.</p>
-  <div class="ways">
-    <article>
-      <svg class="pic clips" viewBox="0 0 480 214" aria-hidden="true">
-        <rect class="w-win" x="24" y="14" width="326" height="186" rx="11"/><circle class="w-dot" cx="38" cy="26" r="2.5"/><circle class="w-dot" cx="47" cy="26" r="2.5"/>
-        <rect class="c-row" x="38" y="40" width="298" height="46" rx="10"/><rect class="c-row c-hit" x="38" y="92" width="298" height="46" rx="10"/><rect class="c-row" x="38" y="144" width="298" height="46" rx="10"/>
-        <rect class="p-t d" x="48" y="50" width="26" height="26" rx="7"/><rect class="p-t a" x="48" y="102" width="26" height="26" rx="7"/><rect class="p-t c" x="48" y="154" width="26" height="26" rx="7"/>
-        <path class="c-ic" d="M55 58h12M55 63h12M55 68h7M58.5 117.5l5-5M59.5 110.5l1.5-1.5a3 3 0 0 1 4.5 4.5l-1.5 1.5M62.5 119.5l-1.5 1.5a3 3 0 0 1-4.5-4.5l1.5-1.5M53 174l6-7 4 4 3-3 4 5"/>
-        <rect class="v-line" x="88" y="53" width="176" height="7" rx="3.5"/><rect class="v-line q" x="88" y="67" width="82" height="6" rx="3"/>
-        <rect class="v-line c-ink" x="88" y="105" width="132" height="7" rx="3.5"/><rect class="v-line q c-ink" x="88" y="119" width="96" height="6" rx="3"/>
-        <rect class="v-line" x="88" y="157" width="58" height="7" rx="3.5"/><rect class="v-line q" x="88" y="171" width="110" height="6" rx="3"/>
-        <path class="c-pin" d="M311 55h10l-1 6 3 4h-14l3-4zM316 65v7"/>
-        <rect class="v-phone" x="368" y="34" width="88" height="166" rx="16"/><rect class="p-bg" x="373" y="39" width="78" height="156" rx="11"/>
-        <rect class="c-row" x="380" y="58" width="64" height="30" rx="7"/><rect class="c-row" x="380" y="93" width="64" height="30" rx="7"/><rect class="c-row" x="380" y="128" width="64" height="30" rx="7"/>
-        <rect class="p-t d" x="386" y="66" width="14" height="14" rx="4"/><rect class="p-t a" x="386" y="101" width="14" height="14" rx="4"/><rect class="p-t c" x="386" y="136" width="14" height="14" rx="4"/>
-        <rect class="v-line" x="406" y="70" width="30" height="5" rx="2.5"/><rect class="v-line" x="406" y="105" width="24" height="5" rx="2.5"/><rect class="v-line" x="406" y="140" width="18" height="5" rx="2.5"/><rect class="p-h" x="399" y="187" width="26" height="2.5" rx="1.2"/>
-        <circle class="w-ring" cx="262" cy="116" r="15"/><g class="w-ptr"><path d="M0 0V18L5 13.6 8.6 21.2 11.8 19.8 8.3 12.4H14.6Z"/></g>
-      </svg>
-      <h3>Clipboard history</h3>
-      <p>Text, links and pictures from this laptop, your phone and linked laptops, up to 200 of them. Search the list, pin what you need often, and click to copy again. Your phone shows the same list under More. Pictures can be copied on the laptop only.</p>
-    </article>
-    <article>
-      <svg class="pic hop" viewBox="0 0 480 214" aria-hidden="true">
-        <rect class="v-phone" x="28" y="14" width="88" height="166" rx="16"/><rect class="p-bg" x="33" y="19" width="78" height="156" rx="11"/>
-        <rect class="p-t a" x="42" y="36" width="27" height="27" rx="6"/><rect class="p-t b" x="75" y="36" width="27" height="27" rx="6"/><rect class="p-t c" x="42" y="69" width="27" height="27" rx="6"/><rect class="p-t d" x="75" y="69" width="27" height="27" rx="6"/><rect class="p-h" x="59" y="167" width="26" height="2.5" rx="1.2"/>
-        <g class="w-me"><rect x="174" y="58" width="132" height="84" rx="8"/><rect class="w-base" x="160" y="146" width="160" height="7" rx="3.5"/></g>
-        <path class="v-wire" d="M124 100H166M314 100H356"/>
-        <rect class="v-phone" x="364" y="14" width="88" height="166" rx="16"/><rect class="p-bg" x="369" y="19" width="78" height="156" rx="11"/><rect class="v-line q" x="378" y="36" width="42" height="7" rx="3.5"/><rect class="p-h" x="395" y="167" width="26" height="2.5" rx="1.2"/>
-        <rect class="h-yes" x="378" y="128" width="60" height="24" rx="12"/><text class="h-say" x="408" y="144.5">Accept</text>
-        <g class="h-file"><rect x="-24" y="-19" width="48" height="38" rx="8"/><circle cx="-9" cy="-6" r="4"/><path d="M-19 13 -5 1 3 8 10 2 19 13Z"/></g>
-        <text class="w-lb" x="72" y="205">One phone</text><text class="w-lb" x="240" y="180">Laptop</text><text class="w-lb" x="408" y="205">The other</text>
-      </svg>
-      <h3>Phone to phone</h3>
-      <p>One phone shows a code, the other scans it. From then on photos, files and copied text go straight between them, with no laptop in the middle. They can also send through a laptop both are paired with, and do so by themselves when they cannot reach each other.</p>
-    </article>
+<section class="phones" id="phones">
+  <header class="split"><h2>Throw it to the other phone.</h2><p class="lead">One phone shows a code, the other scans it. From then on photos, files and copied text go straight between them, with no laptop in the middle.</p></header>
+  <div class="stage toss">
+    <div class="phone ta" aria-hidden="true"><div class="t-s"><header><i class="logo"></i>Your phone</header><small>Connected</small><i class="slot"></i><div class="t-r"><i></i><i></i><i></i></div></div></div>
+    <div class="dots" aria-hidden="true"></div>
+    <div class="phone tb"><div class="t-s"><header><i class="logo" aria-hidden="true"></i>Kitchen phone</header><small aria-hidden="true">Connected</small><span class="t-e" aria-hidden="true">Nothing yet</span><i class="slot"></i><div class="ask" role="status"><span class="ask-t">Save the picture from Your phone?</span><div><button type="button" class="no" disabled>No</button><button type="button" class="yes" disabled>Accept</button></div></div></div></div>
+    <button class="shot" type="button" aria-label="Send this picture to the other phone"><i></i></button>
+    <p class="how">Flick the picture across, or press it.</p>
   </div>
-  <dl class="rows">
-    <div><dt>The other phone is asked first</dt><dd>Nothing is saved there until someone accepts, unless that phone chose to always accept from yours. If SyncPad is closed on it, the question waits for up to a day. A transfer that is cut off goes on where it stopped.</dd></div>
-    <div><dt>What you copy on the phone</dt><dd>It joins the list when you press Send to laptop, or every time you open SyncPad if you turn on Sync automatically. Android lets no app read the clipboard in the background.</dd></div>
-    <div><dt>You decide what is remembered</dt><dd>Only pinned entries stay when SyncPad closes, unless you choose to keep the whole list. <a href="#kept">What is saved, and what never is</a>.</dd></div>
-  </dl>
+  <div class="more">
+    <details><summary>The other phone is asked first</summary><p>Nothing is saved there until someone accepts, unless that phone chose to always accept from yours. A transfer that is cut off goes on where it stopped, and a file is kept only if it arrived whole.</p></details>
+    <details><summary>No Wi-Fi around</summary><p>Two phones find each other on the same Wi-Fi or a hotspot, and over the internet when they are apart. Without any network they can connect straight by radio.</p></details>
+    <details><summary>Through a laptop, if they have to</summary><p>Phones that know the same laptop use it by themselves when they cannot reach each other.</p></details>
+    <details><summary>Somebody you are not paired with</summary><p>Send with a code: choose files or a whole folder, of any size, and give the other person the code, the QR code or the link. They need SyncPad, but no account and no pairing. Works from the laptop too. It is new, and slow where two networks allow no direct connection.</p></details>
+    <details><summary>While SyncPad is closed</summary><p>Turn on Stay reachable to receive from your other phones even then. It is off from the start, and needs a little battery.</p></details>
+  </div>
   <p class="fine">Phone to phone is new and has not been tested widely on two real phones yet. If something goes wrong, please <a href="https://github.com/DarkNull07/SyncPad/issues">say so</a>.</p>
 </section>
 
-<section class="live" id="deck">
-  <div class="tell">
-    <h2 class="typed"><span>A deck you can press right now.</span></h2>
-    <p>On your phone these keys run shortcuts, open programs or type for you. Here they run this page.</p>
-  </div>
-  <div class="deck" role="group" aria-label="Deck keys that control this page">
-    <button type="button" data-k="colour" style="--t:#c8f250"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18c1.6 0 2-1 1.6-2.1-.5-1.4.2-2.9 1.9-2.9H18a3 3 0 003-3c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1.3"/><circle cx="11" cy="7.3" r="1.3"/><circle cx="15.8" cy="8.5" r="1.3"/></svg>Colour</button>
-    <button type="button" data-k="ripple" style="--t:#9db8ff"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="9.5"/></svg>Ripple</button>
-    <button type="button" data-k="shot" style="--t:#7fe0c3"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/></svg>Screenshot</button>
-    <button type="button" data-k="type" style="--t:#ffd27a"><svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M9 19h6"/></svg>Type text</button>
-    <button type="button" data-k="copy" style="--t:#e3b7ff"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8"/></svg>Copy link</button>
-    <button type="button" data-k="open" style="--t:#ff9e8a"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>Open</button>
+<section class="clips" id="clips">
+  <div class="c-say"><h2>Copied once. Found again later.</h2>
+    <p class="lead">Text, links and pictures from this laptop, your phone and linked laptops, up to 200 of them. Search, pin what you need often, and press to copy again.</p>
+    <div class="more one">
+      <details><summary>What you copy on the phone</summary><p>It joins the list when you press Send to laptop, or every time you open SyncPad if you turn on Sync automatically. Android lets no app read the clipboard in the background. Pictures can be copied on the laptop only.</p></details>
+      <details><summary>You decide what is remembered</summary><p>Only pinned entries stay when SyncPad closes, unless you choose to keep the whole list. <a href="#kept">What is saved, and what never is</a>.</p></details>
+    </div></div>
+  <div class="c-card">
+    <label class="c-find"><svg aria-hidden="true"><use href="#i-find"/></svg><input type="search" placeholder="Search what you copied" aria-label="Search the example list" autocomplete="off" spellcheck="false"></label>
+    <ul class="c-list">
+      <li class="pin"><button type="button" class="c-go"><i><svg><use href="#i-url"/></svg></i><span><b>https://syncpad-dark.vercel.app</b><small>Link, this laptop</small></span></button><button type="button" class="c-pin" aria-label="Pin" aria-pressed="true"><svg><use href="#i-pin"/></svg></button></li>
+      <li><button type="button" class="c-go"><i><svg><use href="#i-text"/></svg></i><span><b>Platform 4, train leaves 17:42</b><small>Text, your phone</small></span></button><button type="button" class="c-pin" aria-label="Pin" aria-pressed="false"><svg><use href="#i-pin"/></svg></button></li>
+      <li><button type="button" class="c-go"><i><svg><use href="#i-text"/></svg></i><span><b>Tent and poles, two batteries, water filter</b><small>Text, Kitchen laptop</small></span></button><button type="button" class="c-pin" aria-label="Pin" aria-pressed="false"><svg><use href="#i-pin"/></svg></button></li>
+      <li><button type="button" class="c-go"><i><svg><use href="#i-text"/></svg></i><span><b>Meet at the north valley car park</b><small>Text, your phone</small></span></button><button type="button" class="c-pin" aria-label="Pin" aria-pressed="false"><svg><use href="#i-pin"/></svg></button></li>
+    </ul>
+    <p class="c-none" hidden>Nothing like that here.</p>
   </div>
 </section>
 
-<section class="setup" id="setup">
-  <canvas class="qr" aria-hidden="true"></canvas>
-  <div>
-    <h2>Pair it once.</h2>
-    <ol>
-      <li><b>Open SyncPad.exe on your laptop.</b> It shows a code.</li>
-      <li><b>Scan the code with the phone app.</b> The code pairs one phone, then changes.</li>
-      <li><b>Swipe.</b> Next time it connects by itself.</li>
-    </ol>
+<section class="deck" id="deck">
+  <div class="stage keys">
+    <canvas class="field" aria-hidden="true"></canvas>
+    <div class="tell"><h2 class="typed"><span>A deck you can press right now.</span></h2><p>On your phone these keys run shortcuts, open programs or type for you. Here they run this page.</p></div>
+    <div class="grid" role="group" aria-label="Deck keys that control this page">
+      <button type="button" data-k="theme" class="k1"><svg><use href="#i-sun"/></svg>Light or dark</button>
+      <button type="button" data-k="ripple" class="k1"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="9.5"/></svg>Ripple</button>
+      <button type="button" data-k="find" class="k2"><svg><use href="#i-find"/></svg>Search</button>
+      <button type="button" data-k="type" class="k2"><svg><use href="#i-keys"/></svg>Type text</button>
+      <button type="button" data-k="copy" class="k3"><svg><use href="#i-url"/></svg>Copy link</button>
+      <button type="button" data-k="open" class="k4"><svg><use href="#i-get"/></svg>Downloads</button>
+    </div>
   </div>
 </section>
 
@@ -287,21 +271,22 @@
     <div><dt>Nothing in the middle</dt><dd>No account and no analytics. Your devices talk to each other directly. Away from home, free <a href="https://www.iroh.computer">iroh</a> servers help them find each other and may pass along encrypted traffic they cannot read. Update checks ask GitHub for the newest version number, and you can turn them off.</dd></div>
     <div><dt>One key per phone</dt><dd>Exchanged by the pairing code and protected by Windows on the laptop. Only phones you paired can reach it from elsewhere. Press Forget and that phone is locked out at once.</dd></div>
     <div><dt>You can see it</dt><dd>Windows notifies you when a phone pairs, and SyncPad says when a phone is viewing your screen or recording a shortcut. While the phone's own screen is shared, a notification there says so.</dd></div>
-    <div id="kept"><dt>What clipboard history keeps</dt><dd>It is on from the start, in the laptop's memory, and gone when SyncPad closes. Only pinned entries are saved, encrypted for your Windows account, or all of them if you turn on &ldquo;Keep after a restart&rdquo;. What a password manager marks as secret is never kept, and neither are SyncPad's own codes. Your paired phones can look through the list while they are connected. Clear it or turn it off whenever you like.</dd></div>
-    <div><dt>A permission called microphone</dt><dd>That is Android's name for hearing what apps play. SyncPad asks for it only if you want the phone's sound on the laptop, and never opens the microphone itself. Everything else works without it.</dd></div>
-    <div><dt>Open source</dt><dd>MIT licensed, with the protocol written down and the tests included. <a href="https://github.com/DarkNull07/SyncPad">Read the code</a>.</dd></div>
   </dl>
-  <h3>What it does not do</h3>
-  <ul>
+  <div class="more">
+    <details id="kept"><summary>What clipboard history keeps</summary><p>It is on from the start, in the laptop's memory, and gone when SyncPad closes. Only pinned entries are saved, encrypted for your Windows account, or all of them if you turn on &ldquo;Keep after a restart&rdquo;. What a password manager marks as secret is never kept, and neither are SyncPad's own codes. Your paired phones can look through the list while they are connected. Clear it or turn it off whenever you like.</p></details>
+    <details><summary>A permission called microphone</summary><p>That is Android's name for hearing what apps play. SyncPad asks for it only if you want the phone's sound on the laptop, and never opens the microphone itself. Everything else works without it.</p></details>
+    <details><summary>Open source</summary><p>MIT licensed, with the protocol written down and the tests included. <a href="https://github.com/DarkNull07/SyncPad">Read the code</a>.</p></details>
+    <details><summary>What it does not do</summary><ul class="nots">
     <li>It is for Android 9 or newer and Windows 10 or 11. There is no iPhone or Mac version, and two laptops must both run Windows.</li>
     <li>One laptop cannot reach the Ctrl+Alt+Del screen or UAC prompts on the other.</li>
     <li>On the laptop, the phone's protected apps stay black, and calls and some music and video apps stay silent. Android asks each time, and newer versions stop sharing when the phone locks, unless you set up Start without asking.</li>
-    <li>Two phones cannot reach each other without the laptop. It has to be on and running SyncPad.</li>
+    <li>Two phones send each other files and copied text. One cannot show or control the other's screen.</li>
     <li>From another network it goes direct when both routers allow. Otherwise it uses a relay, which is slower, and the free relays are shared and rate limited.</li>
     <li>Windows keeps Win+L and Ctrl+Alt+Del to itself. Programs running as administrator need &ldquo;Lock screen and admin windows&rdquo; turned on in SyncPad's settings.</li>
     <li>Some phone hotspots pause their radio, which no app can fix. SyncPad tells you when it happens.</li>
     <li>There is no forward secrecy yet. Someone who records your traffic and later steals the key could read it.</li>
-  </ul>
+  </ul></details>
+  </div>
 </section>
 
 <section class="get" id="download">
@@ -317,6 +302,7 @@
     <article data-os="android">
       <h3>Android</h3>
       <p>Android 9 or newer. An APK, outside the Play Store.</p>
+      <div class="qr"><svg viewBox="-2 -2 33 33" role="img" aria-label="QR code that opens this download page on a phone"><path d="M0 0h1v1h-1zM1 0h1v1h-1zM2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM9 0h1v1h-1zM11 0h1v1h-1zM13 0h1v1h-1zM16 0h1v1h-1zM18 0h1v1h-1zM19 0h1v1h-1zM20 0h1v1h-1zM22 0h1v1h-1zM23 0h1v1h-1zM24 0h1v1h-1zM25 0h1v1h-1zM26 0h1v1h-1zM27 0h1v1h-1zM28 0h1v1h-1zM0 1h1v1h-1zM6 1h1v1h-1zM9 1h1v1h-1zM10 1h1v1h-1zM13 1h1v1h-1zM14 1h1v1h-1zM15 1h1v1h-1zM16 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h1v1h-1zM3 2h1v1h-1zM4 2h1v1h-1zM6 2h1v1h-1zM8 2h1v1h-1zM12 2h1v1h-1zM16 2h1v1h-1zM19 2h1v1h-1zM20 2h1v1h-1zM22 2h1v1h-1zM24 2h1v1h-1zM25 2h1v1h-1zM26 2h1v1h-1zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM6 3h1v1h-1zM8 3h1v1h-1zM9 3h1v1h-1zM11 3h1v1h-1zM13 3h1v1h-1zM14 3h1v1h-1zM15 3h1v1h-1zM16 3h1v1h-1zM17 3h1v1h-1zM20 3h1v1h-1zM22 3h1v1h-1zM24 3h1v1h-1zM25 3h1v1h-1zM26 3h1v1h-1zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM6 4h1v1h-1zM8 4h1v1h-1zM11 4h1v1h-1zM13 4h1v1h-1zM16 4h1v1h-1zM19 4h1v1h-1zM20 4h1v1h-1zM22 4h1v1h-1zM24 4h1v1h-1zM25 4h1v1h-1zM26 4h1v1h-1zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM8 5h1v1h-1zM9 5h1v1h-1zM10 5h1v1h-1zM12 5h1v1h-1zM14 5h1v1h-1zM15 5h1v1h-1zM16 5h1v1h-1zM17 5h1v1h-1zM18 5h1v1h-1zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h1v1h-1zM23 6h1v1h-1zM24 6h1v1h-1zM25 6h1v1h-1zM26 6h1v1h-1zM27 6h1v1h-1zM28 6h1v1h-1zM8 7h1v1h-1zM10 7h1v1h-1zM16 7h1v1h-1zM18 7h1v1h-1zM19 7h1v1h-1zM20 7h1v1h-1zM0 8h1v1h-1zM2 8h1v1h-1zM3 8h1v1h-1zM4 8h1v1h-1zM5 8h1v1h-1zM6 8h1v1h-1zM10 8h1v1h-1zM11 8h1v1h-1zM12 8h1v1h-1zM13 8h1v1h-1zM14 8h1v1h-1zM17 8h1v1h-1zM19 8h1v1h-1zM22 8h1v1h-1zM23 8h1v1h-1zM24 8h1v1h-1zM25 8h1v1h-1zM26 8h1v1h-1zM1 9h1v1h-1zM4 9h1v1h-1zM8 9h1v1h-1zM11 9h1v1h-1zM13 9h1v1h-1zM16 9h1v1h-1zM18 9h1v1h-1zM19 9h1v1h-1zM22 9h1v1h-1zM23 9h1v1h-1zM24 9h1v1h-1zM28 9h1v1h-1zM0 10h1v1h-1zM1 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM8 10h1v1h-1zM11 10h1v1h-1zM13 10h1v1h-1zM14 10h1v1h-1zM15 10h1v1h-1zM17 10h1v1h-1zM18 10h1v1h-1zM20 10h1v1h-1zM21 10h1v1h-1zM23 10h1v1h-1zM0 11h1v1h-1zM1 11h1v1h-1zM4 11h1v1h-1zM7 11h1v1h-1zM8 11h1v1h-1zM10 11h1v1h-1zM12 11h1v1h-1zM14 11h1v1h-1zM15 11h1v1h-1zM16 11h1v1h-1zM19 11h1v1h-1zM21 11h1v1h-1zM24 11h1v1h-1zM25 11h1v1h-1zM27 11h1v1h-1zM0 12h1v1h-1zM1 12h1v1h-1zM2 12h1v1h-1zM6 12h1v1h-1zM9 12h1v1h-1zM11 12h1v1h-1zM13 12h1v1h-1zM14 12h1v1h-1zM15 12h1v1h-1zM17 12h1v1h-1zM19 12h1v1h-1zM25 12h1v1h-1zM26 12h1v1h-1zM2 13h1v1h-1zM4 13h1v1h-1zM7 13h1v1h-1zM8 13h1v1h-1zM9 13h1v1h-1zM10 13h1v1h-1zM12 13h1v1h-1zM16 13h1v1h-1zM18 13h1v1h-1zM19 13h1v1h-1zM20 13h1v1h-1zM21 13h1v1h-1zM22 13h1v1h-1zM23 13h1v1h-1zM24 13h1v1h-1zM28 13h1v1h-1zM3 14h1v1h-1zM4 14h1v1h-1zM5 14h1v1h-1zM6 14h1v1h-1zM7 14h1v1h-1zM8 14h1v1h-1zM11 14h1v1h-1zM15 14h1v1h-1zM16 14h1v1h-1zM21 14h1v1h-1zM25 14h1v1h-1zM26 14h1v1h-1zM1 15h1v1h-1zM4 15h1v1h-1zM5 15h1v1h-1zM9 15h1v1h-1zM11 15h1v1h-1zM14 15h1v1h-1zM19 15h1v1h-1zM23 15h1v1h-1zM27 15h1v1h-1zM5 16h1v1h-1zM6 16h1v1h-1zM8 16h1v1h-1zM9 16h1v1h-1zM10 16h1v1h-1zM11 16h1v1h-1zM13 16h1v1h-1zM14 16h1v1h-1zM15 16h1v1h-1zM17 16h1v1h-1zM20 16h1v1h-1zM25 16h1v1h-1zM26 16h1v1h-1zM0 17h1v1h-1zM2 17h1v1h-1zM5 17h1v1h-1zM8 17h1v1h-1zM10 17h1v1h-1zM11 17h1v1h-1zM12 17h1v1h-1zM17 17h1v1h-1zM18 17h1v1h-1zM19 17h1v1h-1zM20 17h1v1h-1zM21 17h1v1h-1zM22 17h1v1h-1zM23 17h1v1h-1zM24 17h1v1h-1zM26 17h1v1h-1zM28 17h1v1h-1zM0 18h1v1h-1zM2 18h1v1h-1zM3 18h1v1h-1zM5 18h1v1h-1zM6 18h1v1h-1zM7 18h1v1h-1zM8 18h1v1h-1zM10 18h1v1h-1zM12 18h1v1h-1zM14 18h1v1h-1zM15 18h1v1h-1zM16 18h1v1h-1zM20 18h1v1h-1zM23 18h1v1h-1zM24 18h1v1h-1zM26 18h1v1h-1zM0 19h1v1h-1zM8 19h1v1h-1zM9 19h1v1h-1zM12 19h1v1h-1zM16 19h1v1h-1zM18 19h1v1h-1zM21 19h1v1h-1zM27 19h1v1h-1zM0 20h1v1h-1zM2 20h1v1h-1zM3 20h1v1h-1zM6 20h1v1h-1zM8 20h1v1h-1zM12 20h1v1h-1zM17 20h1v1h-1zM18 20h1v1h-1zM20 20h1v1h-1zM21 20h1v1h-1zM22 20h1v1h-1zM23 20h1v1h-1zM24 20h1v1h-1zM26 20h1v1h-1zM27 20h1v1h-1zM28 20h1v1h-1zM8 21h1v1h-1zM10 21h1v1h-1zM11 21h1v1h-1zM12 21h1v1h-1zM17 21h1v1h-1zM18 21h1v1h-1zM20 21h1v1h-1zM24 21h1v1h-1zM25 21h1v1h-1zM26 21h1v1h-1zM27 21h1v1h-1zM28 21h1v1h-1zM0 22h1v1h-1zM1 22h1v1h-1zM2 22h1v1h-1zM3 22h1v1h-1zM4 22h1v1h-1zM5 22h1v1h-1zM6 22h1v1h-1zM10 22h1v1h-1zM15 22h1v1h-1zM17 22h1v1h-1zM19 22h1v1h-1zM20 22h1v1h-1zM22 22h1v1h-1zM24 22h1v1h-1zM25 22h1v1h-1zM26 22h1v1h-1zM0 23h1v1h-1zM6 23h1v1h-1zM8 23h1v1h-1zM11 23h1v1h-1zM12 23h1v1h-1zM15 23h1v1h-1zM18 23h1v1h-1zM19 23h1v1h-1zM20 23h1v1h-1zM24 23h1v1h-1zM0 24h1v1h-1zM2 24h1v1h-1zM3 24h1v1h-1zM4 24h1v1h-1zM6 24h1v1h-1zM8 24h1v1h-1zM9 24h1v1h-1zM10 24h1v1h-1zM11 24h1v1h-1zM15 24h1v1h-1zM16 24h1v1h-1zM17 24h1v1h-1zM20 24h1v1h-1zM21 24h1v1h-1zM22 24h1v1h-1zM23 24h1v1h-1zM24 24h1v1h-1zM26 24h1v1h-1zM27 24h1v1h-1zM28 24h1v1h-1zM0 25h1v1h-1zM2 25h1v1h-1zM3 25h1v1h-1zM4 25h1v1h-1zM6 25h1v1h-1zM8 25h1v1h-1zM11 25h1v1h-1zM13 25h1v1h-1zM16 25h1v1h-1zM18 25h1v1h-1zM21 25h1v1h-1zM23 25h1v1h-1zM25 25h1v1h-1zM26 25h1v1h-1zM27 25h1v1h-1zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h1v1h-1zM3 26h1v1h-1zM4 26h1v1h-1zM6 26h1v1h-1zM8 26h1v1h-1zM10 26h1v1h-1zM14 26h1v1h-1zM15 26h1v1h-1zM18 26h1v1h-1zM19 26h1v1h-1zM21 26h1v1h-1zM22 26h1v1h-1zM23 26h1v1h-1zM24 26h1v1h-1zM25 26h1v1h-1zM26 26h1v1h-1zM27 26h1v1h-1zM0 27h1v1h-1zM6 27h1v1h-1zM9 27h1v1h-1zM10 27h1v1h-1zM12 27h1v1h-1zM13 27h1v1h-1zM15 27h1v1h-1zM20 27h1v1h-1zM22 27h1v1h-1zM23 27h1v1h-1zM25 27h1v1h-1zM27 27h1v1h-1zM0 28h1v1h-1zM1 28h1v1h-1zM2 28h1v1h-1zM3 28h1v1h-1zM4 28h1v1h-1zM5 28h1v1h-1zM6 28h1v1h-1zM8 28h1v1h-1zM10 28h1v1h-1zM13 28h1v1h-1zM14 28h1v1h-1zM15 28h1v1h-1zM16 28h1v1h-1zM17 28h1v1h-1zM19 28h1v1h-1zM24 28h1v1h-1zM25 28h1v1h-1zM26 28h1v1h-1z"/></svg><p>On a computer? Scan this with your phone.</p></div>
       <a class="btn main" data-count="android" href="/download/android">Download .apk <span data-rel="apk-size">10.5 MB</span></a>
       <details><summary>My phone warns about unknown apps</summary><p>Android asks before installing anything from outside the Play Store. Allow your browser or file manager to install it, then you can turn that off again.</p></details>
       <details class="extra"><summary>Optional: SyncPad Control</summary>
@@ -329,6 +315,7 @@
       <button class="sum" type="button" data-full="apk" data-sum="dca4ee894b18c7bc4abd52983721dd1b87eb4125fd49b9573e79040a373547f1"><span>SHA-256</span> <code data-rel="apk-sha">dca4ee894b18…73547f1</code> <em>Copy</em></button>
     </article>
   </div>
+  <ol class="pairing"><li><b>Open SyncPad on your laptop.</b> It shows a code.</li><li><b>Scan it with the phone app.</b> The code pairs one phone, then changes.</li><li><b>Swipe.</b> Next time it connects by itself.</li></ol>
   <p class="fine"><span class="total" hidden></span>Version <span data-rel="version">0.12.0</span>, <span data-rel="date">24 December 2026</span>. A zip that starts a little faster, <a href="https://github.com/DarkNull07/SyncPad/releases">all releases</a> and the <a href="https://github.com/DarkNull07/SyncPad">source code</a> are on GitHub.</p>
   <details class="log"><summary>What's new</summary><ul><!--log--><li><details open><summary><h3>0.12.0 <span>24 December 2026</span></h3></summary><ul class="notes"><li>The phone app has a new look, the same as the window on the laptop: light, dark, or as Android has it</li><li>More on the phone starts with a map of your devices: how each is connected, its delay and this phone's battery, with quick actions below</li><li>Search on the phone finds pages, settings, your deck keys and things to do on the laptop</li><li>Phone to phone without a laptop: one phone shows a code, the other scans it, and photos, files and copied text go straight between the two</li><li>Two phones find each other on the same Wi-Fi or a hotspot, and over the internet when they are apart. Without any network they can connect by radio (Wi-Fi Direct)</li><li>A transfer between two phones goes on where it stopped after a break, and a file is kept only if it arrived whole</li><li>Phones that are paired directly and also know the same laptop use it by themselves when they cannot reach each other</li><li>Stay reachable: receive from your other phones while SyncPad is closed. Off from the start, and it needs a little battery</li><li>The Phone screen page on the laptop is much calmer: the phone is the page, with one small bar beside it. Take a picture of the phone's screen, or drop files on the phone to send them</li><li>Good to know: direct phone to phone is new and not widely tested on real phones yet, above all the radio link. Both phones need this version. Android asks for nearby devices (location before Android 13) only for the radio link</li></ul></details></li><li><details><summary><h3>0.11.0 <span>23 December 2026</span></h3></summary><ul class="notes"><li>Through the internet, View and control answers much faster when the two networks allow no direct path: about 0.13 seconds instead of 0.75 in our test. SyncPad now picks the nearest relay itself, it used to end up on one in the USA</li><li>Pictures no longer pile up on a slow relay: SyncPad sends only what the relay passes, so what you see is what is there now</li><li>Fixed: while files or pictures filled the relay, the other laptop could stay on Looking for it</li><li>Files and clipboard on a relay give way to the pointer and keys</li><li>The viewing window says Internet (relay) when there is no direct path</li><li>The Overview shows every phone and laptop side by side. Drop files or folders on the one they are for, and watch the progress, speed and time left there</li><li>Send files and folders to a linked laptop from the window. Folders stay folders there, and reach a phone as a zip</li><li>A transfer between laptops goes on where it stopped when the connection comes back within two minutes, has no time limit any more, and can be cancelled from both sides</li><li>New popup on the laptop that is seen or controlled: always there with a Stop button, small after a few seconds, with softer motion. It costs nothing while nothing moves</li><li>The popup now also tells when somebody starts or stops viewing or controlling, when a connection is lost or back, and why control ended, also with the SyncPad window closed</li><li>The Overview can also be a map: this laptop in the middle, a line to each device with how it is connected, its delay and what is moving</li><li>Battery, charging and delay of your phones and laptops at a glance</li><li>Why is it not connecting? Press Why? beside a laptop or phone that is missing: SyncPad says what is wrong and what to try first</li><li>Permissions for another laptop can end by themselves: for this session or for one hour</li><li>Activity lists connections, files and who used this laptop. It stays on this laptop, with names and times only, and can be cleared</li><li>Quick actions on the Overview, up to six of your choice</li><li>Good to know: both laptops need this version, also for folders and for going on after a break. Transfers with a phone still start over after a break, and the free public relays pass only about 0.4 Mbit a second, so pictures are softer there and big files take long</li></ul></details></li><li><details><summary><h3>0.10.0 <span>23 December 2026</span></h3></summary><ul class="notes"><li>Clipboard history, on the laptop and on the phone: text, links and pictures you copied, with search, pins and one press to copy again. Linked laptops add to it too</li><li>The history is forgotten when SyncPad closes, unless you turn on Keep after a restart. Pinned entries are saved encrypted, and what a password manager marks as secret is never kept. You can turn it off</li><li>Hear the phone on the laptop while its screen is shown: press the speaker and allow it on the phone. Android calls this the microphone, but SyncPad never opens the microphone. Android 10 or newer</li><li>Fixed: half of the phone screen on the laptop could turn black after a while</li><li>Fixed: after one late picture the phone screen could shrink and grow again for a while, seen as stutter</li><li>Phone to phone: send files and copied text from one phone to another through the laptop, which has to be on. The other phone is asked first, unless it chose to always accept</li><li>Send to another phone is in the phone's share menu, and the laptop can pick the files too</li><li>SyncPad now uses almost nothing while it waits in the tray: it sleeps until something happens</li><li>With several phones connected, a file sent from the laptop goes to one phone, no longer to all of them</li><li>Good to know: Phone to phone is not widely tested on two real phones yet, calls and some music and video apps do not share their sound, and the phone keeps playing too</li></ul></details></li><li><details class="older"><summary><span class="more">Show 20 older versions</span><span class="less">Hide older versions</span></summary><ul><li><details><summary><h3>0.9.0 <span>23 December 2026</span></h3></summary><ul class="notes"><li>Your phone's screen live on the laptop, used with mouse and keyboard: tap, swipe, scroll, Back, Home and typing, over a cable, Wi-Fi or the internet</li><li>Two ways to let the laptop control the phone: set it up over the USB cable, which feels best, or with the small add-on app SyncPad Control, which needs no cable. Ask the phone brings the question up there</li><li>Start without asking, if you want it: Start on the laptop is enough, and sharing goes on after the phone locks. It needs the cable once, and on some phones a developer option</li><li>The Laptops page now starts with two plain choices: Share mouse and keyboard, or View and control</li><li>View and control: the other laptop's screen in a window or full screen, with a choice of display and quality, or only watch. The watched laptop shows who is connected and has a Stop button</li><li>A cable between two laptops is used by itself, and Wi-Fi again when you unplug it: USB4 or Thunderbolt USB-C, network cables, USB-to-Ethernet adapters and some USB link cables. The app shows which cables work</li><li>The laptop window can be resized and snapped, keeps its size, and no longer covers a hidden taskbar when maximised. Its search is better too</li><li>Pairing laptops by code no longer leaves only one of them paired, waits for a stuck laptop nearby, or keeps showing a used code</li><li>Forget ends control at once, and control of a laptop comes back by itself after a short dropout</li><li>Good to know: laptop cables and View and control are not tested on many laptops yet, protected apps on the phone stay black, and the phone's sound is not sent</li></ul></details></li><li><details><summary><h3>0.8.3 <span>22 December 2026</span></h3></summary><ul class="notes"><li>Pair two laptops that are not on the same network: one shows a code, you type it on the other</li><li>Laptops paired by code connect over the internet by themselves afterwards, with no address to type</li><li>Choose what the other laptop may do right beside the code</li></ul></details></li><li><details><summary><h3>0.8.2 <span>22 December 2026</span></h3></summary><ul class="notes"><li>A phone that pairs again, also after a reinstall, replaces its old entry instead of showing twice (the phone needs this version too). Phones show when they were last used, and likely old pairings are pointed out</li><li>Laptop Link: the mouse no longer stays captured when the other laptop refuses, is locked or drops out while you cross</li><li>Ctrl+Alt+Esc also works on the laptop being controlled, and Ctrl+Alt+Del no longer leaves Ctrl and Alt stuck</li><li>Selecting text or moving a window up to the edge no longer jumps to the other laptop</li><li>Linked laptops find each other again after an address change, show Connected after unlocking, and keep their edges when a monitor is added, removed or resized</li><li>Switching and Crossing wait show what you picked, Ask before receiving files works both ways, and questions wait for you if the window was closed</li><li>Safer pairing codes between laptops: both laptops need this version to pair</li><li>The phone no longer has to connect twice when a laptop link changes at the same moment</li></ul></details></li><li><details><summary><h3>0.8.1 <span>22 December 2026</span></h3></summary><ul class="notes"><li>The new laptop window opens again when a phone is paired; in 0.8.0 it never appeared</li><li>SyncPad no longer stops with an error ("not a photo image") when it has to use the classic window</li></ul></details></li><li><details><summary><h3>0.8.0 <span>22 December 2026</span></h3></summary><ul class="notes"><li>Laptop Link: one laptop's touchpad, mouse and keyboard reach another, as if it were a second monitor. Push the pointer over the edge you set in the Laptops tab.</li><li>Ctrl+Alt+Left and Right switch laptops, Scroll Lock comes back, and Ctrl+Alt+Esc always returns control at once.</li><li>Pair two laptops by comparing a 6-digit code, or type the 8-character code the other laptop shows. Choose what each may do: control, clipboard, files (always, ask or never).</li><li>Remote window: a paired laptop's screen in a window, controlled by clicking into it. Works from other networks too.</li><li>Copy on one laptop and paste on the other, text, pictures and formatted text. Drag files across the edge into a folder or the Desktop.</li><li>A new laptop window: the website's look, light and dark, with Overview, Phones, Laptops, Files, Phone screen and Settings, and Ctrl+K to reach anything. The classic window is still in Settings.</li><li>The phone shows which laptops are linked and which one is in control.</li></ul></details></li><li><details><summary><h3>0.7.1 <span>22 December 2026</span></h3></summary><ul class="notes"><li>Zooming: the pointer stays on the picture, and a pinch no longer scrolls the laptop</li><li>The Screen tab comes back at once, with the zoom as you left it</li><li>A much sharper picture, above all on slow connections; Sharper picture is remembered</li><li>Opening SyncPad on the laptop while it runs shows its window instead of a message</li></ul></details></li><li><details><summary><h3>0.7.0 <span>19 December 2026</span></h3></summary><ul class="notes"><li>The laptop's screen is now video from its graphics chip: about twice as smooth, and half the data.</li><li>On a slow connection it stays quick and gets sharper when you stop, instead of falling behind.</li><li>SyncPad starts faster, uses less power when idle, and Windows no longer slows it down in the background.</li></ul></details></li><li><details><summary><h3>0.6.0 <span>19 December 2026</span></h3></summary><ul class="notes"><li>The laptop's screen fills the phone when you hold it sideways, with the tools beside it, and has a full screen button upright too.</li><li>Keyboard and extra keys on the Screen tab, without going back to the pad.</li></ul></details></li><li><details><summary><h3>0.5.6 <span>19 December 2026</span></h3></summary><ul class="notes"><li>Unlock works from the lock screen's clock picture, and never types into a permission prompt.</li><li>A phone that connects while the laptop is locked gets the Unlock button.</li><li>The lock-screen helper asks to be updated only when it changed.</li></ul></details></li><li><details><summary><h3>0.5.5 <span>19 December 2026</span></h3></summary><ul class="notes"><li>Typing works on the laptop's lock screen, and the phone's screen view shows it.</li></ul></details></li><li><details><summary><h3>0.5.4 <span>18 December 2026</span></h3></summary><ul class="notes"><li>Fixed: the lock-screen helper did not start while the laptop ran on battery.</li><li>Updating the lock-screen helper waits for the old one to close.</li></ul></details></li><li><details><summary><h3>0.5.3 <span>18 December 2026</span></h3></summary><ul class="notes"><li>Fixed: the lock-screen helper could not start its typing part, so unlocking did nothing.</li><li>The laptop app offers to update the lock-screen helper when it is from an older version.</li></ul></details></li><li><details><summary><h3>0.5.2 <span>18 December 2026</span></h3></summary><ul class="notes"><li>Both apps show their version and whether it is the newest, with Check now.</li><li>Turning on lock screen and admin windows now says whether it worked.</li></ul></details></li><li><details><summary><h3>0.5.1 <span>18 December 2026</span></h3></summary><ul class="notes"><li>The phone app updates itself: tap Update and it downloads, checks and installs the new version, keeping your laptops and settings.</li><li>The laptop app asks before updating, then restarts into the new version in the same folder.</li></ul></details></li><li><details><summary><h3>0.5.0 <span>18 December 2026</span></h3></summary><ul class="notes"><li>Unlock the laptop from the phone, with your fingerprint or screen lock. The PIN stays encrypted on the phone.</li><li>An optional helper lets SyncPad work on the lock screen, in UAC prompts and in admin windows.</li><li>The pad says when the laptop is locked.</li></ul></details></li><li><details><summary><h3>0.4.0 <span>26 November 2026</span></h3></summary><ul class="notes"><li>The laptop's screen over mobile data: a picture only when something changed, sized to what the network can carry.</li><li>Pointer and keys go ahead of screen and file data across the internet.</li><li>The Screen tab shows frames per second and the network's time per frame.</li><li>The pairing code carries the laptop's internet address, so a phone can pair from anywhere.</li><li>Internet speed test on the phone and the laptop.</li></ul></details></li><li><details><summary><h3>0.3.1 <span>26 November 2026</span></h3></summary><ul class="notes"><li>The website says who made it.</li><li>On a laptop, an app named by version updates to the next version's name and keeps its shortcuts.</li><li>The release workflow stays off until it is turned on, so it no longer reports failures.</li></ul></details></li><li><details><summary><h3>0.3.0 <span>26 November 2026</span></h3></summary><ul class="notes"><li>Connect from anywhere: on another Wi-Fi or mobile data, the phone reaches the laptop over the internet, direct when the networks allow.</li><li>Update checks in both apps. Windows downloads, verifies and installs a new version when you click.</li><li>The Windows window resizes, and shows everything on one screen when wide or maximised.</li><li>Releases can be built and published by GitHub Actions from a tag.</li></ul></details></li><li><details><summary><h3>0.2.1 <span>25 November 2026</span></h3></summary><ul class="notes"><li>Both apps show their version in Settings.</li><li>New website: smooth scrolling, its own pointer, a deck you can press, and a list of changes.</li><li>One script now updates the version, downloads and checksums everywhere.</li></ul></details></li><li><details><summary><h3>0.2.0 <span>25 November 2026</span></h3></summary><ul class="notes"><li>First public release.</li><li>Trackpad, keyboard, air mouse, slides, media, deck, gamepad, clipboard, files both ways and the laptop's screen.</li><li>USB, Wi-Fi and Bluetooth, switchable from any page.</li></ul></details></li></ul></details></li><!--/log--></ul></details>
 </section>
@@ -356,11 +343,15 @@
 
 <footer>
   <p class="mark" aria-hidden="true">SyncPad</p>
-  <p class="made">Made by <a href="https://github.com/DarkNull07">DarkNull</a></p>
-  <p>SyncPad is MIT licensed, and comes with no warranty.</p>
-  <p><a href="https://github.com/DarkNull07/SyncPad">GitHub</a><a href="https://github.com/DarkNull07/SyncPad/issues">Report a problem</a><a href="https://github.com/DarkNull07/SyncPad/blob/main/THIRD_PARTY.md">Third-party licences</a></p>
+  <div class="foot"><p class="made">Made by <a href="https://github.com/DarkNull07">DarkNull</a></p>
+  <p>SyncPad <span data-rel="short">0.12</span> is MIT licensed, and comes with no warranty.</p>
+  <p class="fl"><a href="https://github.com/DarkNull07/SyncPad">GitHub</a><a href="https://github.com/DarkNull07/SyncPad/issues">Report a problem</a><a href="https://github.com/DarkNull07/SyncPad/blob/main/THIRD_PARTY.md">Third-party licences</a></p></div>
 </footer>
 
-<div class="bar glass" aria-hidden="true"><span>SyncPad <b data-rel="short">0.12</b></span><a tabindex="-1" href="/download/windows">Windows</a><a tabindex="-1" href="/download/android">Android</a></div>
+<nav class="tabbar" aria-label="Sections"><i class="ind" aria-hidden="true"></i><a href="#top"><svg><use href="#i-home"/></svg>Pad</a><a href="#connect"><svg><use href="#i-link"/></svg>Connect</a><a href="#does"><svg><use href="#i-phone"/></svg>Phone</a><a href="#link"><svg><use href="#i-lap"/></svg>Laptops</a><a href="#download"><svg><use href="#i-get"/></svg>Get</a></nav>
+
+<dialog class="pal" aria-label="Search this page"><div class="pal-b">
+  <label><svg aria-hidden="true"><use href="#i-find"/></svg><input type="text" placeholder="Find anything here" role="combobox" aria-expanded="true" aria-controls="pal-l" aria-autocomplete="list" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></label>
+  <ul id="pal-l" role="listbox" aria-label="Results"></ul></div></dialog>
 </body>
 </html>

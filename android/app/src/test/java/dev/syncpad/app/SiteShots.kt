@@ -61,7 +61,12 @@ class SiteShots {
         override fun allowFiles() {}
     }
 
+    /** Each screen in both themes: the site shows the one it is in itself. */
     private fun save(name: String) {
+        for ((theme, end) in listOf(2 to "", 1 to "-light")) { rule.runOnUiThread { hub.theme = theme }; idle(200); draw(name + end) }
+    }
+
+    private fun draw(name: String) {
         val v = rule.activity.window.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(Canvas(b)) }
@@ -81,6 +86,7 @@ class SiteShots {
     private fun touch(d: String, x: Float, y: Float) = rule.onNode(hasContentDescription(d)).performTouchInput { down(androidx.compose.ui.geometry.Offset(width * x, height * y)) }
 
     @Test fun pad() = screen("pad", Tab.PAD)
+    @Test fun home() = screen("home", Tab.MORE)
     @Test fun keys() = screen("keys", Tab.PAD) { rule.onNode(hasContentDescription("Extra keys")).performClick() }
     @Test fun air() {
         val sm = ApplicationProvider.getApplicationContext<Context>().getSystemService(Context.SENSOR_SERVICE) as SensorManager
