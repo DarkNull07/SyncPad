@@ -146,6 +146,7 @@ class Phones(private val ctx: Context, private val hub: Hub, private val prefs: 
     fun rest() {
         settle()
         if (needed) return
+        if (choosing != null) return                               // only looking for a photo to send
         val ids = all.map { it.id }
         if (radio.stage != Radio.Stage.OFF) radio.stop()
         work.execute { ids.forEach { if (!hub.inFront && !needed) net.drop(it) } }
@@ -220,6 +221,7 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
         /** This phone scanned a code. */
         data class Joining(val name: String) : Step
         data class Done(val peer: Peer) : Step
+        /** [why]: see PeerNet and [NO_START]; may be a word this version does not know. */
         data class Failed(val why: String, val name: String, val showing: Boolean) : Step
     }
 
@@ -242,9 +244,9 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
             val code = runCatching { net.invite({ name, yes -> main.post { asked(n, name, yes) } }, { p, why -> main.post { ended(n, p, why) } }) }.getOrNull()
             main.post {
                 if (n != turn || step !is Step.Showing) return@post
-                if (code == null) { fail("offline"); return@post }
+                if (code == null) { fail(NO_START); return@post }
                 shownAt = SystemClock.elapsedRealtime()
-                step = Step.Showing(PeerLink.of(code), shownAt + LIFE)
+                step = Step.Showing(PeerLink.encode(code), shownAt + LIFE)
                 main.postDelayed(renew, LIFE)
             }
         }
@@ -270,7 +272,7 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
         val n = next(Step.Joining(code.name))
         work.execute {
             net.cancelPairing()
-            runCatching { net.join(code) { p, why -> main.post { ended(n, p, why) } } }.onFailure { main.post { ended(n, null, "error") } }
+            runCatching { net.join(code) { p, why -> main.post { ended(n, p, why) } } }.onFailure { main.post { ended(n, null, "failed") } }
         }
     }
 
@@ -282,7 +284,8 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
             val m = next(Step.Done(p))
             save(p)
             main.postDelayed({ if (m == turn) step = null }, 2600)
-        } else if (why == "expired" && step is Step.Showing && SystemClock.elapsedRealtime() - shownAt > 5000) invite()     // simply a new one
+        } else if (step is Step.Showing && (why == "late" || why.isEmpty()) && SystemClock.elapsedRealtime() - shownAt > 5000) invite()      // simply a new one
+        else if (why.isEmpty() && step !is Step.Showing) next(null)                 // called off
         else fail(why)
     }
 
@@ -303,7 +306,11 @@ class Pairing(private val work: java.util.concurrent.Executor, private val net: 
     fun left() { if (step is Step.Showing) { away = true; next(Step.Showing(null, 0)); work.execute { net.cancelPairing() } } }
     fun back() { if (away) { away = false; if (step is Step.Showing) invite() } }
 
-    companion object { const val LIFE = 120_000L }
+    companion object {
+        const val LIFE = 120_000L
+        /** This phone's own connection could not start. The other reasons are PeerNet's: late, declined, unreachable, used, self, old. */
+        const val NO_START = "start"
+    }
 }
 
 /** Until there is a real one, and where its library cannot load. */
@@ -316,7 +323,7 @@ object NoNet : PeerNet {
     override var onLine: (String, Line) -> Unit = { _, l -> l.close() }
     override var onWay: (String, Way) -> Unit = { _, _ -> }
     override fun invite(ask: (String, (Boolean) -> Unit) -> Unit, done: (Peer?, String) -> Unit): PeerCode? = null
-    override fun join(code: PeerCode, done: (Peer?, String) -> Unit) = done(null, "offline")
+    override fun join(code: PeerCode, done: (Peer?, String) -> Unit) = done(null, Pairing.NO_START)
     override fun cancelPairing() {}
 }
 

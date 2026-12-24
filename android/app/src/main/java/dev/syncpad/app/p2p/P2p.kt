@@ -38,6 +38,7 @@ class P2p(private val ctx: Context, private val hub: Hub) {
         @Volatile var line: Channel? = null
         var working = false                         // on a thread, or in line for one
         var toldAt = 0L
+        val at = SystemClock.elapsedRealtime()      // when it came, to sort it among those of phones paired directly
         val canResend get() = item.out && (src != null || text != null)
     }
 

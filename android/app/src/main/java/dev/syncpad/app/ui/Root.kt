@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +73,10 @@ interface Shell {
     val hub: Hub
     fun haptic(ms: Int)
     fun scan()
+    /** The same scanner, opened to pair another phone. */
+    fun scanPhone() {}
+    /** Asks for the Android permissions of [needed] that are missing, then goes on. */
+    fun allow(needed: List<String>, then: (Boolean) -> Unit) = then(true)
     fun paste()
     fun landscape(on: Boolean)
     fun enableBluetooth()
@@ -100,7 +105,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DECK("Deck", Icons.Rounded.GridView), MORE("More", Icons.Rounded.MoreHoriz)
 }
 
-private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Another phone", "clips" to "Clipboard history")
+private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Phones", "clips" to "Clipboard history")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,15 +139,16 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
     // Before the pages, so a page with its own back handling is asked first.
     if (sub != null) BackHandler { sub = null }
     Box(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding()) {
-        Column(Modifier.fillMaxSize()) {
+        // While two phones are being paired, TalkBack sees only that.
+        Column(Modifier.fillMaxSize().then(if (hub.phones.pairing.step != null) Modifier.clearAndSetSemantics {} else Modifier)) {
             if (!full) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
-                Header(hub, sub?.let { Titles[it] }, { sub = null }) { choosing = true }
+                Header(hub, sub?.let { Titles[it] }, sub != "p2p", { sub = null }) { choosing = true }
             }
             // Keyed on what is shown. Fades are short: switching must feel instant.
             AnimatedContent(sub ?: if (!paired && tab != Tab.MORE) "welcome" else tab.name, Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = { fadeIn(tween(130)) togetherWith fadeOut(tween(70)) }, label = "page") { page ->
                 when (page) {
-                    "welcome" -> Welcome(shell) { tab = Tab.MORE; sub = "connect" }
+                    "welcome" -> Welcome(shell, { tab = Tab.MORE; sub = "p2p" }) { tab = Tab.MORE; sub = "connect" }
                     "remote" -> MediaPage(shell)
                     "gamepad" -> GamepadPage(shell) { sub = null }
                     "files" -> SharePage(shell)
@@ -171,6 +177,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
             ModeSheet(shell, { choosing = false }) { choosing = false; tab = Tab.MORE; sub = "connect" }
         }
         if (choosing) BackHandler { choosing = false }
+        PairSheet(shell) { tab = Tab.MORE; sub = "settings" }
         var shown by remember { mutableStateOf("") }
         hub.notice?.let { shown = it }
         AnimatedVisibility(hub.notice != null, Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp, start = 24.dp, end = 24.dp),
@@ -180,6 +187,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
         }
     }
     LaunchedEffect(hub.p2p.pending) { if (hub.p2p.pending != null) { tab = Tab.MORE; sub = "p2p" } }       // from the share sheet
+    LaunchedEffect(hub.phones.wanted) { if (hub.phones.wanted) { tab = Tab.MORE; sub = "p2p"; hub.phones.wanted = false } }
     PhoneQuestions(hub)
     if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,
         title = { Text("Show this screen on ${hub.laptopName}?") },
@@ -210,7 +218,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme {
 }
 
 @Composable
-private fun Header(hub: Hub, title: String?, back: () -> Unit, open: () -> Unit) {
+private fun Header(hub: Hub, title: String?, laptop: Boolean, back: () -> Unit, open: () -> Unit) {
     val s = hub.status
     val name = hub.laptops.firstOrNull { it.hostId == hub.current }?.name ?: "Laptop"
     val (icon, text) = when {
@@ -225,7 +233,8 @@ private fun Header(hub: Hub, title: String?, back: () -> Unit, open: () -> Unit)
         } else Gap(12)
         Text(title ?: if (hub.usingBt) hub.hid.name else if (hub.laptops.isEmpty()) "SyncPad" else name, color = Ink, fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Row(Modifier.tap(CircleShape, color = S1, onTap = open).height(40.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {},
+        // How the laptop is connected says nothing about phones.
+        if (laptop) Row(Modifier.tap(CircleShape, color = S1, onTap = open).height(40.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val shaky = s.unsteady && !hub.usingBt
             if (icon != null) Icon(icon, if (hub.usingBt) "Bluetooth" else if (shaky) "${s.via}, unsteady" else s.via, tint = if (shaky) Warn else Accent, modifier = Modifier.size(17.dp))
@@ -314,7 +323,7 @@ private fun Dock(tab: Tab, pick: (Tab) -> Unit) = BoxWithConstraints(
 }
 
 @Composable
-private fun Welcome(shell: Shell, bluetooth: () -> Unit) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+private fun Welcome(shell: Shell, phones: () -> Unit, bluetooth: () -> Unit) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { if (maxHeight > 210.dp) Illustration() }
     Text("Your phone,\nin control.", color = Ink, fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
     Gap(10)
@@ -328,7 +337,11 @@ private fun Welcome(shell: Shell, bluetooth: () -> Unit) = Column(Modifier.fillM
     }
     Gap(14)
     Body("On a cable? Press Pair over USB on the laptop.")
-    Gap(16)
+    Gap(4)
+    Row(Modifier.fillMaxWidth().tap(R12, color = Bg, onTap = phones).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("No laptop? Connect two phones", color = Accent, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    }
+    Gap(4)
 }
 
 /** A phone steering a cursor on a laptop, drawn with the same shapes the app uses. */

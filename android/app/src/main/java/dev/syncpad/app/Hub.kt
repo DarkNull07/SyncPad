@@ -220,8 +220,9 @@ class Hub(private val ctx: Context) : Sink {
             .digest("syncpad phone $id".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
     }.getOrDefault("")
 
+    private val model = listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).distinct().joinToString(" ")
     val link = Link(
-        model = listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).distinct().joinToString(" "),
+        model = model,
         bindTcp = { s, a -> networkFor(a)?.bindSocket(s) },
         bindUdp = { s, a -> networkFor(a)?.bindSocket(s) },
         extraHosts = ::gateways,
@@ -242,6 +243,14 @@ class Hub(private val ctx: Context) : Sink {
     val addon = AddonControl(ctx)
     /** Files and clipboard to and from the other phones of this laptop. */
     val p2p = dev.syncpad.app.p2p.P2p(ctx, this)
+    /** Phones paired directly, without a laptop. */
+    val phones = dev.syncpad.app.peer.Phones(ctx, this, prefs, dev.syncpad.app.peer.PeerBook(prefs), peerNet(), peerRadio())
+    /** The one place where the real ones go in: IrohPeers, which shares the endpoint of [tunnel], and WifiDirect. */
+    private fun peerNet(): dev.syncpad.app.peer.PeerNet = dev.syncpad.app.peer.NoNet
+    private fun peerRadio(): dev.syncpad.app.peer.Radio = dev.syncpad.app.peer.NoRadio
+    /** What the other phone calls this one: the name the person gave it, or the model. */
+    val phoneName: String get() = dev.syncpad.app.p2p.P2pWire.line(runCatching { android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
+        .orEmpty(), 40).ifEmpty { model.take(40) }
     /** What the laptop remembers of its clipboard, while its page is open. */
     val clips = ClipHistory(this)
 
@@ -274,7 +283,8 @@ class Hub(private val ctx: Context) : Sink {
         runCatching {
             cm.registerNetworkCallback(NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) = link.nudge()
+                    override fun onAvailable(network: Network) { link.nudge(); main.post { phones.network(onWifi()) } }
+                    override fun onLost(network: Network) { main.post { phones.network(onWifi()) } }
                 })
         }
     }
@@ -327,6 +337,9 @@ class Hub(private val ctx: Context) : Sink {
         cm.getLinkProperties(n)?.routes?.any { !it.isDefaultRoute && it.matches(a) } == true
     }
 
+    @Suppress("DEPRECATION")
+    private fun onWifi() = runCatching { cm.allNetworks.any { n -> cm.getNetworkCapabilities(n)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } == true } }.getOrDefault(true)
+
     /** When the laptop runs the hotspot it is this phone's gateway. */
     @Suppress("DEPRECATION")
     private fun gateways(): List<String> = cm.allNetworks.flatMap { n ->
@@ -351,6 +364,8 @@ class Hub(private val ctx: Context) : Sink {
         link.nudge()
         mirror.resumed()
         p2p.resumed()
+        phones.network(onWifi())
+        phones.came()
         addon.refresh()                            // back from Android's settings or its installer
         addon.forgetInstall()
         if (hidOn || mode == Mode.BT) hidLink.start()
@@ -428,15 +443,20 @@ class Hub(private val ctx: Context) : Sink {
         releaseHeld()
         hidLink.stop()
         mirror.left()
+        phones.left()
         rest()
     }
 
     /** Lets the laptop go once SyncPad is not in front and nothing needs it: no file on its way here or to another phone, no shared screen. */
     private fun rest() {
-        if (front || mirror.busy) return
+        if (front) return
+        phones.rest()
+        if (mirror.busy) return
         runCatching { wifiLock?.release() }
         if (transfers.none { it.running } && !p2p.busy) io.execute { if (!front && !mirror.busy && !p2p.busy) { link.stop(); tunnel?.close() } }
     }
+
+    internal fun rested() = rest()
 
     /** A moment later, so the laptop still hears that it ended. */
     fun mirrorEnded() { main.postDelayed({ rest() }, 700) }
@@ -470,6 +490,13 @@ class Hub(private val ctx: Context) : Sink {
         mirror.settle()                                        // each laptop has its own permissions
         p2p.moved()
         io.execute { link.stop(); link.start(l) }
+    }
+
+    /** What the scanner read. Both kinds of codes work wherever it was opened. */
+    fun scanned(text: String) {
+        val phone = dev.syncpad.app.peer.PeerLink.parse(text)
+        val laptop = if (phone == null) Laptop.parse(text) else null
+        if (phone != null) phones.pairing.join(phone) else if (laptop != null) pair(laptop) else notice = "That is not a SyncPad code"
     }
 
     fun pair(l: Laptop) { pendingPair = null; saveLaptop(l, makeCurrent = true) }
