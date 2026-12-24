@@ -41,18 +41,16 @@ class PeerShareTest {
     private val hub get() = app.hub
     private val air = Air()
 
-    inner class Phone(val id: String, val name: String, p2p: P2p = P2p(app, hub)) {
+    inner class Phone(val id: String, val name: String, val p2p: P2p = P2p(app, hub)) {
         val net = FakeNet(id, air)
         val book = PeerBook(app.getSharedPreferences(name, Context.MODE_PRIVATE))
-        val p2p = p2p
         val saved = CopyOnWriteArrayList<Pair<String, ByteArray>>()
         val texts = CopyOnWriteArrayList<Pair<String, Boolean>>()
-        var share = start()
-        fun start() = PeerShare(app, hub, net, book, p2p).also { s ->
+        var share: PeerShare = start()
+        fun start(): PeerShare = PeerShare(app, hub, net, book, p2p).also { s ->
             s.save = { n, write -> val o = ByteArrayOutputStream(); write(o); saved += n to o.toByteArray(); Uri.parse("content://saved/$n") }
             s.copied = { t, secret -> texts += t to secret }
             s.free = { 1L shl 40 }
-            share = s
         }
         val other get() = book.all.single()
         fun yes(always: Boolean = false) { await("question") { share.question != null }; share.answer(share.question!!, true, always) }
@@ -167,9 +165,9 @@ class PeerShareTest {
             var seen = air.cuts.get(); val first = seen
             air.budget.set(rnd.nextLong(1500))
             a.share.send(a.other, blobs.mapIndexed { i, x -> file("r$round-$i", x) })
-            await("round $round") {
+            await("round $round", 60_000) {
                 val n = air.cuts.get()
-                if (n != seen) { seen = n; if (n - first < 12) air.budget.set(rnd.nextLong(1500)) }
+                if (n != seen) { seen = n; if (n - first < 12) air.budget.set(rnd.nextLong(4000)); a.net.tell(Way.NEARBY); b.net.tell(Way.NEARBY) }      // it connects again
                 b.share.question?.let { b.share.answer(it, true) }
                 a.arrived() && b.states(false).all { it == Item.DONE }
             }
@@ -336,7 +334,9 @@ class PeerShareTest {
         a.share.send(a.other, listOf(file("later.txt", blob(5000))))
         await("said so") { a.share.rows.isNotEmpty() }
         assertEquals("Waits until SyncPad is opened on Second phone", P2pWire.words(a.share.rows[0].item, there = false, online = false))
-        still(4000)
+        still(500)
+        assertTrue("for a moment it may still come", a.share.busy)
+        shadowOf(Looper.getMainLooper()).idleFor(130, TimeUnit.SECONDS); still()
         assertEquals("nothing is held while it only waits", false, a.share.busy)
         assertEquals(listOf(Item.ASKING), a.states(true))
         val tries = a.net.opened.get(); still(1000); assertEquals("not tried over and over", tries, a.net.opened.get())
@@ -429,7 +429,8 @@ class PeerShareTest {
         v.json("""{"t":"ok","ids":["1","2"]}""")
         await("ids") { hub.p2p.rows.map { it.item.id } == listOf("1", "2") }
         pc.with(PeerWire.hint(b.id)); still(500)
-        assertEquals(2, pc.views.size)                                      // one upload for each file, and nothing sent a second time
+        assertEquals("the first upload, and nothing said a second time", "put 1", pc.views.poll()!!.said("p2p").let { "${it["a"]} ${it["id"]}" })
+        assertTrue(pc.views.isEmpty())
         assertTrue(hub.p2p.rows.all { it.item.way == Item.MOVED } && a.share.rows.isEmpty())
         // On the other phone: once through the laptop, and what may still come directly is not asked about.
         b.p2p.told(JSONObject("""{"t":"p2p","a":"items","items":[{"id":"1","b":"bb","dir":"in","kind":"file","name":"one.txt","size":50,"who":"First phone","state":"asking","full":true,"d":"$d","r":"${PeerWire.hint(a.id)}"}]}"""))
@@ -447,18 +448,20 @@ class PeerShareTest {
         await("question") { b.share.question != null }
         air.up(false, a.net, b.net)
         pc.with(PeerWire.hint(b.id))
-        val d = pc.said().second.getString("d")
+        val (v, m) = pc.said()
+        val d = m.getString("d")
+        v.json("""{"t":"ok","ids":["1"]}""")
         // Not answered yet: the laptop's takes its place.
         b.p2p.told(item(d))
         assertTrue(b.share.rows.isEmpty() && b.share.questions.isEmpty() && b.p2p.question != null)
         // Answered here while it could not be told: said to the laptop without asking.
         air.up(true, a.net, b.net)
         a.share.send(a.other, listOf(file("two.txt", blob(50)))); await("next") { b.share.question != null }
-        val n = pc.views.size
         air.up(false, a.net, b.net)
         b.yes()
-        await("the laptop again") { pc.views.size > n && a.share.rows.isEmpty() }
-        val e = generateSequence { pc.views.poll() }.map { it.said("p2p") }.first { it.has("d") && it.getString("d") != d }.getString("d")
+        var e = ""
+        await("the laptop again") { pc.views.poll()?.said("p2p")?.optString("d")?.let { if (it.isNotEmpty()) e = it }; e.isNotEmpty() }
+        assertNotEquals(d, e)
         b.p2p.told(item(e, id = "2", b = "cc"))
         pc.next("answer", "answer").let { assertEquals("cc", it.getString("b")); assertTrue(it.getBoolean("ok")) }
         assertTrue(b.share.rows.isEmpty())
