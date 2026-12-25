@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0, 25 December 2026
+
+- SyncPad uses less battery, memory and processor time. Nothing was taken away
+- Phone: the pad dims after a minute without a touch, and the phone may go to sleep after ten. The next touch brings a dimmed pad back and works as usual. It stays on while you watch the laptop's screen, point with Air or show slides
+- Phone: Wi-Fi runs at full power only while you use SyncPad, animations come to an end, and a laptop that is away is searched for less often. A touch looks for it at once
+- Prefer it as it was? On the phone, turn off Save battery while idle in Settings
+- Laptop: with nothing going on, the open window uses about a quarter of the processor time it did, and a minimized one almost none
+- Laptop: most of the memory the window used is given back soon after you close it. In our test 108 to 131 MB became 9 to 26 MB
+- A phone that stays connected while SyncPad is closed is no longer woken for things it cannot show
+- Good to know: the numbers were measured on one laptop. How much longer a phone's battery lasts has not been measured yet
+
 ## 0.14.0, 25 December 2026
 
 - The phone stays connected to your laptop after you close SyncPad, so files and copied text still arrive. A quiet notification shows it, and Stop there ends it until you open SyncPad again
