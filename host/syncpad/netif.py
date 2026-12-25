@@ -361,6 +361,8 @@ class Watcher:
         self._wake = threading.Event()
         self._run = False
         self._keen = 0.0                     # until then (monotonic) every couple of seconds
+        self._after = False                  # one more look after the next one
+        self._looked = 0.0                   # when it last looked
         self._page = 0.0                     # until then somebody looks at the page
         self._ask_peer = 0.0                 # when to ask for peer_seen again
         self._cb = self._handle = None
@@ -383,11 +385,11 @@ class Watcher:
             ctypes.WinDLL("iphlpapi").CancelMibChangeNotify2(h)
 
     def look(self):
-        """Somebody wants to know: quick looks for the next seconds."""
+        """Somebody wants to know: a look now. They ask again while they are interested."""
         now = time.monotonic()
-        slow, self._keen, self._page = self._keen < now, max(self._keen, now + 10), now + 10
-        if slow:
-            self._wake.set()                 # the first of them now
+        first, self._page = self._page < now, now + 10
+        if first or self._keen < now and now - self._looked > 1.5:
+            self._wake.set()
 
     def _listen_adapters(self):
         """A cable that is in but has no address yet: Windows calls when an adapter comes, goes or changes."""
@@ -405,7 +407,9 @@ class Watcher:
             pass
 
     def _news(self):
-        self._keen = max(self._keen, time.monotonic() + 10)     # the rest of it follows in a moment
+        # Windows also calls every few seconds on a Wi-Fi where nothing of interest changes. So this means a look now and one
+        # more for what follows in a moment; a real change is what makes it look often for a while (refresh).
+        self._after = True
         self._wake.set()
 
     def _listen(self):
@@ -424,11 +428,12 @@ class Watcher:
                 self.on_tick()
             except Exception:                               # the next look may go better
                 pass
-            quick = self.source is not None or time.monotonic() < self._keen
+            quick, self._after = self.source is not None or self._after or time.monotonic() < self._keen, False
             self._wake.wait(self.every if quick else self.QUIET)
             self._wake.clear()
 
     def refresh(self):
+        self._looked = time.monotonic()
         new = (self.source or adapters)()
         if self.source is None:
             if not new:                      # unplugged adapters are listed too: Windows did not answer

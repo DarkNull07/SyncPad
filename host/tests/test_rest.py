@@ -115,3 +115,42 @@ def test_a_missing_phone_is_called_until_it_is_here(host, monkeypatch, tmp_path)
     with pytest.raises(OSError):
         ear.recv(600)
     ear.close()
+
+
+def test_a_resting_phone_is_not_woken_for_what_it_cannot_show(host):
+    role = {"peer": "", "role": "idle"}
+    host.link_role = lambda: dict(role)
+    p, q = (Phone(host.config.pair_link(), host.port) for _ in range(2))
+    rest(p)
+    wait(lambda: any(s.quiet for s in host.all_sessions()))
+    role["peer"] = "Other laptop"
+    host._link_changed()
+    q.sock.settimeout(3)
+    assert q.recv() == {"t": "linkstate", "peer": "Other laptop", "role": "idle"}
+    p.sock.settimeout(3)
+    assert p.recv() == {"t": "still"}                       # nothing came before the usual question
+    rest(p, False)
+    assert p.recv() == {"t": "linkstate", "peer": "Other laptop", "role": "idle"}
+    assert host._came.is_set()                              # and the lock is looked at again
+
+
+def test_the_lock_is_not_watched_for_a_resting_phone(host):
+    asked = []
+    host.agent, host._helper_there = object(), lambda: True
+    host.session_locked = lambda: asked.append(1) or len(asked) > 1
+    p = Phone(host.config.pair_link(), host.port)
+    rest(p)
+    host.watch_lock()
+    time.sleep(1.3)
+    assert not asked
+    rest(p, False)
+    p.sock.settimeout(4)
+    keep = time.time() + 4
+    while time.time() < keep:                               # pings, as SyncPad sends them while it is open
+        p.send(t="ping", ts=1)
+        if (m := p.recv())["t"] == "locked":
+            assert m["v"] is True
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("not told")

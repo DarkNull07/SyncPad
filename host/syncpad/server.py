@@ -219,6 +219,9 @@ class Session:
             self.release_held()
         self.send(t="rest", v=on)
         self.server._rest.set()
+        if not on:                              # what it was not woken for
+            self.send(t="linkstate", **self.server.link_role())
+            self.server._came.set()
 
     # ---- json
     def message(self, m: dict):
@@ -392,19 +395,20 @@ class Server:
     def watch_lock(self):
         """Tells phones when the laptop locks or unlocks, so they can offer to unlock it."""
         def loop():
+            awake = lambda: [s for s in self.all_sessions() if not s.quiet]      # a phone with SyncPad closed shows it to nobody
             while not self._stop:
-                if not self.all_sessions():
+                if not awake():
                     self._came.wait()              # no phone to tell
                     self._came.clear()
                 else:
                     time.sleep(1)
-                if self.agent is None or not self.all_sessions():
+                if self.agent is None or not awake():
                     continue
                 now = self.session_locked()
-                if now is None or all(getattr(s, "told_locked", False) == now for s in self.all_sessions()) \
+                if now is None or all(getattr(s, "told_locked", False) == now for s in awake()) \
                         or not self._helper_there():
                     continue
-                for s in self.all_sessions():
+                for s in awake():
                     if getattr(s, "told_locked", False) != now:      # also a phone that connects while it is locked
                         s.told_locked = now
                         s.send(t="locked", v=now)
@@ -533,7 +537,8 @@ class Server:
             return
         self._last_role = r
         for s in self.all_sessions():
-            s.send(t="linkstate", **r)
+            if not s.quiet:                     # it hears it when SyncPad is opened there
+                s.send(t="linkstate", **r)
 
     # ---- lifecycle
     def start(self):

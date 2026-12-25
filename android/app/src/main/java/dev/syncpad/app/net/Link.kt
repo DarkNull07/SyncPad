@@ -202,7 +202,7 @@ class Link(
                 synchronized(wake) {
                     if (running && nudges == seen) try {
                         if (quiet && miss >= 2) { idle = true; while (running && quiet && nudges == seen) wake.wait() }
-                        else wake.wait(minOf(400L + 300L * miss, 2500L))
+                        else wake.wait(if (miss > 30) 8000L else minOf(400L + 300L * miss, 2500L))      // it is not there: a touch looks at once
                     } catch (_: InterruptedException) { }
                     idle = false
                     if (nudges != seen && quiet) miss = 0 else miss++
@@ -527,7 +527,8 @@ class Link(
         private fun report(sentNs: Long) {
             val ms = ((System.nanoTime() - sentNs) / 1_000_000.0)
             val s = synchronized(steady) {
-                steady.add(if (ms < 1) 1 else Math.round(ms).toInt())
+                // While nobody does anything Wi-Fi may save power, and then answers come late without anything being wrong.
+                if (!resting() || steady.typical() < 0) steady.add(if (ms < 1) 1 else Math.round(ms).toInt())
                 Status(Phase.CONNECTED, label(), steady.typical(), udpOk(), steady.unsteady && !usb && !cable && !remote)
             }
             if (!closed.get()) set(s)

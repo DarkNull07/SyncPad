@@ -432,3 +432,42 @@ def test_the_other_computer_on_usb4_is_asked_for_when_it_matters(monkeypatch):
     found.pop()
     w.refresh()
     assert w.peer_seen and len(asked) == 4
+
+
+def test_the_window_is_told_at_once_and_otherwise_left_alone(app, monkeypatch):
+    """News reaches the page without waiting for the next look, and nothing is computed eight times a second for nobody."""
+    class Page:
+        native, got = None, []
+
+        def evaluate_js(self, s):
+            self.got.append((time.monotonic(), s))
+    rounds, pump = [], app._pump
+    monkeypatch.setattr(app, "_pump", lambda: (rounds.append(1), pump()))
+    page = app.window = Page()
+    app.page_ready = True
+    app.wake.set()
+    time.sleep(1.5)
+    n = len(rounds)
+    time.sleep(3)
+    assert len(rounds) - n <= 8
+    t = time.monotonic()
+    app.emit("probe", 1)
+    assert wait(lambda: any("probe" in s for _, s in page.got), SOON)
+    assert next(at for at, s in page.got if "probe" in s) - t < 0.3
+    app.small = True                                        # minimized
+    time.sleep(1.2)
+    n = len(rounds)
+    time.sleep(3)
+    assert len(rounds) - n <= 4
+    app.window = None
+
+
+def test_a_closed_window_gives_its_memory_back_unless_somebody_is_at_work(app, monkeypatch):
+    done = []
+    monkeypatch.setattr(app, "_tidy_memory", lambda: done.append(1))
+    app._tidy_later(0.05)
+    assert wait(lambda: done, 1)
+    app._tidy_later(0.2)
+    app._used += 1                                          # opened again meanwhile
+    time.sleep(0.4)
+    assert len(done) == 1

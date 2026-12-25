@@ -68,6 +68,11 @@ class App : Application() {
         super.onCreate()
         hub = Hub(this)
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) dev.syncpad.app.ui.forgetPictures()      // read again when somebody looks
+    }
 }
 
 class Transfer(val name: String, val size: Long, val up: Boolean, val offer: String = "") {
@@ -174,6 +179,8 @@ class Hub(private val ctx: Context) : Sink {
     var checkUpdates: Boolean by pref("updates", true) { if (checkUpdates) checkForUpdate(force = true) else update = null }
     var remote: Boolean by pref("remote", true) { link.remote = remote; if (remote) link.tellRemote() }
     var sharp: Boolean by pref("sharp", false)
+    /** Dims the pad and lets the phone rest when nothing is done here. */
+    var saver: Boolean by pref("saver", true) { care.pulse() }
     /** The laptop stays connected while SyncPad is closed. */
     var stayLinked: Boolean by pref("staylinked", true) { pushOptions(); back.settle() }
     /** The laptops that may touch and type here while they see the screen. */
@@ -307,6 +314,7 @@ class Hub(private val ctx: Context) : Sink {
             if (joined) offerClip()
             tellHealth(joined)
             back.told(s)
+            if (joined || s.phase != Phase.CONNECTED) care.settle()
             // Without this the notification about what arrived cannot be shown. Asked once, when there is a laptop.
             if (joined && front && stayLinked && link.rests && !prefs.getBoolean("askedNotes", false)) shellForUpdate?.let { prefs.edit().putBoolean("askedNotes", true).apply(); it.allow(dev.syncpad.app.ui.noteRight) {} }
             if (joined || s.phase != Phase.CONNECTED) phones.settle()
@@ -392,6 +400,14 @@ class Hub(private val ctx: Context) : Sink {
         if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SyncPad")
         ?.apply { setReferenceCounted(false) }
 
+    val care = Care(this, wifiLock)
+    private var wantedAt = 0L
+    /** Somebody is here and the laptop is missing: a look now, not when it is due. */
+    internal fun wanted() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (front && status.phase == Phase.SEARCHING && now - wantedAt > 5000) { wantedAt = now; link.nudge() }
+    }
+
     @Volatile private var front = false
     val inFront get() = front
 
@@ -400,7 +416,7 @@ class Hub(private val ctx: Context) : Sink {
         back.came()
         node?.start()
         filesAllowed = runCatching { phoneFiles.allowed() }.getOrDefault(false)     // may have changed in Settings
-        runCatching { wifiLock?.acquire() }       // stops Wi-Fi power saving, the main source of jitter
+        care.pulse()                              // also stops Wi-Fi power saving, the main source of jitter
         laptops.firstOrNull { it.hostId == current }?.let { l -> io.execute { link.start(l) } }
         link.nudge()
         mirror.resumed()
@@ -492,8 +508,8 @@ class Hub(private val ctx: Context) : Sink {
     private fun rest() {
         if (front) return
         phones.rest()
+        care.settle()
         if (mirror.busy) return
-        runCatching { wifiLock?.release() }
         if (back.on) { back.left(); return }
         if (transfers.none { it.running } && !p2p.busy) io.execute { if (!front && !mirror.busy && !p2p.busy) { link.stop(); tunnel?.close() } }
     }
@@ -594,14 +610,17 @@ class Hub(private val ctx: Context) : Sink {
     }
 
     override fun key(k: String, down: Boolean) {
+        care.pulse()
         if (down) heldKeys.add(k) else heldKeys.remove(k)
         if (usingBt) hidLink.key(k, down) else link.json(JSONObject().put("t", "key").put("k", k).put("d", if (down) 1 else 0))
     }
 
-    override fun combo(vararg keys: String) =
+    override fun combo(vararg keys: String) {
+        care.pulse()
         if (usingBt) hidLink.combo(*keys) else link.json(JSONObject().put("t", "combo").put("keys", JSONArray(keys.toList())))
+    }
 
-    override fun text(s: String) = if (usingBt) hidLink.text(s) else link.json(JSONObject().put("t", "text").put("s", s))
+    override fun text(s: String) { care.pulse(); if (usingBt) hidLink.text(s) else link.json(JSONObject().put("t", "text").put("s", s)) }
 
     override fun pad(b: Int, lx: Float, ly: Float, rx: Float, ry: Float, lt: Float, rt: Float) =
         if (usingBt) hidLink.pad(b, lx, ly, rx, ry, lt, rt)
@@ -733,6 +752,7 @@ class Hub(private val ctx: Context) : Sink {
             }
             val t = Transfer(name, size, up = true)
             transfers.add(0, t)
+            care.settle()
             files.execute {
                 finish(t, runCatching {
                     val src = ctx.contentResolver.openInputStream(uri) ?: error("Cannot read this file")
@@ -803,6 +823,7 @@ class Hub(private val ctx: Context) : Sink {
     private fun receive(t: Transfer, request: JSONObject, thenOpen: Boolean) {
         val safe = t.name
         transfers.add(0, t)
+        care.settle()
         if (!front) phones.settle(true)
         files.execute {
             finish(t, runCatching {

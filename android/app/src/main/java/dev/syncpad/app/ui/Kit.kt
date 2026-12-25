@@ -296,6 +296,23 @@ fun Badge(icon: ImageVector, tint: Color = Ink, size: Int = 40) {
 }
 
 /** The whole row switches. */
+/**
+ * 0 to 1 over and over, but only [rounds] times and then again when [key] changes: an animation that never ends keeps the
+ * whole phone drawing a hundred times a second for as long as the page is open. Rests at 0.
+ */
+@Composable
+internal fun rememberRounds(ms: Int, rounds: Int, key: Any? = Unit, back: Boolean = false): androidx.compose.runtime.State<Float> {
+    val a = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(key) {
+        a.snapTo(0f)
+        repeat(rounds) {
+            a.animateTo(1f, tween(ms, easing = if (back) androidx.compose.animation.core.FastOutSlowInEasing else androidx.compose.animation.core.LinearEasing))
+            if (back) a.animateTo(0f, tween(ms)) else a.snapTo(0f)
+        }
+    }
+    return a.asState()
+}
+
 @Composable
 fun Toggle(label: String, note: String? = null, value: Boolean, onChange: (Boolean) -> Unit) {
     val src = remember { MutableInteractionSource() }

@@ -443,6 +443,7 @@ fun SettingsPage(shell: Shell) = Page("Settings") {
         Toggle("Tap to click", null, hub.tap) { hub.tap = it }
         Toggle("Vibration", null, hub.haptics) { hub.haptics = it }
         Toggle("Volume keys control the laptop", null, hub.volumeKeys) { hub.volumeKeys = it }
+        Toggle("Save battery while idle", "Dims the pad after a minute without a touch and lets the phone sleep after ten. The next touch brings it back and works as usual.", hub.saver) { hub.saver = it }
         Toggle("Check for updates", "Asks GitHub for the newest version now and then. Nothing else is sent.", hub.checkUpdates) { hub.checkUpdates = it }
     }
     Section("Gestures")

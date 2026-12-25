@@ -45,7 +45,7 @@ def test_server_sends_linkstate_once():
     sent = []
     s = Server.__new__(Server)
     s.link = types.SimpleNamespace(role=lambda: {"peer": "Desk", "role": "target"})
-    s.all_sessions = lambda: [types.SimpleNamespace(send=lambda **m: sent.append(m))]
+    s.all_sessions = lambda: [types.SimpleNamespace(quiet=False, send=lambda **m: sent.append(m))]
     s._link_changed()
     s._link_changed()
     assert sent == [{"t": "linkstate", "peer": "Desk", "role": "target"}]

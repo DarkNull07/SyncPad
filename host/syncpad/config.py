@@ -273,7 +273,20 @@ def _split_addrs(addrs, cable=()):
     return [a for a in addrs if a not in far][:6], list(dict.fromkeys([*far, *map(str, cable)]))[:3]
 
 
+_ips = (0.0, [])
+
+
 def local_ips():
+    """See _local_ips(). The window asks several times a second, so an answer holds for a moment."""
+    global _ips
+    at, ips = _ips
+    if time.monotonic() - at > 1.5 or not ips:
+        ips = _local_ips()
+        _ips = time.monotonic(), ips
+    return list(ips)
+
+
+def _local_ips():
     """For the phone's pairing link. Laptops also use a direct cable's 169.254 addresses: netif.real_ips()."""
     ips = []
     try:

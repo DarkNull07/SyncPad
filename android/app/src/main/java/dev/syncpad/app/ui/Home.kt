@@ -160,7 +160,7 @@ private fun Devices(hub: Hub, ways: Ways) {
         .forEachIndexed { i, (x, y) -> nodes[i].x = x; nodes[i].y = y }
     val scale = LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
     val live = nodes.any { it.wire != Wire.AWAY }
-    val phase = if (live) rememberInfiniteTransition(label = "flow").animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = LinearEasing)), label = "flow") else null
+    val phase = if (live) rememberRounds(1500, 8, nodes.map { it.name to it.wire }) else null
     Column(Modifier.fillMaxWidth().clip(R24).background(Hero).border(1.dp, HeroLine, R24)) {
         BoxWithConstraints(Modifier.fillMaxWidth().height((if (nodes.size > 2) 290.dp else 172.dp) * scale)) {
             val w = maxWidth; val h = maxHeight

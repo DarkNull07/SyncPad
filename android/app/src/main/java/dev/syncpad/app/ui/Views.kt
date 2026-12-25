@@ -295,6 +295,7 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
         if (on == visible) return
         if (!on) keepPicture()
         visible = on
+        hub.care.watching = on
         ui.removeCallbacksAndMessages(null)
         if (on) {
             troubles = 0

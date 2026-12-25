@@ -58,6 +58,7 @@ class MainActivity : FragmentActivity(), Shell {
         enableEdgeToEdge(bars, bars)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hub.shellForUpdate = this
+        hub.care.faced()
         setContent { Root(this) }
         if (savedInstanceState == null) incoming(intent)
     }
@@ -132,7 +133,25 @@ class MainActivity : FragmentActivity(), Shell {
         if (hasFocus) hub.offerClip() else hub.releaseHeld()
     }
 
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> hub.care.touch(true)
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> hub.care.touch(false)
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
+    override fun stayOn(on: Boolean) { if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+
+    override fun dim(on: Boolean) {
+        // Never brighter than it is: at night the screen may be darker than this already.
+        val now = runCatching { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) }.getOrDefault(255)
+        val to = if (on && now > 20) .04f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = window.attributes.apply { screenBrightness = to }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        hub.care.pulse()
         val k = when (event.keyCode) { KeyEvent.KEYCODE_VOLUME_UP -> "vol_up"; KeyEvent.KEYCODE_VOLUME_DOWN -> "vol_down"; else -> null }
         if (k == null || !hub.volumeKeys || !hub.connected) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) hub.combo(k)

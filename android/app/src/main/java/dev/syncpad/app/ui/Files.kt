@@ -77,6 +77,8 @@ private val Thumbs = object : LruCache<String, ImageBitmap>(6 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 2 / 1024 + 1
 }
 
+internal fun forgetPictures() = Thumbs.evictAll()
+
 private val Main = Handler(Looper.getMainLooper())
 
 private enum class Sort(val label: String) { NAME("Name"), DATE("Newest"), SIZE("Largest") }

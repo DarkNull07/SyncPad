@@ -77,7 +77,7 @@ import dev.syncpad.app.net.Phase
 import kotlinx.coroutines.delay
 
 /** What the screens need from the activity. */
-interface Shell {
+interface Shell : dev.syncpad.app.Care.Face {
     val hub: Hub
     fun haptic(ms: Int)
     fun scan()
@@ -138,6 +138,11 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
     var fullWide by rememberSaveable { mutableStateOf(true) }
     val fullScreen = if (sideways) fullWide else fullTall
     val bare = tab == Tab.SCREEN && sub == null && paired && (fullScreen || sideways && ime)
+    // Pages for the fingers may be dimmed when none touches them.
+    val fingers = sub == null && (tab == Tab.PAD || tab == Tab.DECK) && paired
+    DisposableEffect(fingers) { hub.care.pad = fingers; onDispose { hub.care.pad = false } }
+    val inHand = sub == null && tab == Tab.AIR && paired
+    DisposableEffect(inHand) { hub.care.hand = inHand; onDispose { hub.care.hand = false } }
     DisposableEffect(bare) { shell.immersive(bare); onDispose { if (bare) shell.immersive(false) } }
     // Once per connection, and only if it lasts: a passing hiccup is not news.
     LaunchedEffect(hub.status.phase, hub.status.unsteady, hub.usingBt) {
@@ -350,8 +355,8 @@ internal fun ColumnScope.Grip() = Box(Modifier.align(Alignment.CenterHorizontall
 @Composable
 private fun Dot(searching: Boolean) {
     if (!searching) { Box(Modifier.size(8.dp).clip(CircleShape).background(BarInk)); return }
-    val a by rememberInfiniteTransition(label = "dot").animateFloat(.25f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "dot")
-    Box(Modifier.size(8.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(Color(0xFFFFB454)))
+    val a = rememberRounds(650, 15, back = true)
+    Box(Modifier.size(8.dp).graphicsLayer { alpha = 1f - .75f * a.value }.clip(CircleShape).background(Color(0xFFFFB454)))
 }
 
 /** The bar of the laptop's window, at the thumb's end: black, with a lime pill that springs to the page in use. */
@@ -412,7 +417,7 @@ private fun Welcome(shell: Shell, phones: () -> Unit, bluetooth: () -> Unit) = C
 /** A phone steering a cursor on a laptop, drawn with the same shapes the app uses. */
 @Composable
 private fun Illustration() {
-    val t by rememberInfiniteTransition(label = "art").animateFloat(0f, 1f, infiniteRepeatable(tween(1900), RepeatMode.Reverse), label = "art")
+    val round = rememberRounds(1900, 4, back = true)
     Canvas(Modifier.size(280.dp, 190.dp)) {
         val u = size.width / 280f
         fun box(x: Float, y: Float, w: Float, h: Float, r: Float, c: androidx.compose.ui.graphics.Color) =
@@ -420,6 +425,7 @@ private fun Illustration() {
         box(74f, 8f, 200f, 128f, 14f, Deep3); box(77f, 11f, 194f, 122f, 11f, Hero); box(82f, 16f, 184f, 112f, 7f, Deep2)
         box(56f, 140f, 224f, 12f, 6f, Deep3)
         box(0f, 62f, 66f, 124f, 16f, Hero); box(4f, 66f, 58f, 116f, 13f, Accent); box(7f, 69f, 52f, 110f, 10f, Hero); box(11f, 73f, 44f, 102f, 7f, Deep2)
+        val t = round.value
         val e = t * t * (3 - 2 * t)
         val fx = 21f + 24f * e; val fy = 148f - 44f * e
         drawCircle(Accent.copy(alpha = .22f), 13f * u, Offset(fx * u, fy * u))

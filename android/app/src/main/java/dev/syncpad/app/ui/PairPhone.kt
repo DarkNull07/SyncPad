@@ -189,7 +189,7 @@ internal fun qr(text: String): ImageBitmap {
 /** Two phones with something between them, drawn as on the map of the devices. */
 @Composable
 internal fun TwoPhones(moving: Boolean, modifier: Modifier = Modifier) {
-    val t = if (moving) rememberInfiniteTransition(label = "two").animateFloat(0f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Restart), label = "two") else null
+    val t = if (moving) rememberRounds(1300, 24) else null
     Canvas(modifier.clip(R24).background(Hero).border(1.dp, HeroLine, R24).padding(horizontal = 32.dp, vertical = 18.dp).size(178.dp, 96.dp)) {
         val u = size.width / 178f
         fun box(x: Float, y: Float, w: Float, h: Float, r: Float, c: Color) = drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(r * u))

@@ -983,4 +983,9 @@ async function start() {
 buildNav(); wire(); Theme.init(); Pal.init();
 go(new URLSearchParams(location.search).get('page') || 'home', true);
 document.fonts && document.fonts.ready.then(() => placeIndicator(true));
+{ // Nobody looks while another program is in use, but moving pictures would keep the graphics chip busy.
+  let away = 0; const calm = on => document.documentElement.classList.toggle('away', on);
+  window.addEventListener('blur', () => { clearTimeout(away); away = setTimeout(calm, 10000, true); });
+  window.addEventListener('focus', () => { clearTimeout(away); calm(false); });
+}
 if (window.pywebview && window.pywebview.api) start(); else window.addEventListener('pywebviewready', start, { once: true });

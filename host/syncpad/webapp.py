@@ -157,6 +157,23 @@ class Inbox(queue.Queue):
         self.wake.set()
 
 
+class Marks(set):
+    """What the page has to be told again. Marking something wakes the pump, except from the pump itself."""
+
+    def __init__(self, nudge):
+        super().__init__()
+        self.nudge = nudge
+
+    def add(self, x):
+        super().add(x)
+        self.nudge()
+
+    def __ior__(self, more):
+        super().__ior__(more)
+        self.nudge()
+        return self
+
+
 # ================================================================ native overlays
 class OverlayThread:
     """A hidden Tk root on its own thread, for overlay.py's click-through windows and the recording card."""
@@ -550,7 +567,10 @@ class WebApp:
         self.q: queue.Queue = Inbox(self.wake)
         self.out: list = []                     # events for the page, sent in one batch per tick
         self.out_lock = threading.Lock()
-        self.dirty: set = set()
+        self.dirty: set = Marks(self._nudge)
+        self.small = False                      # the window is minimized
+        self._next: dict = {}                   # when what is looked at now and then is due
+        self._used = 0                          # counts the windows opened, for _tidy_later
         server.on_change = lambda: self.q.put("refresh")
         server.on_event = lambda s: self.q.put(("event", s))
         usb.on_change = lambda: self.q.put("refresh")
@@ -615,7 +635,9 @@ class WebApp:
         threading.Thread(target=self._phone_worker, daemon=True, name="syncpad-phone").start()
         self.tray = None
         self._tray()
-        threading.Thread(target=self._pump_loop, daemon=True, name="syncpad-pump").start()
+        self._pumping = threading.Thread(target=self._pump_loop, daemon=True, name="syncpad-pump")
+        self._pumping.start()
+        self._tidy_later(60)
         if not hidden:
             self.want_show.set()
 
@@ -646,7 +668,10 @@ class WebApp:
             self.want_show.clear()
             if self.quitting:
                 break
+            self._used += 1
+            self.small = False
             self._open_window(webview)
+            self._tidy_later(20)
             if self.load_failed:
                 self._fallback()
                 return
@@ -698,8 +723,9 @@ class WebApp:
         self.window = win
         self.wake.set()                         # the pump keeps the page's pace from here on
 
-        win.events.maximized += lambda: self.zoom_changed()
-        win.events.restored += lambda: self.zoom_changed()
+        win.events.maximized += lambda: (self._minimized(False), self.zoom_changed())
+        win.events.restored += lambda: (self._minimized(False), self.zoom_changed())
+        win.events.minimized += lambda: self._minimized(True)
 
         def watchdog():
             time.sleep(12)
@@ -718,6 +744,63 @@ class WebApp:
             self.load_failed = f"webview.start: {e!r}"
         self.window = None
         self.page_ready = False
+
+    def _minimized(self, on):
+        """Nobody sees the page: it is told less often, and may use less memory."""
+        if on == self.small:
+            return
+        self.small = on
+        self.wake.set()
+        w = self.window
+
+        def level():
+            try:
+                from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+                w.native.browser.webview.CoreWebView2.MemoryUsageTargetLevel = Level.Low if on else Level.Normal
+            except Exception:                   # an older WebView2 does not know it
+                pass
+        try:
+            from System import Action
+            w.native.BeginInvoke(Action(level))     # only the window's own thread may ask
+        except Exception:
+            pass
+
+    def _tidy_later(self, seconds):
+        """Some time after the start, and after a window was closed: what it took is of no more use."""
+        used = self._used
+
+        def later():
+            if self.window is None and used == self._used and not self.quitting:
+                self._tidy_memory()
+        t = threading.Timer(seconds, later)
+        t.daemon = True
+        t.start()
+
+    def _tidy_memory(self):
+        """Gives back what the closed window leaves behind. Not while somebody controls something from or through here:
+        what is needed again is read in again, which takes a moment."""
+        import ctypes
+        import gc
+        gc.collect()
+        try:
+            if "clr" in sys.modules:
+                import System
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce
+                for _ in range(2):
+                    System.GC.Collect()
+                    System.GC.WaitForPendingFinalizers()
+        except Exception:
+            pass
+        link = getattr(self.link, "link", None)
+        if any(not s.quiet for s in self.server.all_sessions()) or getattr(link, "current", None) or getattr(getattr(link, "target", None), "active", None):
+            return
+        try:
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = ctypes.c_void_p
+            k.SetProcessWorkingSetSize.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)
+            k.SetProcessWorkingSetSize(k.GetCurrentProcess(), ctypes.c_size_t(-1).value, ctypes.c_size_t(-1).value)
+        except OSError:
+            pass
 
     @staticmethod
     def _dark(theme):
@@ -790,6 +873,7 @@ class WebApp:
     def show(self):
         w = self.window
         if w:
+            self._minimized(False)
             try:
                 w.show()                      # raise_window brings it back from the taskbar, as large as it was
                 w.evaluate_js("window.focus()")
@@ -892,6 +976,12 @@ class WebApp:
     def emit(self, kind, data=None):
         with self.out_lock:
             self.out.append({"k": kind, "d": data})
+        self._nudge()
+
+    def _nudge(self):
+        """There is something for the page. The pump itself sends what it finds anyway."""
+        if getattr(self, "window", None) and threading.current_thread() is not self._pumping:
+            self.wake.set()
 
     def _codes_changed(self):
         self.wake.set()
@@ -1053,24 +1143,39 @@ class WebApp:
             self.wake.set()
 
     def _pump_loop(self):
-        tick = 0
         while not self.quitting:
+            began = time.monotonic()
             try:
-                self._pump(tick)
+                self._pump()
             except Exception as e:      # one bad event must not stop the window updating
                 try:
                     sys.stderr.write(f"pump: {e!r}\n")
                 except Exception:
                     pass
-            tick += 1
-            # With the window closed there is nothing to draw: sleep until something comes in.
+            # News wakes it at once. By itself it looks only now and then, and with the window closed hardly ever.
             if self.window:
-                time.sleep(0.12)
+                self.wake.wait(self._pace())
+                time.sleep(max(0.0, 0.1 - (time.monotonic() - began)))      # much news at once goes in one batch
             else:
                 self.wake.wait(10.0)
             self.wake.clear()                   # before looking: what comes from now on wakes it again
 
-    def _pump(self, tick):
+    def _pace(self):
+        """Seconds until the next look: numbers that run are followed closely."""
+        if self.small:
+            return 1.0
+        p = getattr(self.server, "phones", None)
+        moving = self.codes.moving or any(t.state == "active" for t in list(self.server.transfers)) or (p is not None and any(not i.over for i in list(p.items)))
+        return 0.12 if moving else 0.5
+
+    def _due(self, what, seconds):
+        now = time.monotonic()
+        if now < self._next.get(what, 0):
+            return False
+        self._next[what] = now + seconds
+        return True
+
+    def _pump(self):
         try:
             while True:
                 m = self.q.get_nowait()
@@ -1111,7 +1216,7 @@ class WebApp:
             if self.window and (now := self.codes.state()) != self._codes_seen:
                 self._codes_seen = now
                 self.emit("codes", now)
-        news = self.hub.tick() if not self.window or tick % 8 == 0 else False      # about once a second
+        news = self.hub.tick() if not self.window or self._due("hub", 0.95) else False
         if news and self.window:
             self.emit("hub", self.hub.state())
         link = self.config.pair_link(self.server.port) if self.window else self._link      # the page asks when it opens
@@ -1140,12 +1245,12 @@ class WebApp:
             self.emit("p2p", self._p2p_seen)
         if "devices" in self.dirty:
             self.emit("devices", self.devices_state())
-        if "update" in self.dirty or tick % 150 == 0:
+        if "update" in self.dirty or self._due("update", 18):
             self.emit("update", self.update_state())
             self._offer_update_open()
         if "settings" in self.dirty:
             self.emit("settings", self.settings_state())
-        if "link" in self.dirty or tick % 16 == 0:      # a cable that is plugged in tells nobody
+        if "link" in self.dirty or self._due("link", 5):      # Windows tells of a new network, but not of a cable without one
             ls = self.link_state()
             if ls != self._link_seen:            # status repeats every second
                 self._link_seen = ls
