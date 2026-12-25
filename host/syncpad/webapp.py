@@ -1162,8 +1162,8 @@ class WebApp:
 
     def _pace(self):
         """Seconds until the next look: numbers that run are followed closely."""
-        if self.small:
-            return 1.0
+        if self.small:                          # nobody sees it: news still comes at once, and so does all of it when it is back
+            return 10.0
         p = getattr(self.server, "phones", None)
         moving = self.codes.moving or any(t.state == "active" for t in list(self.server.transfers)) or (p is not None and any(not i.over for i in list(p.items)))
         return 0.12 if moving else 0.5
