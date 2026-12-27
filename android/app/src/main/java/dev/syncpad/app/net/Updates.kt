@@ -34,7 +34,7 @@ object Updates {
      * The latest release, or null. Blocking. An address shares its 60 questions an hour to GitHub's API with everybody
      * behind it, so the ordinary page is asked first: where it leads names the version.
      */
-    fun release(current: String): Release? = page(current) ?: api(current)
+    fun release(current: String): Release? = page(current) ?: page(current) ?: api(current)      // one connection may simply not come about
 
     private fun open(url: String, current: String) = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 8000
