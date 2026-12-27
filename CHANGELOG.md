@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1, 27 December 2026
+
+- Updates: SyncPad no longer says Could not reach GitHub when it can. GitHub allows 60 update checks an hour for each internet address, shared by all your devices and sometimes by your provider's other customers. The laptop and the phone now ask in a way that has no such limit
+- Phone: an update that is interrupted goes on where it stopped, instead of failing at the first dropout
+- If you have 0.16.0 or older and see Could not reach GitHub: wait up to an hour and check again, or download this version once from the website
+
 ## 0.16.0, 27 December 2026
 
 - Permissions for each phone: on the laptop, open Phones and press Permissions. Choose Always, Ask me or Never for mouse and keyboard, seeing the screen and files, and switch the clipboard on or off. One phone can control the laptop while another cannot
