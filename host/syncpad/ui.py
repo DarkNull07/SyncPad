@@ -941,6 +941,7 @@ class App:
         self.config.forget(did)
         if getattr(self.server, "rights", None):
             self.server.rights.forget(did)
+            self.server.forgotten(did)
         if peer and self.server.remote:
             self.server.remote.drop(peer)
         for s in self.server.all_sessions():

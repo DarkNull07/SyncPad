@@ -104,8 +104,10 @@ class PhoneNotes(private val ctx: Context, private val hub: Hub) {
     /** The laptop's person pressed Turn on: this page should open. */
     var wantsPage by mutableStateOf(false)
 
-    private val may get() = hub.current in hub.mayNotes && granted
-    private val mayPhotos get() = hub.current in hub.mayPhotos && photosGranted
+    /** While another laptop is chosen, the old connection may live on for a moment: what the new one may see is not for it. */
+    private val here get() = hub.link.laptop?.hostId == hub.current
+    private val may get() = here && hub.current in hub.mayNotes && granted
+    private val mayPhotos get() = here && hub.current in hub.mayPhotos && photosGranted
 
     private fun tell(op: String, more: JSONObject.() -> Unit = {}) { if (hub.online) hub.link.json(JSONObject().put("t", "note").put("op", op).apply(more)) }
 
@@ -146,6 +148,7 @@ class PhoneNotes(private val ctx: Context, private val hub: Hub) {
     }
 
     private fun send(s: StatusBarNotification, fresh: Boolean, quiet: Boolean) {
+        if (!wanted || !may) return                       // switched off a moment ago
         val key = Told.hash(s.key)
         val t = runCatching { Told.of(ctx, s) }.getOrNull()
         if (t == null) { if (shown.remove(key) != null) tell("gone") { put("k", key) }; return }
@@ -175,23 +178,23 @@ class PhoneNotes(private val ctx: Context, private val hub: Hub) {
             "icon" -> icon(m.optString("h"))
             "clear" -> if (may) shown.values.map { it.first }.filter { it.isClearable }.forEach { s -> runCatching { NoteListener.live?.cancelNotification(s.key) } }
             "dismiss" -> if (may) shown[key]?.first?.let { s -> runCatching { NoteListener.live?.cancelNotification(s.key) } }
-            "act" -> if (may) shown[key]?.first?.let { s -> Told.of(ctx, s)?.acts?.getOrNull(m.optInt("i", -1))?.let { a -> fire(a.go) } }
-            "reply" -> if (may) shown[key]?.first?.let { s -> Told.of(ctx, s)?.reply?.let { a -> answer(a, m.optString("s").take(2000)) } }
+            "act" -> if (may) shown[key]?.first?.let { s -> Told.of(ctx, s)?.acts?.getOrNull(m.optInt("i", -1))?.let { a -> fire(a.go, key) } }
+            "reply" -> if (may) shown[key]?.first?.let { s -> Told.of(ctx, s)?.reply?.let { a -> answer(a, m.optString("s").take(2000), key) } }
         }
     }
 
-    private fun fire(p: PendingIntent, with: Intent? = null) {
+    private fun fire(p: PendingIntent, key: String, with: Intent? = null) {
         val o = if (Build.VERSION.SDK_INT >= 34) android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle() else null
-        runCatching { if (o != null) p.send(ctx, 0, with, null, null, null, o) else p.send(ctx, 0, with) }.onFailure { tell("failed") }
+        runCatching { if (o != null) p.send(ctx, 0, with, null, null, null, o) else p.send(ctx, 0, with) }.onFailure { tell("failed") { put("k", key) } }
     }
 
-    private fun answer(a: Notification.Action, s: String) {
+    private fun answer(a: Notification.Action, s: String, key: String) {
         val inputs = a.remoteInputs ?: return
         if (s.isBlank()) return
         val i = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         val b = Bundle().apply { inputs.filter { it.allowFreeFormInput }.forEach { putCharSequence(it.resultKey, s) } }
         android.app.RemoteInput.addResultsToIntent(inputs, i, b)
-        fire(a.actionIntent, i)
+        fire(a.actionIntent, key, i)
     }
 
     /** The person at the laptop would like to see them there. Only this phone's person can say yes. */

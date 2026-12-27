@@ -27,6 +27,7 @@ fun NotesPage(shell: Shell) {
             Toggle("Newest photos", "The last ones you took, small. One click there opens or keeps the original.", pics) { v ->
                 hub.current?.let { id -> if (!v) hub.mayPhotos.put(id, false) else if (n.photosGranted) hub.mayPhotos.put(id, true) else shell.allow(listOf(PhoneNotes.photoRight)) { ok -> n.look(); if (ok || n.photosGranted) hub.mayPhotos.put(id, true) else hub.notice = "Android did not allow the photos" } }
             }
+            if (pics && !n.photosGranted) RowItem("Allow access to photos", "Android does not let SyncPad see them now. Choose Allow all.", Icons.Rounded.Lock, Warn, { shell.allow(listOf(PhoneNotes.photoRight)) { n.look() } })
         }
         if (on && !n.granted) Body("If Android says \"Restricted setting\": open App info for SyncPad, tap the three dots at the top, then \"Allow restricted settings\", and try again.", modifier = Modifier.padding(horizontal = 4.dp))
         if (hub.online && !hub.link.notes) Body("Update SyncPad on the laptop first.", Warn, Modifier.padding(horizontal = 4.dp))

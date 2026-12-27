@@ -241,10 +241,11 @@ class Share:
                         return
                     if m.get("a") == "at":
                         guest.done, guest.files = whole(m.get("n"), 0, MAX_SIZE), whole(m.get("files"), 0, MAX_FILES)
-                    elif m.get("a") == "done" and guest.began:
-                        guest.done, guest.files, guest.finished = self.size, len(self.files), True
+                    elif m.get("a") == "done" and (guest.began or not self.size):
+                        bad = whole(m["bad"], 0, len(self.files)) if "bad" in m else 0
+                        guest.done, guest.files, guest.finished = self.size, len(self.files) - bad, True
                         await put(send, {"a": "ok"})
-                        self.codes.told(f"{guest.name} has {self.name}", guest.name, f"{self.name} sent with a code")
+                        self.codes.told(f"{guest.name} has {self.name}" + (f", but {bad} of {len(self.files)} files could not be sent" if bad else ""), guest.name, f"{self.name} sent with a code")
                         if self.once:
                             await asyncio.sleep(1)
                             await self.end("", "done")
@@ -386,6 +387,7 @@ class Fetch:
         self.items, self.print = [], ""              # (parts of the path, size)
         self.have = set()                            # numbers that are saved
         self.bad = {}                                # number -> why it could not be sent
+        self.moves = {}                              # number -> lock: a try from before a dropout may still be at it
         self.part = {}                               # number -> bytes so far, of those on their way
         self.kept = 0                                # bytes of the files that are saved
         self.path = None                             # what to open afterwards
@@ -501,7 +503,7 @@ class Fetch:
             await self._or(ear, self._fetch(send))
             await self._run(self._finish)
             try:
-                await put(send, {"a": "done"})
+                await put(send, {"a": "done", "bad": len(self.bad)})
                 await asyncio.wait_for(asyncio.shield(ear), 5)
             except Exception:                        # it is all here, whether the sender heard it or not
                 pass
@@ -629,6 +631,11 @@ class Fetch:
         (self.stage / "what").write_text(self.print, "utf-8")
 
     def _keep(self, n, file):
+        with self.moves.setdefault(n, threading.Lock()):
+            if n not in self.have:
+                self._move(n, file)
+
+    def _move(self, n, file):
         parts = self.items[n][0]
         folder = self.stage.joinpath("tree", *parts[:-1])
         os.makedirs(long(folder), exist_ok=True)
@@ -732,6 +739,8 @@ class Codes:
                 if isinstance(x, Share):
                     raise ValueError("That is this laptop's own code")
                 return x.id
+        with self._lock:                             # an earlier try has the same folder: taking its row away later would empty it
+            self.all = [x for x in self.all if not (isinstance(x, Fetch) and x.code == code and x.state in ("paused", "failed"))]
         self._tidy()
         return self._start(Fetch(self, code))
 

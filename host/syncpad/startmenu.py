@@ -285,4 +285,6 @@ class Watcher:
                 self._rest = auto.top(self._root) if self._root is not None else None
                 if self.open:
                     self.found(card)
+                if self._root is None:          # another Start: nothing to follow
+                    return
             time.sleep(0.004 if last or not looked else 0.008)

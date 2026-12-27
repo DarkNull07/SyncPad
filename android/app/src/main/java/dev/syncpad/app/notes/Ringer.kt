@@ -45,7 +45,7 @@ class Ringer(private val ctx: Context, private val say: (Boolean) -> Unit) {
             runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
             p.start()
         }.isSuccess
-        if (!ok) { p.release(); say(false); return }
+        if (!ok) { p.release(); if (loudness >= 0) runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, loudness, 0) }; loudness = -1; say(false); return }
         player = p
         runCatching { cpu.acquire(LONG + 5000) }
         ContextCompat.registerReceiver(ctx, tapped, IntentFilter(STOP), ContextCompat.RECEIVER_NOT_EXPORTED)

@@ -73,6 +73,14 @@ def clamp(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
 
 
+def _drop(part):
+    """What arrived of a file that did not make it."""
+    try:
+        patient(part.unlink, True)
+    except OSError:
+        pass
+
+
 class PhoneError(Exception):
     """Shown to the person as is."""
 
@@ -1180,6 +1188,12 @@ class Server:
         t.state = "done"
         self.on_event(f"Sent {name}")
 
+    def forgotten(self, device):
+        """What waited for that phone goes to no other."""
+        for o in list(self.offers.values()):
+            if o[3].phone == device:
+                self.withdraw(o[3])
+
     def withdraw(self, t: Transfer):
         """Not after all: takes back an offer, or stops a transfer that is under way."""
         if t.peer is not None or t.state == "active":
@@ -1230,7 +1244,7 @@ class Server:
             final = self._place(part, folder, t.name)
         except BaseException as e:
             t.state = "failed"
-            part.unlink(missing_ok=True)
+            _drop(part)
             if isinstance(e, (OSError, WireError, KeyError, ValueError)):
                 raise PhoneError("The connection dropped") from None
             raise
@@ -1278,7 +1292,7 @@ class Server:
             final = self._place(part, folder, name)
         except BaseException:
             t.state = "failed"
-            part.unlink(missing_ok=True)
+            _drop(part)
             raise
         t.name, t.path, t.state = final.name, final, "done"
         ch.send(json.dumps({"t": "done", "name": final.name}).encode())

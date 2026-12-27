@@ -103,7 +103,7 @@ class Panel:
         self.frame = self.look = None
         self._pics, self._timers, self._todo = {}, set(), []
         self._lock, self._shut, self._old = threading.Lock(), False, None
-        self.frames = 0
+        self.frames, self._stale = 0, False
         if SHOW:
             self.thread = threading.Thread(target=self._run, daemon=True, name="syncpad-start-panel")
             self.thread.start()
@@ -119,8 +119,14 @@ class Panel:
 
     def changed(self):
         """Something it shows is different. Costs nothing while it is closed."""
+        if self.shown and not self._stale:          # one picture for all that came meanwhile
+            self._stale = True
+            self.call(self._fresh)
+
+    def _fresh(self):
+        self._stale = False
         if self.shown:
-            self.call(self.paint)
+            self.paint()
 
     def enable(self, on):
         def go():
@@ -189,8 +195,17 @@ class Panel:
     def _start_open(self):
         if self.card is None and not QUIET:         # the very first time: not before it is known where, so that it never jumps
             return
+        if self.card and self._elsewhere():         # Start opens on another screen this time: _found() says where
+            return
         if self.on and not (self.shown and not self.under and (self.pinned or self.typing)):
             self.show(True)
+
+    def _elsewhere(self):
+        at = getattr(self.watch, "_hwnd", None)
+        if not at or QUIET:
+            return False
+        self.u.MonitorFromRect.restype = self.u.MonitorFromWindow.restype = wintypes.HANDLE
+        return self.u.MonitorFromWindow(wintypes.HWND(at), 2) != self.u.MonitorFromRect(byref(wintypes.RECT(*self.card)), 2)
 
     def _start_closed(self):
         self.under = False
@@ -201,9 +216,13 @@ class Panel:
         if card and card != self.card:
             self.card = card
             self.keep(card)
-            if self.shown and self.under and self._put():
-                self.paint()
-                self._seat()
+            if self.shown and self.under:
+                if self._put():
+                    self.paint()
+                    self._seat()
+                else:
+                    self.hide()                 # no room beside it any more
+                    return
         if self.on and not self.shown and self.watch.open:
             self.show(True)                         # without a card in the corner above the clock
 
@@ -228,6 +247,8 @@ class Panel:
         k = self._dpi() / 96
         work = self._work()
         at = self.place(self.card, work, round(WIDE * k), k)
+        if at is None and not self.under:           # from the tray: in the corner then
+            at = self.place(None, work, round(WIDE * k), k)
         if at is None:
             return False
         if QUIET:
@@ -631,6 +652,10 @@ class Panel:
                     self.paint()
                     self._seat()
             return 0
+        if msg == 0x10:                                         # Alt+F4: away, not gone for good
+            self.pinned = False
+            self.hide()
+            return 0
         if msg == 0x2:
             self.pacing = None
             self._drop(True)
@@ -712,7 +737,10 @@ class Panel:
         if key not in self._pics:
             from PIL import Image, ImageChops, ImageDraw, ImageOps
             try:
-                im = ImageOps.fit(Image.open(io.BytesIO(raw)).convert("RGBA"), (size, size), Image.Resampling.LANCZOS)
+                im = Image.open(io.BytesIO(raw), formats=("PNG", "JPEG"))
+                if max(im.size) > 1024:             # a few kilobytes can unpack to a gigabyte
+                    return None
+                im = ImageOps.fit(im.convert("RGBA"), (size, size), Image.Resampling.LANCZOS)
             except Exception:
                 return None
             mask = Image.new("L", (size * 4, size * 4), 0)

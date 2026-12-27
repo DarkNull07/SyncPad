@@ -1764,6 +1764,7 @@ class WebApp:
         self.config.forget(did)
         if getattr(self.server, "rights", None):
             self.server.rights.forget(did)
+            self.server.forgotten(did)
         if getattr(self.server, "notes", None):
             self.server.notes.forget(did)
         if peer and self.server.remote:

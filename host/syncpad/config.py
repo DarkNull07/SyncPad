@@ -247,6 +247,7 @@ class Config:
         pairs again replaces its old entry instead of standing in the list twice."""
         with self.lock:
             new = device_id not in self.devices
+            was, n = dict(self.devices.get(device_id, {})), len(self.devices)
             if new:
                 # Only the live pairing offer may create a device: the offer can
                 # have been used or replaced while this handshake was running.
@@ -264,7 +265,9 @@ class Config:
                     old = self.devices.pop(d).get("can") or {}
                     if new:
                         self.devices[device_id]["can"].update({k: "no" for k, v in old.items() if v == "no"})
-            self.save()
+            d = self.devices[device_id]             # every file has a connection: not all of them are worth writing
+            if new or len(self.devices) != n or (was.get("name"), was.get("uid")) != (name, d.get("uid")) or d["seen"] - was.get("seen", 0) > 60:
+                self.save()
             return new
 
     def set_can(self, device_id: bytes, key: str, level: str) -> bool:

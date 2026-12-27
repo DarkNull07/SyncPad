@@ -310,6 +310,7 @@ The laptop keeps all of it in memory only. Keys are 16 hex digits, a hash of wha
 | on | on, photos: what is allowed. Everything told before is void, all there is follows |
 | add | k, app, ti, tx, kind (`msg`, `call`, `other`), ago in seconds, ic (the icon's key), re:1 if it can be answered, ac up to 3 buttons, li up to 8 lines `[who, text]`, new:1 if it has just come, q:1 if it made no sound. The same k replaces |
 | gone | k |
+| failed | k: the answer or button did not reach the app |
 | icon, thumb | h or id, d: base64, at most 40 kB |
 | photos | l: up to 12 of `{id, ago}`, newest first |
 | ring | on |

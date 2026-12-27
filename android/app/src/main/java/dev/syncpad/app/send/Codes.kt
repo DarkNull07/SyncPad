@@ -437,6 +437,8 @@ class Codes(
     fun get(text: String): String? {
         val code = SendCode.read(text).ifEmpty { return null }
         all.firstOrNull { it.code == code && it.live }?.let { return if (it is Share) null else it.id }
+        // An earlier try has the same files here: taking its row off the list later would delete them under the new one.
+        all.filter { it is Fetch && it.code == code && !it.live }.forEach { all.remove(it) }
         return start(Fetch(code))
     }
     fun accept(id: String) { (find(id) as? Fetch)?.yes?.complete(Unit) }

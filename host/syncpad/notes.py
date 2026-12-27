@@ -18,7 +18,7 @@ SHOTS = 12                  # newest photos
 PICTURE = 40_000            # bytes of an icon or a small photo
 WAIT = 90                   # seconds in which a photo that was asked for is opened when it arrives
 KEY = re.compile(r"[0-9a-f]{16}")
-BAD = (ValueError, TypeError, KeyError, AttributeError)
+BAD = (ValueError, TypeError, KeyError, AttributeError, OverflowError)
 
 
 def clean(text, limit, lines=False):
@@ -174,15 +174,21 @@ class Notes:
     def told(self, s, m):
         if not s.notes or not self.wanted:
             return
+        ask = []
         try:
-            new = self._told(s, m)
+            new = self._told(s, m, ask)
         except (*BAD, binascii.Error):
             return                          # one that makes no sense is left out
+        if m.get("op") == "failed" and ask:
+            self.server.on_alert("The phone could not send that answer. Open the app there")
+            ask = []
+        for q in ask:                       # without the lock: a phone that does not read would hold up everybody who needs it
+            s.send(t="note", **q)
         self.on_change()
         if new is not None:
             self.on_new(s.device_id, new)
 
-    def _told(self, s, m):
+    def _told(self, s, m, ask):
         op = m.get("op")
         with self.lock:
             p = self.phones.setdefault(s.device_id, Phone())
@@ -196,9 +202,15 @@ class Notes:
                 while len(p.notes) > MOST:
                     p.notes.popitem(last=False)
                 if n.icon and n.icon not in p.icons:
-                    s.send(t="note", op="icon", h=n.icon)
+                    ask.append({"op": "icon", "h": n.icon})
                 fresh = m.get("new") in (1, True) and not n.quiet
                 return n if fresh and (old is None or old.text != n.text or old.lines != n.lines) else None
+            elif op == "failed":
+                n = p.notes.get(_key(m.get("k")))
+                if n is None or not n.sent:
+                    return None
+                n.sent.clear()                  # it stood there as if it had gone out
+                ask.append(True)
             elif op == "gone":
                 p.notes.pop(_key(m["k"]), None)
             elif op == "icon":
@@ -209,7 +221,7 @@ class Notes:
                 ids = {x["id"] for x in p.shots}
                 p.small = {k: v for k, v in p.small.items() if k in ids}
                 for i in ids - set(p.small):
-                    s.send(t="note", op="thumb", id=i)
+                    ask.append({"op": "thumb", "id": i})
             elif op == "thumb":
                 if any(x["id"] == m["id"] for x in p.shots):
                     p.small[_key(m["id"])] = _picture(m["d"])
