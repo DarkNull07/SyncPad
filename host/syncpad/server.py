@@ -251,6 +251,9 @@ class Session:
             return
         if on:
             self.release_held()
+            self.server.rights.gone(self.device_id)
+        else:
+            self.server.rights.came(self.device_id)
         self.send(t="rest", v=on)
         self.server._rest.set()
         if not on:                              # what it was not woken for
@@ -321,7 +324,7 @@ class Session:
             self.server.on_change()
         elif t == "record":
             threading.Thread(target=self._record, daemon=True).start()
-        elif t == "recordstop":
+        elif t == "recordstop" and getattr(self, "recording", False):
             self.server.recorder.cancel()
         elif t == "clip":
             self.server.put_clip(str(m.get("s", "")), self, m.get("secret") is True)
@@ -356,14 +359,18 @@ class Session:
         if show is None:              # never read keys without something on screen saying so
             self.send(t="recorded", err="Open the SyncPad window on the laptop first")
             return
-        self.recording = True
-        show(True)
+        if not self.server.recording.acquire(blocking=False):       # a second one would take the notice away from the first
+            self.send(t="recorded", err="A shortcut is being recorded already")
+            return
         try:
+            self.recording = True
+            show(True)
             keys = self.server.recorder.record()
         finally:
             show(False)
             self.recording = False
-        if keys:
+            self.server.recording.release()
+        if keys and self.server.rights.allows(self.device_id, "control"):
             self.send(t="recorded", keys=keys)
         else:
             self.send(t="recorded", err="Nothing was recorded")
@@ -411,7 +418,7 @@ class Server:
         self.slock = threading.Lock()
         self.offers = {}
         self.asks = {}
-        self.recorder = Recorder()
+        self.recorder, self.recording = Recorder(), threading.Lock()
         self.on_alert = lambda s: None
         self.on_record = None                # the window's "press the shortcut now" notice
         self.dry = isinstance(self.inp, DryInput)
@@ -761,6 +768,7 @@ class Server:
     # ---- one TCP connection
     def _client(self, sock, addr, wanted=None):
         """wanted: the only laptop served, on a connection opened from here (adopt)."""
+        ch = None
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.settimeout(5)
@@ -813,10 +821,18 @@ class Server:
                     ch.max_recv = wire.MAX_FRAME
                     self.link.target.serve(ch, keys, device_id, self.config.devices[device_id]["name"], addr)
                 return
-            if not host and self.config.confirm(device_id, key, model, str(hello.get("uid", ""))):
-                self.on_event(f"Paired with {model}")
-                self.on_alert(f"{model} is now paired")
-                self.rights.paired(device_id)
+            if not host:
+                before = set(self.config.devices)
+                new = self.config.confirm(device_id, key, model, str(hello.get("uid", "")))
+                for d in before - set(self.config.devices):         # the same phone under its old id: nothing of that goes on
+                    self.rights.forget(d)
+                    for x in self.all_sessions():
+                        if x.device_id == d:
+                            x.close()
+                if new:
+                    self.on_event(f"Paired with {model}")
+                    self.on_alert(f"{model} is now paired")
+                    self.rights.paired(device_id)
             if kind == KIND_CONTROL:
                 self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("p2p") in (1, True), hello.get("hist") in (1, True), hello.get("sound"), hello.get("notes") in (1, True), hello.get("can") in (1, True))
             elif kind == KIND_MIRROR:
@@ -847,6 +863,8 @@ class Server:
             pass
         finally:
             sock.close()
+            if ch:
+                self.rights.leave(ch)
             with self._plock:
                 n = self._peers.get(addr[0], 1) - 1
                 if n:
@@ -858,11 +876,11 @@ class Server:
         s = Session(self, ch, keys, device_id, model, addr)
         s.mirror = mirror
         s.p2p, s.hist, s.notes, s.can = p2p, hist, notes, can
-        self.rights.came(device_id)
         s.sound = int(sound) if sound in (0, 1) else None
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
             self.sessions[s.sid] = s
+        self.rights.came(device_id)     # once it is in the list: the old connection may end at this moment
         self._came.set()
         for x in old:          # the phone moved to another transport
             x.close()

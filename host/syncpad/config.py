@@ -99,7 +99,7 @@ class Config:
         """The settings, or the last good ones if the file was damaged (the power went, a disk error), or None."""
         for p in (self.path, self.path.with_suffix(".bak")):
             try:
-                raw = json.loads(p.read_text("utf-8"))
+                raw = json.loads(patient(p.read_text, "utf-8"))
                 if isinstance(raw, dict) and len(bytes.fromhex(raw["host_id"])) == 8 and isinstance(raw.get("devices", {}), dict) and isinstance(raw.get("settings", {}), dict):
                     return raw
             except (OSError, ValueError, KeyError, TypeError):

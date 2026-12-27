@@ -61,11 +61,7 @@ class Rights:
         if key not in self.now.get(device, ()):
             return False
         left = self.left.get(device)
-        if left is not None and time.monotonic() - left > AWAY:
-            with self.lock:
-                self.now.pop(device, None)
-            return False
-        return True
+        return left is None or time.monotonic() - left <= AWAY
 
     def of(self, device) -> dict:
         return {k: self.level(device, k) for k in KEYS}
@@ -113,8 +109,12 @@ class Rights:
             if self.locked():
                 return False
             self.open.append((device, keys))
-            name = self.config.devices[device]["name"]
-        self.on_ask(device, name, keys)
+            name = self.config.devices.get(device, {}).get("name", "")
+        try:
+            self.on_ask(device, name, keys)
+        except Exception:                           # nobody sees it, so it must not count as open for ever
+            self.answer(device, keys, "late")
+            return False
         return True
 
     def locked(self) -> bool:
@@ -153,8 +153,14 @@ class Rights:
 
     # ---- the person here decides
     def set(self, device, key, level) -> bool:
-        if key not in KEYS or level not in LEVELS[key] or not self.config.set_can(device, key, level):
+        if key not in KEYS or level not in LEVELS[key]:
             return False
+        kept = True
+        try:
+            if not self.config.set_can(device, key, level):
+                return False
+        except OSError:                             # not on the disk, but it holds from now on: what is going on ends all the same
+            kept = False
         with self.lock:
             self.now.get(device, set()).discard(key)
             self.asked.pop((device, key), None)
@@ -164,7 +170,7 @@ class Rights:
             self.end(device, key)
         self.tell(device)
         self.on_change()
-        return True
+        return kept
 
     def end(self, device, key):
         """Ends what is going on under that right."""
@@ -192,17 +198,38 @@ class Rights:
 
     # ---- connections
     def _here(self, device):
-        return any(s.device_id == device and not s.closed for s in self.server.all_sessions())
+        """In use, that is: a phone that only rests with SyncPad closed is away."""
+        return any(s.device_id == device and not s.closed and not s.quiet for s in self.server.all_sessions())
 
     def came(self, device):
+        over = self._over(device)           # not under the lock: letting go needs the connection's own
         with self.lock:
-            left = self.left.pop(device, None)
-            if left is not None and time.monotonic() - left > AWAY:
-                self.now.pop(device, None)
+            self.left.pop(device, None)
+        if over:
+            self.tell(device)
 
     def gone(self, device):
-        if not self._here(device):
+        with self.lock:
+            if self._here(device):
+                return
             self.left[device] = time.monotonic()
+            if self.now.get(device):
+                t = threading.Timer(AWAY + 1, self._over, (device,))
+                t.daemon = True
+                t.start()
+
+    def _over(self, device) -> bool:
+        """Away for too long: what was allowed for now ends, also a picture that still runs."""
+        with self.lock:
+            left = self.left.get(device)
+            if left is None or time.monotonic() - left <= AWAY:
+                return False
+            keys = [k for k in self.now.pop(device, ()) if self.level(device, k) == "ask"]
+        for k in keys:
+            self.end(device, k)
+        if keys:
+            self.on_change()
+        return bool(keys)
 
     def paired(self, device):
         """Somebody at this laptop just showed that phone the code, so this is the moment to ask about all of it."""

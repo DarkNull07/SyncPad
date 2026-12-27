@@ -547,7 +547,7 @@ class History:
                 session.hist_asks -= 1
 
     def _answer(self, session, op, m):
-        if session.closed:
+        if session.closed or not self.server.rights.allows(session.device_id, "clip"):     # taken away while this waited
             return
         if not self.on:
             session.hist_open = op == "list" or session.hist_open

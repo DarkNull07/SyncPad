@@ -306,3 +306,18 @@ def test_a_hostile_sender_and_a_hostile_guest(two, loop, tmp_path, monkeypatch):
     got = asyncio.run_coroutine_threadsafe(rude(), loop).result(30)
     assert not any(isinstance(x, (dict, bytes)) for x in got), got
     assert s.state == "ready"
+
+
+def test_taking_an_old_try_off_the_list_leaves_the_new_one_alone(two, tmp_path, monkeypatch):
+    a, b = two
+    (tmp_path / "f").write_bytes(os.urandom(300_000))
+    s = offer(a, [tmp_path / "f"])
+    old = sc.Fetch(b, s.code)
+    old.state, old.why = "failed", "find"
+    b.all.insert(0, old)
+    g = look(b, s)
+    b.accept(g.id)
+    assert old not in b.all
+    b.stop(old.id)                                                     # its row may still be on the page
+    assert wait_until(lambda: g.state == "done", 15), g.why
+    assert (b.folder / "f").read_bytes() == (tmp_path / "f").read_bytes()

@@ -101,8 +101,12 @@ def wire(r: rights.Rights):
 
     def on_ask(device, name, keys):
         def job():
-            with turn:
-                how = ask(name, keys, lambda: r.stands(device, keys)) if SHOW and r.stands(device, keys) else "late"
-            r.answer(device, keys, how)
+            how = "late"
+            try:
+                with turn:
+                    if SHOW and r.stands(device, keys):
+                        how = ask(name, keys, lambda: r.stands(device, keys))
+            finally:                                    # whatever went wrong: a question left open could never be put again
+                r.answer(device, keys, how)
         threading.Thread(target=job, daemon=True, name="syncpad-ask").start()
     r.on_ask = on_ask

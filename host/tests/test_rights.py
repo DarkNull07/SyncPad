@@ -553,3 +553,78 @@ def test_questions_come_one_after_the_other(strict, monkeypatch):
     ps = [phone(strict, model=f"P{i}") for i in range(4)]
     until(lambda: all(strict.rights.of(p.id)["control"] == "yes" for p in ps))
     assert most[0] == 1 and len(done) == 4
+
+
+# ---------------------------------------------------------------- found by trying to break it before 0.16.0
+def test_just_this_time_ends_while_the_phone_rests_with_syncpad_closed(strict):
+    p = phone(strict, can=1)
+    d, keys = strict.asked.pop()
+    strict.rights.answer(d, keys, "now")
+    s = again(strict, p, kind=wire.KIND_SCREEN, can=1)
+    assert s.welcome["t"] == "welcome"
+    p.send(t="rest", v=True)
+    p.sync()
+    strict.rights.left[d] -= rights.AWAY + 1
+    p.send(t="text", s="hours later")
+    p.sync()
+    assert strict.inp.log == []
+    strict.rights._over(d)                                          # what the timer does
+    with pytest.raises((wire.WireError, OSError)):
+        s.send(t="next", w=800, q=50)
+        while True:
+            s.ch.recv()
+
+
+def test_a_second_recording_does_not_hide_the_first(srv, monkeypatch):  # noqa: F811
+    shown, stop, reading = [], threading.Event(), []
+
+    def record():
+        reading.append(1)
+        stop.wait(5)
+        return ["ctrl", "s"]
+    monkeypatch.setattr(srv.recorder, "record", record)
+    monkeypatch.setattr(srv.recorder, "cancel", stop.set)
+    srv.on_record = shown.append
+    p = phone(srv, can=1)
+    p.send(t="record")
+    until(lambda: reading)
+    p.send(t="record")
+    while (m := p.recv())["t"] != "recorded":
+        pass
+    assert "already" in m["err"] and shown == [True]
+    srv.rights.set(p.id, "control", "no")
+    while (m := p.recv())["t"] != "recorded":
+        pass
+    assert "keys" not in m and shown == [True, False] and len(reading) == 1
+
+
+def test_what_waited_for_a_forgotten_phone_goes_to_no_other(srv, tmp_path):  # noqa: F811
+    a, b = phone(srv, model="A"), phone(srv, model="B")
+    (tmp_path / "private.txt").write_text("x")
+    srv.offer(str(tmp_path / "private.txt"), device=a.id)
+    srv.config.forget(a.id)
+    srv.rights.forget(a.id)
+    srv.forgotten(a.id)
+    b.close()
+    until(lambda: all(s.device_id != b.id for s in srv.all_sessions()))
+    b = again(srv, b)
+    b.send(t="ping", ts=1)
+    got = []
+    while (m := b.recv())["t"] != "pong":
+        got.append(m["t"])
+    assert "offer" not in got
+
+
+def test_a_no_holds_when_the_disk_does_not(srv, monkeypatch):  # noqa: F811
+    p = phone(srv, can=1)
+    p.send(t="key", k="shift", d=1)
+    p.sync()
+
+    def full():
+        raise OSError("full")
+    monkeypatch.setattr(srv.config, "save", full)
+    assert srv.rights.set(p.id, "control", "no") is False               # the page says it was not kept
+    assert srv.inp.log[-1] == ("key", "shift", False)
+    p.send(t="text", s="x")
+    p.sync()
+    assert ("text", "x") not in srv.inp.log

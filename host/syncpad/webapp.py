@@ -1761,7 +1761,10 @@ class WebApp:
         except ValueError:
             return
         peer = self.config.devices.get(did, {}).get("remote", "")
-        self.config.forget(did)
+        try:
+            self.config.forget(did)
+        except OSError:                         # not on the disk yet, but its connections end all the same
+            self.say("The settings could not be saved. Forget the phone again.", "warn")
         if getattr(self.server, "rights", None):
             self.server.rights.forget(did)
             self.server.forgotten(did)
