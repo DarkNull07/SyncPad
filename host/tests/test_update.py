@@ -30,7 +30,8 @@ SUM = hashlib.sha256(FILE).hexdigest()
 class Github:
     """The newest release and its files. [plan]: what happens to each request for the file, in turn; after that all goes well."""
     def __init__(self):
-        self.plan, self.ranges, self.sums, self.data, self.ranged, self.api = [], [], SUM, FILE, True, 200
+        self.plan, self.ranges, self.sums, self.data, self.ranged, self.api, self.page = [], [], SUM, FILE, True, 200, False
+        self.asked = []
         self.hold = threading.Event()
         me = self
 
@@ -46,7 +47,18 @@ class Github:
                 self.end_headers()
                 self.wfile.write(b)
 
+            def do_HEAD(self):                      # the page of the newest release
+                me.asked.append(self.path)
+                self.send_response(302 if me.page else 503)
+                if me.page:
+                    self.send_header("Location", me.page if isinstance(me.page, str) else me.url + "/releases/tag/v9.0.0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def do_GET(self):
+                me.asked.append(self.path)
+                if self.path.startswith("/releases/download/v9.0.0/"):
+                    self.path = "/" + self.path.rsplit("/", 1)[1]
                 if self.path == "/api":
                     a = [{"name": n, "browser_download_url": me.url + "/" + n, "size": len(me.data) if n.endswith("exe") else 90} for n in ("SyncPad.exe", "SHA256SUMS.txt")]
                     return self.small(json.dumps({"tag_name": "v9.0.0", "assets": a}).encode(), me.api)
@@ -95,6 +107,7 @@ def hub(tmp_path, monkeypatch):
     g = Github()
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(update, "API", g.url + "/api")
+    monkeypatch.setattr(update, "PAGE", g.url + "/releases/latest")
     monkeypatch.setattr(update, "PAUSES", (0.05, 0.05))
     monkeypatch.setattr(update, "STALL", 2.5)
     yield g
@@ -246,6 +259,36 @@ def test_never_stays_on_downloading(hub, monkeypatch):
     monkeypatch.setattr(u, "_fetch", lambda *a: (_ for _ in ()).throw(OSError(28, "full")))
     u.check()
     assert "the disk is full" in u.describe()
+
+
+def test_the_limit_of_the_api_does_not_matter(hub):
+    """60 questions an hour for each address, shared by everybody behind it: then it said "Could not reach GitHub"."""
+    hub.page, hub.api = True, 403
+    u = updater()
+    u.check()
+    whole(u)
+    assert "/api" not in hub.asked and u.size == len(FILE)
+
+
+@pytest.mark.parametrize("to", ["https://login.example/", "/releases", "{}/releases", "{}/releases/tag/nightly", "https://evil.example/releases/tag/v9.0.0", "{}/releases/tag/v9.0.0/../../x"])
+def test_a_page_that_leads_elsewhere_is_not_believed(hub, to):
+    """A hotel's sign-in page, a release with another kind of name: then the API is asked."""
+    hub.page = to.format(hub.url)
+    u = updater()
+    u.check()
+    whole(u)
+    assert "/api" in hub.asked and not any("download" in p for p in hub.asked)
+
+
+def test_it_says_what_is_wrong(hub, monkeypatch):
+    hub.api = 403
+    u = updater()
+    u.check()
+    assert u.state == "offline" and "busy" in u.describe()
+    monkeypatch.setattr(update, "PAGE", "http://127.0.0.1:9/releases/latest")
+    monkeypatch.setattr(update, "API", "http://127.0.0.1:9/api")
+    u.check()
+    assert u.state == "offline" and "Could not reach" in u.describe()
 
 
 def test_when_it_looks_again(hub):

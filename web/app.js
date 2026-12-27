@@ -594,14 +594,14 @@
       if (all > 0) { t.textContent = `${all.toLocaleString("en")} download${all === 1 ? "" : "s"} so far. `; t.hidden = false; }
     };
     const load = async () => {
-      try { const c = JSON.parse(sessionStorage.getItem(KEY)); if (c && Date.now() - c.at < 600000) return show(c); } catch {}
+      try { const c = JSON.parse(localStorage.getItem(KEY)); if (c && Date.now() - c.at < 7200000) return show(c); } catch {}
       try {
         const get = async (p) => { const r = await fetch(API + p, { headers: { Accept: "application/vnd.github+json" } }); if (!r.ok) throw 0; return r.json(); };
         const [repo, rel] = await Promise.all([get(""), get("/releases?per_page=100")]);
         const sum = (re) => rel.flatMap((x) => x.assets || []).filter((x) => re.test(x.name)).reduce((n, x) => n + x.download_count, 0);
         const d = { at: Date.now(), stars: repo.stargazers_count | 0, exe: sum(/\.(exe|zip)$/), apk: sum(/(?<!-Control)\.apk$/) };
         show(d);
-        try { sessionStorage.setItem(KEY, JSON.stringify(d)); } catch {}
+        try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {}
       } catch {}
     };
     if (document.readyState === "complete") load(); else addEventListener("load", load);

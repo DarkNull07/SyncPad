@@ -27,6 +27,7 @@ from .system import patient, tool
 
 REPO = "DarkNull07/SyncPad"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
+PAGE = f"https://github.com/{REPO}/releases/latest"        # leads to the newest release; unlike API it has no limit of 60 an hour for each address
 SITE = "https://syncpad-dark.vercel.app"
 EVERY = 6 * 3600
 AGAIN = 15 * 60                 # after a check or a download that did not work
@@ -67,6 +68,34 @@ def install_kind():
 def _get(url, timeout=20, agent="SyncPad"):
     req = urllib.request.Request(url, headers={"User-Agent": agent, "Accept": "application/vnd.github+json"})
     return urllib.request.urlopen(req, timeout=timeout)
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+
+def _newest(agent):
+    """(tag, {name: {"browser_download_url", "size"}}) of the newest release. An address shares its 60 questions an hour to
+    GitHub's API with everybody behind it, so the ordinary page is asked first: where it leads names the version."""
+    base = PAGE.removesuffix("latest")
+    try:
+        req = urllib.request.Request(PAGE, headers={"User-Agent": agent}, method="HEAD")
+        with urllib.request.build_opener(_Stay).open(req, timeout=15) as r:
+            to = r.headers.get("Location") or ""
+    except urllib.error.HTTPError as e:              # so Python calls a redirect that is not followed
+        to = e.headers.get("Location") or ""
+        e.close()
+    except (OSError, http.client.HTTPException):
+        to = ""
+    m = re.fullmatch(re.escape(base) + r"tag/(v?\d+(?:\.\d+){1,3})", to)
+    if m:
+        return m.group(1), {n: {"browser_download_url": f"{base}download/{m.group(1)}/{n}"} for n in ("SyncPad.exe", "SyncPad-windows.zip", "SHA256SUMS.txt")}
+    with _get(API, agent=agent) as r:
+        rel = json.load(r)
+    if rel.get("draft") or rel.get("prerelease"):
+        return "", {}
+    return str(rel.get("tag_name", "")), {a.get("name"): a for a in rel.get("assets", [])}
 
 
 class _Patient:
@@ -173,7 +202,7 @@ class Updater:
             "ready": f"{self.latest} is ready to install",
             "failed": f"{self.latest} did not download" + (f": {self.why}" if self.why else ""),
             "stopped": f"Download of {self.latest} cancelled",
-            "offline": "Could not reach GitHub",
+            "offline": "GitHub is busy. SyncPad looks again by itself" if self.why == "busy" else "Could not reach GitHub. Is the internet there?",
         }.get(self.state, "Not checked yet")
 
     def _progress(self):
@@ -225,18 +254,15 @@ class Updater:
         if self.state not in ("ready",):
             self._set("checking")
         try:
-            with _get(API, agent=f"SyncPad/{self.version}") as r:
-                rel = json.load(r)
+            tag, assets = _newest(f"SyncPad/{self.version}")
             self.checked = time.time()
-            tag = str(rel.get("tag_name", ""))
-            if not newer(tag, self.version) or rel.get("draft") or rel.get("prerelease"):
+            if not newer(tag, self.version):
                 self._set("current")
                 return
             latest = tag.lstrip("v")
             if self.state == "ready" and self.latest == latest:
                 return
             self.latest = latest
-            assets = {a.get("name"): a for a in rel.get("assets", [])}
             if not self.kind:
                 self._set("available")
                 return
@@ -255,6 +281,7 @@ class Updater:
                 self.why = _reason(e)
                 self._set("failed")
             elif self.state != "ready":            # what is downloaded stays good without a connection
+                self.why = "busy" if isinstance(e, urllib.error.HTTPError) else ""
                 self._set("offline")
 
     def _set(self, s):
