@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.16.0, 27 December 2026
+
+- Permissions for each phone: on the laptop, open Phones and press Permissions. Choose Always, Ask me or Never for mouse and keyboard, seeing the screen and files, and switch the clipboard on or off. One phone can control the laptop while another cannot
+- A phone you pair from now on asks first: the laptop shows a question with Always allow, Just this time and Don't allow. Phones you paired before keep what they could do until you change it
+- A change works at once: held keys are let go, and the picture and file transfers end. The phone shows what it may not do, and can ask
+- Your phone beside the Start menu: press the Windows key to see its notifications, newest photos and battery, answer messages, take or decline calls, let it ring, and send files
+- The panel has the same glass as Start and moves with it. Notifications and photos are off until you turn them on, on the phone. Turn the panel off in Settings if you do not want it
+- SyncPad Control, the add-on: some phones end it in the background, and Android then says Not working. It is no longer closed when you clear your recent apps, and both apps now say when it was stopped and how to keep it running
+- A received file no longer fails when a virus scanner looks at it while it is being saved. The laptop's settings survive a power cut in the middle of saving
+- Laptop to laptop: a long text or picture you paste arrives whole or not at all, never damaged. Turning off control, files or the internet ends what is running at once, and keys are let go after every pause of the line, not only the first
+- Send with a code: removing an old entry with the same code no longer deletes files of the new transfer
+- What was waiting for a phone you forget is no longer sent to another phone
+- Phone to phone, phone to laptop and laptop to laptop were attacked on purpose before this release: lines that drop all the time, many devices at once, broken and hostile messages. More than 30 mostly small bugs are fixed
+- Good to know: update the laptop and the phone, and the add-on too if you use it. The Start menu panel, the permissions and the add-on fix are new and were tested on a laptop with simulated phones, not yet on real ones
+- Good to know: a phone in Bluetooth mode is a keyboard paired with Windows itself, so the permissions do not cover it
+
 ## 0.15.0, 25 December 2026
 
 - SyncPad uses less battery, memory and processor time. Nothing was taken away
