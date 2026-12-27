@@ -10,6 +10,10 @@
     <string name="what">Lets your own laptop tap and type on this phone, only while SyncPad shares your screen.</string>
     <string name="on">On</string>
     <string name="off">Off</string>
+    <string name="stopped">Stopped by this phone</string>
+    <string name="stopped_about">It is switched on, but the phone ended it, and Android then calls it \"Not working\". Switch it off and on again in Accessibility settings.</string>
+    <string name="keep">Keep it running</string>
+    <string name="keep_about">Some phones end apps in the background. In App info, allow autostart (or auto launch) and let the battery settings not restrict it.</string>
     <string name="on_about">Ready. You can close this and go back to SyncPad.</string>
     <string name="off_about">Turn on SyncPad Control in Accessibility settings. On some phones it is under Downloaded or Installed apps.</string>
     <string name="no_app">SyncPad is not on this phone, so this does nothing yet.</string>

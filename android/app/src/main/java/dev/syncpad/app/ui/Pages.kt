@@ -315,7 +315,7 @@ fun MirrorPage(shell: Shell) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     if (hub.addon.needsInstall) Action(when { p == null -> "Get it"; p > 1f -> "Installing"; else -> "Downloading ${(p * 100).toInt()}%" },
                         Modifier.fillMaxWidth(), enabled = p == null) { shell.installAddon() }
-                    else Action("Switch on", Modifier.fillMaxWidth()) { shell.openAddonSettings() }
+                    else Action(if (hub.addon.stopped) "Switch it off and on" else "Switch on", Modifier.fillMaxWidth()) { shell.openAddonSettings() }
                 }
             }
         }

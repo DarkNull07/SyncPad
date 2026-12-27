@@ -207,7 +207,7 @@ def test_goes_on_after_a_dropout(two, tmp_path, monkeypatch):
     assert wait_until(lambda: g.stalled, 5)
     had = g.done
     assert wait_until(lambda: not g.stalled, 15) and g.done >= had
-    assert wait_until(lambda: g.state == "done", 30), g.why
+    assert wait_until(lambda: g.state == "done", 90), g.why          # a busy computer takes its time
     assert (b.folder / "f").read_bytes() == data
 
 

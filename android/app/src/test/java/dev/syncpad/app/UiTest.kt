@@ -58,6 +58,15 @@ class UiTest {
 
     private val hub get() = ApplicationProvider.getApplicationContext<App>().hub
 
+    private fun limited(name: String, tab: Tab, sub: String?, can: String) = FakeLaptop().use { pc ->
+        pc.can = org.json.JSONObject(can)
+        shot(name, tab, sub) { hub.pair(pc.laptop); hub.foreground(); rule.waitUntil(8000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); hub.online && !hub.can.may("control") } }
+        hub.background()
+    }
+    @Test fun padNotAllowed() = limited("can_pad", Tab.PAD, null, """{"control":"ask","view":"ask","files":"no","clip":"yes"}""")
+    @Test fun screenNotAllowed() = limited("can_screen", Tab.SCREEN, null, """{"control":"no","view":"ask","files":"no","clip":"yes"}""")
+    @Test fun filesNotAllowed() = limited("can_files", Tab.MORE, "browse", """{"control":"no","view":"no","files":"no","clip":"yes"}""")
+
     @Test fun welcome() = shot("welcome", Tab.PAD, paired = false)
     @Test fun pad() = shot("pad", Tab.PAD)
     @Test fun keyboard() = shot("keyboard", Tab.PAD) { rule.onNodeWithContentDescriptionClick("Keyboard") }

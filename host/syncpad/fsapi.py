@@ -285,8 +285,23 @@ def zip_to(ch, p, on_bytes=lambda n: None) -> tuple:
 
 
 class FsSession:
-    def __init__(self, ch, server):
-        self.ch, self.server = ch, server
+    def __init__(self, ch, server, device=None):
+        self.ch, self.server, self.device = ch, server, device
+        self.entered = False
+
+    def allowed(self, op):
+        """Asked again for each request: the right can be taken away meanwhile. Opening something here is control as well."""
+        r = self.server.rights
+        if not self.entered:
+            self.entered = not r.enter(self.device, "files", self.ch)
+        need = ["files"] + (["control"] if op in ("open", "reveal") else [])
+        for k in need:
+            if not r.allows(self.device, k):
+                level = r.level(self.device, k)
+                if level == "ask":
+                    r.ask(self.device, (k,))
+                    raise FsError("Answer the question on the laptop, then try again")
+                raise FsError("The laptop does not let this phone " + ("open its files" if k == "files" else "open things there") + ". Change it there: SyncPad, Phones")
 
     def reply(self, **m):
         self.ch.send(json.dumps(m).encode())
@@ -307,6 +322,7 @@ class FsSession:
 
     def handle(self, m):
         op = m.get("op")
+        self.allowed(op)
         if op == "roots":
             self.reply(t="ok", folders=known_folders() + [{"n": "SyncPad", "p": str(self.server.save_dir()), "k": "syncpad"}],
                        drives=drives())

@@ -30,6 +30,8 @@ class MainActivity : Activity() {
     private lateinit var settings: Button
     private lateinit var back: Button
     private var help: View? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var since = 0L              // when this page came to the front
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -63,6 +65,12 @@ class MainActivity : Activity() {
         }, 14)
 
         page.add(card {
+            add(words(R.string.keep, 17f, R.color.ink, bold = true))
+            add(words(R.string.keep_about, 15f, R.color.dim), 6)
+            add(button(R.string.open_info, quiet = true) { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }, 16)
+        }, 14)
+
+        page.add(card {
             add(words(R.string.does, 17f, R.color.ink, bold = true))
             val seen = if (Build.VERSION.SDK_INT >= 33) R.string.does3_new else R.string.does3_old
             listOf(R.string.does1, R.string.does2, seen, R.string.does3).forEach { add(line("•", it), 8) }
@@ -78,18 +86,22 @@ class MainActivity : Activity() {
         setContentView(scroll)
     }
 
-    override fun onResume() { super.onResume(); show() }
+    override fun onResume() { super.onResume(); since = android.os.SystemClock.elapsedRealtime(); ControlService.onShown = { main.post { show() } }; show(); main.postDelayed({ show() }, SOON + 100) }
+
+    override fun onPause() { super.onPause(); ControlService.onShown = null; main.removeCallbacksAndMessages(null) }
 
     /** Coming back from Settings, Android may need a moment to start the service, so the setting is asked. */
     private fun show() {
         val on = isOn()
         val app = runCatching { packageManager.getPackageInfo(AddonWire.APP, 0) }.isSuccess
         val pair = app && BridgeService.sameKey(this)
-        state.setText(if (on) R.string.on else R.string.off)
-        about.setText(when { !app -> R.string.no_app; !pair -> R.string.other_app; on -> R.string.on_about; else -> R.string.off_about })
-        (dot.background as GradientDrawable).setColor(getColor(if (on) R.color.good else R.color.dim))
-        back.visibility = if (on && pair) View.VISIBLE else View.GONE
-        look(settings, quiet = on || !pair)
+        // Android marks a service whose app was ended as "Not working" and leaves it at that.
+        val stopped = on && ControlService.live == null && android.os.SystemClock.elapsedRealtime() - since > SOON
+        state.setText(if (stopped) R.string.stopped else if (on) R.string.on else R.string.off)
+        about.setText(when { !app -> R.string.no_app; !pair -> R.string.other_app; stopped -> R.string.stopped_about; on -> R.string.on_about; else -> R.string.off_about })
+        (dot.background as GradientDrawable).setColor(getColor(if (on && !stopped) R.color.good else R.color.dim))
+        back.visibility = if (on && !stopped && pair) View.VISIBLE else View.GONE
+        look(settings, quiet = on && !stopped || !pair)
         help?.visibility = if (on) View.GONE else View.VISIBLE
     }
 
@@ -99,6 +111,8 @@ class MainActivity : Activity() {
     private fun open(i: Intent) {
         runCatching { startActivity(i) }.onFailure { Toast.makeText(this, R.string.settings_missing, Toast.LENGTH_LONG).show() }
     }
+
+    private companion object { const val SOON = 3000L }
 
     // ---- small pieces
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

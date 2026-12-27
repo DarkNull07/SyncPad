@@ -119,6 +119,13 @@ class Hub(private val ctx: Context) : Sink {
     var recorded by mutableStateOf<List<String>?>(null)
     /** The laptop is on its lock screen (needs its lock-screen helper to know). */
     var laptopLocked by mutableStateOf(false); private set
+    /** What the laptop lets this phone do. */
+    @Volatile private var canNow = dev.syncpad.app.net.Can()
+    var can by mutableStateOf(dev.syncpad.app.net.Can()); private set
+    /** For other threads. */
+    val maySee get() = canNow.may("view")
+    /** The person at the laptop is asked; their answer comes by itself. */
+    fun askFor(key: String) { link.json(JSONObject().put("t", "can").put("ask", key)); notice = "Now answer on $laptopName" }
     var shellForUpdate: dev.syncpad.app.ui.Shell? = null
     val vault = Vault(ctx)
     val laptopName get() = laptops.firstOrNull { it.hostId == current }?.name ?: "the laptop"
@@ -185,6 +192,9 @@ class Hub(private val ctx: Context) : Sink {
     var stayLinked: Boolean by pref("staylinked", true) { pushOptions(); back.settle() }
     /** The laptops that may touch and type here while they see the screen. */
     val mayControl = Laptops("maycontrol") { mirror.poke() }
+    /** The laptops that may show this phone's notifications, and those that may show its newest photos. */
+    val mayNotes: Laptops = Laptops("notesfor") { notes.changed() }
+    val mayPhotos: Laptops = Laptops("photosfor") { notes.changed() }
     /** The laptops whose Start is enough, without a question here each time. */
     val mayStart = Laptops("maystart") { mirror.settle() }
     /** The laptops that may play this phone's sound while they see the screen. */
@@ -294,6 +304,8 @@ class Hub(private val ctx: Context) : Sink {
     val back = Background(ctx, this)
     /** What the laptop remembers of its clipboard, while its page is open. */
     val clips = ClipHistory(this)
+    /** This phone beside the laptop's Start menu. */
+    val notes: dev.syncpad.app.notes.PhoneNotes = dev.syncpad.app.notes.PhoneNotes(ctx, this)
 
     init {
         val cable = ShellControl(ctx)
@@ -306,6 +318,7 @@ class Hub(private val ctx: Context) : Sink {
         link.remote = remote
         tunnel?.onId = { link.tellRemote() }
         tunnel?.start()
+        link.onCan = { c -> canNow = c; main.post { can = c } }
         link.onStatus = { s -> main.post {
             val joined = s.phase == Phase.CONNECTED && status.phase != Phase.CONNECTED
             status = s
@@ -320,6 +333,7 @@ class Hub(private val ctx: Context) : Sink {
             if (joined || s.phase != Phase.CONNECTED) phones.settle()
             if (joined && back.away && !link.rests) { back.settle(); rest() }          // an older SyncPad there: it cannot be kept
             if (joined || s.phase != Phase.CONNECTED) clips.linked(joined)
+            if (s.phase != Phase.CONNECTED) notes.linked(false)
         } }
         link.onMessage = ::message
         link.onIps = { l -> main.post { saveLaptop(l, makeCurrent = false) } }
@@ -414,6 +428,7 @@ class Hub(private val ctx: Context) : Sink {
     fun foreground() {
         front = true
         back.came()
+        notes.opened()
         node?.start()
         filesAllowed = runCatching { phoneFiles.allowed() }.getOrDefault(false)     // may have changed in Settings
         care.pulse()                              // also stops Wi-Fi power saving, the main source of jitter
@@ -580,6 +595,7 @@ class Hub(private val ctx: Context) : Sink {
         store(laptops.filter { it.hostId != l.hostId })
         if (current == l.hostId) { mirror.stop("user"); current = null; prefs.edit().remove("current").apply(); p2p.moved(); back.settle(); io.execute { link.stop() } }
         mayControl.put(l.hostId, false); mayStart.put(l.hostId, false); maySound.put(l.hostId, false)
+        mayNotes.put(l.hostId, false); mayPhotos.put(l.hostId, false)
     }
 
     // ---- Sink: goes to whichever transport is in use
@@ -662,6 +678,7 @@ class Hub(private val ctx: Context) : Sink {
             "mirror" -> main.post { mirror.told(m) }
             "phones", "p2p" -> { val from = link.laptop?.hostId; main.post { if (from == current) p2p.told(m) } }       // not one that was left meanwhile
             "hist" -> main.post { clips.told(m) }
+            "note" -> { val from = link.laptop?.hostId; main.post { if (from == current) notes.told(m) } }
             "ask" -> files.execute { phoneFiles.handle(m) }
         }
     }
@@ -734,6 +751,11 @@ class Hub(private val ctx: Context) : Sink {
 
     // ---- files
     fun upload(uris: List<Uri>) = send(uris, { JSONObject().put("t", "put") })
+
+    /** A photo the laptop's person clicked there: it knows it by [id] and opens it when it is there. */
+    internal fun uploadPhoto(uri: Uri, id: String) = send(listOf(uri), { JSONObject().put("t", "put").put("photo", id) })
+    /** Work that takes a moment, off the main thread. */
+    internal fun aside(work: () -> Unit) { files.execute { runCatching { work() } } }
 
     /** Into a chosen laptop folder. [after] runs once each file is there. */
     fun uploadTo(uris: List<Uri>, folder: String, after: () -> Unit) = send(uris, { FsClient.op("put", folder).put("t", "fs") }, after)

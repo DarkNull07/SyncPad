@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -10,7 +11,7 @@ from ctypes import wintypes
 from pathlib import Path
 from urllib.parse import quote
 
-from . import wire
+from . import rights, wire
 
 PAIR_TTL = 600
 LINK_PERMS = {"control": False, "clipboard": True, "files": "ask", "internet": False}
@@ -45,6 +46,7 @@ class Config:
         self.folder = Path(folder) if folder else default_dir()
         self.path = self.folder / "config.json"
         self.lock = threading.RLock()
+        self._backed = -1e9          # when the last good settings were put aside
         self.host_id = secrets.token_bytes(8)
         self.devices = {}   # id -> {"key": bytes, "name": str, "seen": float}
         self.settings = {"usb": True, "clipsync": False, "save_dir": "", "remote": True,
@@ -58,9 +60,8 @@ class Config:
         self.new_pairing()
 
     def _load(self):
-        try:
-            raw = json.loads(self.path.read_text("utf-8"))
-        except (OSError, ValueError):
+        raw = self._read()
+        if raw is None:
             self.save()
             return
         self.host_id = bytes.fromhex(raw["host_id"])
@@ -71,6 +72,8 @@ class Config:
             except (OSError, ValueError):
                 continue   # config copied from another Windows account
             rec = {"key": key, "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
+            if "can" in v and v.get("kind") != "host":
+                rec["can"] = rights.clean(v["can"] if v["can"] is not None else {})
             if v.get("uid"):
                 rec["uid"] = str(v["uid"])
             if v.get("ip"):
@@ -91,6 +94,17 @@ class Config:
         except (OSError, ValueError):
             self._link_key = None
 
+    def _read(self):
+        """The settings, or the last good ones if the file was damaged (the power went, a disk error), or None."""
+        for p in (self.path, self.path.with_suffix(".bak")):
+            try:
+                raw = json.loads(p.read_text("utf-8"))
+                if isinstance(raw, dict) and len(bytes.fromhex(raw["host_id"])) == 8 and isinstance(raw.get("devices", {}), dict) and isinstance(raw.get("settings", {}), dict):
+                    return raw
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        return None
+
     @staticmethod
     def _record(v):
         out = {"key": _dpapi(v["key"], True).hex(), "name": v["name"], "seen": v["seen"], "remote": v.get("remote", "")}
@@ -98,10 +112,28 @@ class Config:
             out["uid"] = v["uid"]
         if v.get("ip"):
             out["ip"] = v["ip"]
+        if v.get("can") is not None:
+            out["can"] = dict(v["can"])
         if v.get("kind") == "host":
             out.update(kind="host", perms=v.get("base") or v.get("perms", dict(LINK_PERMS)), fp=v.get("fp", ""),
                        addrs=v.get("addrs", []), cable=v.get("cable", []), port=v.get("port", wire.TCP_PORT))
         return out
+
+    def _aside(self):
+        """Keeps the settings as they are on the disk now. Also after a device was forgotten or a right taken away: the copy must not bring that back."""
+        if self._sound(self.path):
+            self._backed = time.monotonic()
+            try:
+                shutil.copyfile(self.path, self.path.with_suffix(".bak"))
+            except OSError:
+                pass
+
+    @staticmethod
+    def _sound(path) -> bool:
+        try:
+            return bool(json.loads(path.read_text("utf-8")).get("host_id"))
+        except (OSError, ValueError, AttributeError):
+            return False
 
     def save(self):
         with self.lock:
@@ -113,7 +145,12 @@ class Config:
                 data["link_key"] = _dpapi(self._link_key, True).hex()
             self.folder.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1), "utf-8")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps(data, indent=1))
+                f.flush()
+                os.fsync(f.fileno())                    # else a power cut can leave an empty file under the right name
+            if time.monotonic() - self._backed > 60:
+                self._aside()
             tmp.replace(self.path)
 
     # ---- pairing
@@ -214,7 +251,7 @@ class Config:
                 # have been used or replaced while this handshake was running.
                 if device_id != self.pair_id:
                     raise wire.WireError("pairing offer no longer valid")
-                self.devices[device_id] = {"key": key, "name": name, "seen": time.time()}
+                self.devices[device_id] = {"key": key, "name": name, "seen": time.time(), "can": dict(rights.NEW)}
                 self.new_pairing()
             else:
                 self.devices[device_id].update(name=name, seen=time.time())
@@ -222,9 +259,23 @@ class Config:
             if uid:
                 self.devices[device_id]["uid"] = uid
                 for d in [d for d, v in self.devices.items() if d != device_id and v.get("uid") == uid and v.get("kind") != "host"]:
-                    del self.devices[d]
+                    # A phone says itself who it is. So a no goes on for it, but it never takes over a yes.
+                    old = self.devices.pop(d).get("can") or {}
+                    if new:
+                        self.devices[device_id]["can"].update({k: "no" for k, v in old.items() if v == "no"})
             self.save()
             return new
+
+    def set_can(self, device_id: bytes, key: str, level: str) -> bool:
+        """What a phone may do here; see rights.py."""
+        with self.lock:
+            d = self.devices.get(device_id)
+            if d is None or d.get("kind") == "host":
+                return False
+            d["can"] = {**(d.get("can") or rights.OLD), key: level}
+            self.save()
+            self._aside()
+            return True
 
     def resting(self, device_id: bytes, ip: str):
         """Where a phone that stays connected while SyncPad is closed there was last seen on this network; "" for one that does not."""
@@ -264,6 +315,7 @@ class Config:
         with self.lock:
             self.devices.pop(device_id, None)
             self.save()
+            self._aside()
 
 
 def _split_addrs(addrs, cable=()):

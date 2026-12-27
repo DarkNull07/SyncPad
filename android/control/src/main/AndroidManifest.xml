@@ -17,8 +17,10 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/name"
         android:theme="@style/Control">
+        <!-- Not among the recent apps: clearing those would end the service, and Android does not start it again by itself. -->
         <activity
             android:name=".MainActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>

@@ -60,6 +60,9 @@ def main():
     from syncpad.winput import DryInput, full_speed, set_dpi_aware
     set_dpi_aware()
     full_speed()
+    if a.dry_run:                       # for trying things out: nobody is there to answer, and nothing is pressed
+        from syncpad import rights
+        rights.NEW.update(rights.OLD)
 
     config = Config(a.config)
     server = Server(config, DryInput(echo=True) if a.dry_run else None, port=port,

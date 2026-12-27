@@ -106,6 +106,8 @@ interface Shell : dev.syncpad.app.Care.Face {
     fun openAddonSettings() {}
     /** Opens Android's page where the person can let SyncPad run in the background. */
     fun openBatterySettings() {}
+    /** Opens Android's page where the person can let SyncPad see the notifications. */
+    fun allowNotes() {}
     /** Hides Android's status and navigation bars; a swipe from the edge shows them for a moment. */
     fun immersive(on: Boolean) {}
 }
@@ -115,7 +117,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DECK("Deck", Icons.Rounded.GridView), MORE("More", Icons.Rounded.MoreHoriz)
 }
 
-private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Phones", "send" to "Send with a code", "clips" to "Clipboard history")
+private val Titles = mapOf("remote" to "Media", "files" to "Share", "browse" to "Laptop files", "connect" to "Connection", "settings" to "Settings", "speed" to "Internet speed", "mirror" to "Share screen", "p2p" to "Phones", "send" to "Send with a code", "clips" to "Clipboard history", "notes" to "On the laptop")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -163,6 +165,13 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
             if (!full) AnimatedVisibility(!bare, enter = expandVertically(tween(160)) + fadeIn(tween(160)), exit = shrinkVertically(tween(160)) + fadeOut(tween(90))) {
                 Header(hub, sub?.let { Titles[it] }, bar.owner == null || bar.past, sub != "p2p" && sub != "send", if (tab == Tab.MORE && sub == null) ({ finding = true }) else null, { sub = null }) { choosing = true }
             }
+            val needs = when {
+                sub == "browse" -> "files"
+                sub == "clips" -> "clip"
+                sub == "remote" || sub == null && tab in setOf(Tab.PAD, Tab.AIR, Tab.DECK) || sub == null && tab == Tab.SCREEN && hub.can.may("view") -> "control"
+                else -> null
+            }
+            if (!bare && paired && needs != null && hub.online && !(needs == "control" && hub.usingBt) && !hub.can.may(needs)) CanBar(hub, needs)
             // Keyed on what is shown. Fades are short: switching must feel instant.
             AnimatedContent(sub ?: if (!paired && tab != Tab.MORE) "welcome" else tab.name, Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = { (fadeIn(tween(150)) + slideInVertically(tween(320, easing = Ease)) { it / 60 }) togetherWith fadeOut(tween(70)) }, label = "page") { page ->
@@ -177,6 +186,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
                     "speed" -> SpeedPage(hub)
                     "mirror" -> MirrorPage(shell)
                     "p2p" -> PhonesPage(shell)
+                    "notes" -> NotesPage(shell)
                     "clips" -> ClipsPage(shell)
                     "send" -> SendPage(shell)
                     Tab.PAD.name -> PadPage(shell)
@@ -212,6 +222,7 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
     } }
     LaunchedEffect(hub.p2p.pending) { if (hub.p2p.pending != null) { tab = Tab.MORE; sub = "p2p" } }       // from the share sheet
     LaunchedEffect(hub.phones.wanted) { if (hub.phones.wanted) { tab = Tab.MORE; sub = "p2p"; hub.phones.wanted = false } }
+    LaunchedEffect(hub.notes.wantsPage) { if (hub.notes.wantsPage) { tab = Tab.MORE; sub = "notes"; hub.notes.wantsPage = false } }
     LaunchedEffect(hub.codes.wanted) { if (hub.codes.wanted) { tab = Tab.MORE; sub = "send"; hub.codes.wanted = false } }
     PhoneQuestions(hub)
     if (hub.mirror.wantsStart) AlertDialog(onDismissRequest = { hub.mirror.allowStart(false) }, shape = R24,

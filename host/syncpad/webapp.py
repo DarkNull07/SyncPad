@@ -157,6 +157,15 @@ class Inbox(queue.Queue):
         self.wake.set()
 
 
+def phone_link_shown() -> bool:
+    """Phone Link has its own panel beside the Start menu, and it is on."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe") as k:
+            return winreg.QueryValueEx(k, "IsAvailable")[0] == 1 and winreg.QueryValueEx(k, "IsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
 class Marks(set):
     """What the page has to be told again. Marking something wakes the pump, except from the pump itself."""
 
@@ -287,6 +296,9 @@ class Api(PhonesApi, cliphist.PageApi, hub.PageApi, sendcode.PageApi):
         a.dirty |= {"link", "status", "devices", "settings"}
         for kind, data in list(a.waiting.values()):
             a.emit(kind, data)
+        if a.go_to:
+            a.emit("go", a.go_to)
+            a.go_to = ""
         w = a.window
         if w:
             a.title_colors(a.dark)
@@ -369,6 +381,10 @@ class Api(PhonesApi, cliphist.PageApi, hub.PageApi, sendcode.PageApi):
     def open_folder(self):
         os.startfile(self._app.server.save_dir())
 
+    def start_settings(self):
+        """Where Windows has the switch for Phone Link's panel."""
+        os.startfile("ms-settings:personalization-start")
+
     def pair_usb(self):
         a = self._app
         ok = a.usb.pair(a.config.pair_link(a.server.port))
@@ -383,6 +399,13 @@ class Api(PhonesApi, cliphist.PageApi, hub.PageApi, sendcode.PageApi):
             a.say("Link copied. Treat it like a password.")
         else:
             a.say("Could not reach the clipboard. Try again.")
+
+    def device_can(self, did, key, level):
+        """What a phone may do here (rights.py). did: hex, as the page has it."""
+        try:
+            return self._app.server.rights.set(bytes.fromhex(str(did)), str(key), str(level))
+        except ValueError:
+            return False
 
     def forget_device(self, did):
         self._app.forget(str(did))
@@ -576,6 +599,10 @@ class WebApp:
         usb.on_change = lambda: self.q.put("refresh")
         server.on_record = lambda on: self.q.put(("record", on))
         server.on_alert = lambda s: self.q.put(("alert", s))
+        if getattr(server, "rights", None):
+            from . import asking
+            asking.wire(server.rights)
+            server.rights.on_change = lambda: self.dirty.add("devices")
         from . import mirror, phonehelper
         self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
         if getattr(server, "phones", None):
@@ -617,6 +644,9 @@ class WebApp:
                                     self._codes_changed, self._code_done)
         self._codes_seen = []
         self.maximized = bool(config.settings.get("zoomed"))
+        self.go_to = ""                         # the page the panel beside Start asked for
+        self.panel = None
+        self._panel()
         self.drop_target = "send"
         self.offered = None
         self.told = False
@@ -640,6 +670,88 @@ class WebApp:
         self._tidy_later(60)
         if not hidden:
             self.want_show.set()
+
+    # ---------------------------------------------------------------- the panel beside the Start menu
+    def _panel(self):
+        """The phone beside the Start menu (startpanel.py). Follows its switch in Settings."""
+        on, notes = bool(self.config.settings.get("startpanel", True)), getattr(self.server, "notes", None)
+        if notes is None:
+            return
+        if self.panel is None and on:
+            from . import startpanel, viewchrome
+            notes.open = self._open_photo
+            self.panel = startpanel.Panel(self.panel_facts, self._panel_do, lambda: viewchrome.dark_wanted(self.config),
+                                          kept=self.config.settings.get("start_card"), keep=self._keep_card)
+            notes.on_change = self.panel.changed
+            notes.on_new = self._panel_news
+        elif self.panel:
+            self.panel.enable(on)
+        notes.want(on)
+
+    def _panel_news(self, device, note):
+        """A call cannot wait until somebody opens Start. Messages can: the phone has made its sound for them."""
+        if note.kind == "call" and not self.panel.shown:
+            self.q.put(("alert", f"{note.title or 'Somebody'} is calling. Press the Windows key to answer or decline."))
+
+    def _keep_card(self, card):
+        self.config.settings["start_card"] = list(card)
+        self.config.save()
+
+    def panel_facts(self):
+        """Everything the panel shows. On its thread, for every picture: only what is in memory."""
+        from .startpanel import Facts
+        s = self.server
+        phones = {d: v for d, v in list(s.config.devices.items()) if v.get("kind") != "host"}
+        if not phones:
+            return Facts(name="")
+        live = [x for x in s.all_sessions() if x.device_id in phones and not x.closed]
+        one = next((x for x in live if x.notes), live[0] if live else None)
+        d = one.device_id if one else max(phones, key=lambda k: phones[k].get("seen", 0))
+        p, h = s.notes.of(d), (one.health if one else {})
+        return Facts(device=d, name=phones[d].get("name", "Phone"), live=one is not None, way=one.via if one else "", rtt=h.get("rtt"), battery=h.get("battery"),
+                     charging=bool(h.get("charging")), able=bool(one and one.notes), known=p.known, on=p.on, photos=p.photos, shots=list(p.shots), small=dict(p.small),
+                     notes=p.rows() if one else [], icons=dict(p.icons), ringing=p.ringing)
+
+    def _panel_do(self, what, *a):
+        """Something was clicked in the panel. Never on its thread: some of it takes a moment."""
+        threading.Thread(target=self._panel_done, args=(what, *a), daemon=True, name="syncpad-panel-do").start()
+
+    def _panel_done(self, what, *a):
+        n, d = self.server.notes, self.panel_facts().device
+        if what == "opened":
+            n.say(d, "photos")
+        elif what == "ask":
+            n.say(d, "ask")
+        elif what == "ring":
+            n.say(d, "ring", on=not n.of(d).ringing)
+        elif what == "reply":
+            n.reply(d, *a)
+        elif what == "act":
+            n.act(d, *a)
+        elif what == "dismiss":
+            n.dismiss(d, *a)
+        elif what == "clear":
+            n.clear(d)
+        elif what == "photo":
+            n.photo(d, *a)
+        elif what == "drop":
+            self.send(a[0], f"phone:{d.hex()}" if d else "send")
+        elif what in ("screen", "send", "clips", "page"):
+            self.open_page({"screen": "mirror", "send": "files", "clips": "clips"}.get(what) or a[0])
+
+    def open_page(self, page):
+        self.go_to = page
+        self.q.put("show")
+        if self.window and self.page_ready:
+            self.emit("go", self.go_to)
+            self.go_to = ""
+
+    def _open_photo(self, path):
+        if path is not None and Path(path).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".avif", ".dng"):
+            try:
+                os.startfile(path)
+            except OSError:
+                self.say("There is no program that opens this photo", "warn")
 
     def _helper_check(self):
         from . import agent
@@ -959,6 +1071,8 @@ class WebApp:
             except Exception:
                 pass
         self.overlay.stop()
+        if self.panel:
+            self.panel.close()
         if self.temp:
             import shutil
             shutil.rmtree(self.temp, ignore_errors=True)
@@ -1045,7 +1159,7 @@ class WebApp:
             helper = False
         return {"usb": bool(s.get("usb")), "clipsync": bool(s.get("clipsync")), "remote": bool(s.get("remote", True)),
                 "helper": bool(helper), "updates": bool(s.get("updates", True)), "autostart": autostart_enabled(),
-                "ui": s.get("ui", "web"), "frozen": bool(getattr(sys, "frozen", False))}
+                "startpanel": bool(s.get("startpanel", True)), "phonelink": phone_link_shown(), "ui": s.get("ui", "web"), "frozen": bool(getattr(sys, "frozen", False))}
 
     def status_state(self):
         live = self.server.all_sessions()
@@ -1083,7 +1197,7 @@ class WebApp:
             newest[v.get("name")] = max(newest.get(v.get("name"), 0), v.get("seen", 0))
         # The ids are bytes and the page speaks JSON: they travel as hex (see forget).
         return [{"id": did.hex(), "name": d.get("name", "Phone")[:40], "live": did in live, "via": live.get(did, ""),
-                 "last": last_used(d.get("seen", 0)),
+                 "last": last_used(d.get("seen", 0)), "can": self.server.rights.state(did) if getattr(self.server, "rights", None) else {},
                  # Phones from before they said who they are: the same model, not used since the other one was.
                  "old": did not in live and not d.get("uid") and newest[d.get("name")] - d.get("seen", 0) > 3600}
                 for did, d in sorted(phones, key=lambda p: -p[1].get("seen", 0))]     # paired laptops have their own page
@@ -1494,6 +1608,9 @@ class WebApp:
             s["updates"] = on
         elif key == "autostart":
             set_autostart(on)
+        elif key == "startpanel":
+            s["startpanel"] = on
+            self._panel()
         elif key == "helper":
             self._set_helper(on)
             return self.settings_state()
@@ -1645,6 +1762,10 @@ class WebApp:
             return
         peer = self.config.devices.get(did, {}).get("remote", "")
         self.config.forget(did)
+        if getattr(self.server, "rights", None):
+            self.server.rights.forget(did)
+        if getattr(self.server, "notes", None):
+            self.server.notes.forget(did)
         if peer and self.server.remote:
             self.server.remote.drop(peer)
         for s in self.server.all_sessions():
@@ -1749,6 +1870,7 @@ class WebApp:
             import pystray
             self.tray = pystray.Icon("SyncPad", icon_image(), "SyncPad", pystray.Menu(
                 pystray.MenuItem("Open SyncPad", lambda: self.q.put("show"), default=True),
+                pystray.MenuItem("Phone panel", lambda: self.panel and self.panel.toggle(), visible=lambda item: self.panel is not None and self.panel.on),
                 pystray.MenuItem("Laptops", pystray.Menu(
                     pystray.MenuItem("Release control", lambda: self.q.put(("link", "release"))),
                     pystray.MenuItem("Pause link", lambda: self.q.put(("link", "pause")),

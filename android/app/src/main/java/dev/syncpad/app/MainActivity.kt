@@ -90,6 +90,7 @@ class MainActivity : FragmentActivity(), Shell {
         when (i.action) {
             // Any app can open this link, so it only ever asks.
             Intent.ACTION_VIEW -> i.dataString?.let { s -> if (hub.codes.link(s)) return; (PeerCodes.read(s) as? PeerCodes.Read.Phone)?.let { hub.phones.pairing.offered(it.code) } ?: run { hub.pendingPair = Laptop.parse(s) } }
+            dev.syncpad.app.notes.PhoneNotes.OPEN -> hub.notes.wantsPage = true
             Phones.OPEN -> { hub.phones.byShareId(i.getStringExtra(Phones.PHONE))?.let { hub.phones.picked = it.id }; hub.phones.wanted = true }
             Intent.ACTION_SEND -> if (forPhone(i)) toPhone(i) else {
                 val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
@@ -239,6 +240,14 @@ class MainActivity : FragmentActivity(), Shell {
     }
 
     private val storage = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+
+    override fun allowNotes() {
+        dev.syncpad.app.notes.NoteListener.enable(this, true)          // Android lists it only then
+        val all = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        val own = if (Build.VERSION.SDK_INT >= 30) Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, android.content.ComponentName(this, dev.syncpad.app.notes.NoteListener::class.java).flattenToString()) else all
+        runCatching { startActivity(own) }.onFailure { runCatching { startActivity(all) } }
+    }
 
     override fun allowFiles() {
         if (Build.VERSION.SDK_INT < 30) return storage.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))

@@ -85,6 +85,8 @@ class Link(
     @Volatile var onBeacon: (Beacon) -> Unit = {}
     /** Whom the laptop is Linked with: (host id, state). */
     @Volatile var onLinkState: (String, LinkState) -> Unit = { _, _ -> }
+    /** What the laptop lets this phone do, told with every connection and whenever it changes. */
+    @Volatile var onCan: (Can) -> Unit = {}
 
     /** Sent on every connect, so the laptop always has this phone's options. */
     @Volatile var options: JSONObject = JSONObject().put("t", "opt")
@@ -113,6 +115,9 @@ class Link(
         private set
     /** This laptop has a clipboard history to show. */
     @Volatile var hist = false
+        private set
+    /** This laptop can show notifications beside its Start menu. */
+    @Volatile var notes = false
         private set
     @Volatile private var running = false
     @Volatile private var live: Live? = null
@@ -293,7 +298,7 @@ class Link(
     private fun channel(r: Raw, to: Laptop): Pair<Channel, SessionKeys> {
         val keys = SessionKeys(Wire.unhex(to.key), r.clientNonce, r.hostNonce)
         val ch = Channel(r.socket, keys.c2s, keys.s2c)
-        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).put("p2p", 1).put("hist", 1).put("sound", sound).toString().toByteArray())
+        ch.send(JSONObject().put("t", "hello").put("model", model).put("uid", uid).put("mirror", 1).put("p2p", 1).put("hist", 1).put("notes", 1).put("can", 1).put("sound", sound).toString().toByteArray())
         return ch to keys
     }
 
@@ -302,12 +307,14 @@ class Link(
         val w = JSONObject(String(ch.recv()))
         if (w.optString("t") != "welcome" || w.optString("h") != to.hostId) throw IOException("wrong host")
         hist = w.optInt("hist") == 1
+        notes = w.optInt("notes") == 1
         rests = w.optInt("rest") == 1
         val ips = LinkedHashSet<String>()
         if (r.ip != LOOPBACK) ips += r.ip
         w.optJSONArray("ips")?.let { a -> for (i in 0 until a.length()) ips += a.getString(i) }
         val fresh = to.copy(name = w.optString("name", to.name), ips = (ips + to.ips).take(8), remote = w.optString("r").ifEmpty { to.remote })
         if (fresh != to) { laptop = fresh; onIps(fresh) }
+        runCatching { onCan(Can.parse(w.optJSONObject("can"))) }
         runCatching { onLinkState(to.hostId, LinkState.parse(w.optJSONObject("link")) ?: LinkState()) }
         // Through the tunnel, UDP goes to the tunnel's own port.
         return Live(ch, keys, w.getLong("sid").toInt(), r.ip, r.port, if (r.ip == REMOTE) r.port else w.getInt("udp"))
@@ -515,6 +522,7 @@ class Link(
                     else if (m.optString("t") == "linkstate") laptop?.let { to ->
                         runCatching { onLinkState(to.hostId, LinkState.parse(m) ?: LinkState()) }
                     }
+                    else if (m.optString("t") == "can") runCatching { onCan(Can.parse(m)) }
                     else runCatching { onMessage(m) }
                 }
             } catch (_: IOException) {

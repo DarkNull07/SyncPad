@@ -56,6 +56,40 @@ the screen turns on and about every 15 minutes. A quiet notification shows it; *
 and *Connection > Stay connected when closed* turns it off. Some phones close apps to save power; *Allow it in the background* opens the setting for that.
 To browse the phone's files or start showing its screen, SyncPad still has to be open there. Both sides need 0.14.
 
+## Your phone beside the Start menu (0.16)
+
+Press the Windows key, and the phone is right beside the Start menu, where Phone Link has its panel: battery and connection, your newest photos,
+your notifications, and *Screen*, *Send files*, *Clipboard* and *Ring*. Start stays open while you use it.
+
+- **Messages:** read them and answer right there, from WhatsApp, SMS and every other app that can be answered in its notification. **Calls:** see who it is, answer or decline.
+- **Photos:** one click brings the original to the laptop and opens it.
+- **Glass** like Start, when *Transparency effects* are on in Windows; otherwise a plain panel. Light and dark follow SyncPad's theme.
+- **Pin** keeps the panel open; drop files on it to send them. It is also in the tray menu: *Phone panel*.
+- **Your phone decides.** Press *Turn on* in the panel, or open *On the laptop* under More on the phone. Notifications and photos are separate switches, for each laptop, and off from the start.
+  Android then asks for *notification access*. If it says *Restricted setting*: App info, the three dots, *Allow restricted settings*.
+- **Private:** everything goes straight to the laptop, encrypted, and stays only in its memory.
+- **Limits:** only notifications there are, no older chats, and a call's sound stays on the phone. Windows lets no other app into Phone Link's own place, so this is a window of SyncPad's beside it.
+  If Phone Link's panel is there too, turn off *Show mobile device in Start* in Windows' settings.
+
+The switch is in SyncPad on the laptop: *Settings > Phone beside the Start menu*. Google may block new installs of apps with notification access in some countries when they come from a browser.
+
+## What each phone may do (0.16)
+
+On the laptop, open *Phones* and press *Permissions* beside a phone. Each phone has its own settings, so one can control the laptop while another only sends files.
+
+| | |
+|---|---|
+| **Mouse and keyboard** | the pad, typing, the gamepad, shortcuts, opening apps, locking and unlocking |
+| **See the screen** | the laptop's screen on the phone |
+| **Files** | looking at, opening and changing the laptop's files |
+| **Clipboard** | copied text and the clipboard history |
+
+- **Always** works by itself. With **Ask me** a question comes up on the laptop: *Always allow*, *Just this time* or *Don't allow*. *Just this time* ends when the phone has been away for five minutes. **Never** is never.
+- A phone you pair now asks first. Phones paired before 0.16 keep what they could do, until you change it.
+- A change works at once: keys are let go, the picture and running file transfers end.
+- Sending files to the laptop and from phone to phone, notifications, and the phone's own screen are not part of this: the phone decides about those.
+- Good to know: a phone that may use the mouse and keyboard can do whatever you can, also change these settings. And a phone in *Bluetooth* mode is a keyboard paired with Windows itself; remove it in Windows' Bluetooth settings.
+
 ## Your phone's screen on the laptop (0.9)
 
 Open *Phone screen* in the laptop window and press *Start*, then agree on the phone. The phone's screen shows live, over USB,
@@ -176,7 +210,7 @@ and Send with a code are encrypted end to end by [iroh](https://www.iroh.compute
 sees the name of the device that looks at it. A pairing code
 works for one phone and expires after 10 minutes. Laptop-side keys are protected with Windows DPAPI.
 There is no forward secrecy: someone who records traffic and later steals the key could read it.
-A paired phone has full control of the laptop, so press *Forget* if you lose it.
+A phone can do on the laptop what you allow it under [Permissions](#what-each-phone-may-do-016); press *Forget* if you lose it.
 What the clipboard history keeps, and what never, is under [Clipboard history](#clipboard-history-010).
 
 Away from home, iroh's free address and relay servers help the two find each other. A relay sees only

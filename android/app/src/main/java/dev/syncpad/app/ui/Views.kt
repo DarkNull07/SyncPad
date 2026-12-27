@@ -372,8 +372,10 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
                 while (visible && surface == null && video && System.nanoTime() < end) lock.wait(100)
                 if (!visible) { running = false; return }
             }
+            if (!hub.maySee) { Thread.sleep(300); continue }             // the page says why
             val ch = hub.link.openChannel(Wire.SCREEN)
             if (ch == null) { Thread.sleep(700); continue }
+            if (ch.welcome.optString("t") == "refused") { ch.close(); Thread.sleep(1500); continue }
             chan = ch
             try {
                 if (ch.welcome.optInt("video") > 0 && video && surface != null) watch(ch) else pictures(ch)
@@ -575,6 +577,7 @@ class ScreenView(context: Context, private val hub: Hub, private val haptic: (In
     /** Over the video: the lock screen's picture, the pointer, and how the link is doing. */
     private fun overlay(c: Canvas) {
         if (size() == null) {
+            if (hub.online && !hub.maySee) return                      // the page says why
             c.drawText(if (!hub.online && hub.usingBt) "Screen view needs Wi-Fi or USB" else "Waiting for the laptop screen", width / 2f, height / 2f, text)
             return
         }

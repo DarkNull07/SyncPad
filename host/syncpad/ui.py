@@ -144,6 +144,9 @@ class App:
         usb.on_change = lambda: self.q.put("refresh")
         server.on_record = lambda on: self.q.put(("record", on))
         server.on_alert = lambda s: self.q.put(("alert", s))
+        if getattr(server, "rights", None):
+            from . import asking
+            asking.wire(server.rights)
         tidy()
         self.helper_old = False
 
@@ -901,6 +904,10 @@ class App:
             b = self.text(f, "Forget", size=9, color=DIM, bg=S1, cursor="hand2")
             b.place(x=self.s(w - 60), y=self.s(14))
             b.bind("<Button-1>", lambda e, x=did: self.forget(x))
+            if d.get("kind") != "host" and getattr(self.server, "rights", None):
+                c = self.text(f, "Permissions", size=9, color=DIM, bg=S1, cursor="hand2")
+                c.place(x=self.s(w - 150), y=self.s(14))
+                c.bind("<Button-1>", lambda e, x=did: self.permissions(e, x))
         if not self.config.devices:
             self.text(self.devices, "None yet").place(x=self.s(4), y=self.s(4))
         self._show_version()
@@ -917,9 +924,23 @@ class App:
                 self._offer_update()
 
     # ---- actions
+    def permissions(self, e, did):
+        """What that phone may do here (rights.py)."""
+        from . import rights
+        menu = tk.Menu(self.root, tearoff=0)
+        for key, what in (("control", "Mouse and keyboard"), ("view", "See the screen"), ("files", "Files"), ("clip", "Clipboard")):
+            sub, now = tk.Menu(menu, tearoff=0), self.server.rights.level(did, key)
+            for level in rights.LEVELS[key]:
+                sub.add_command(label=("\u2713 " if level == now else "   ") + {"yes": "Always", "ask": "Ask me", "no": "Never"}[level],
+                                command=lambda k=key, v=level: self.server.rights.set(did, k, v))
+            menu.add_cascade(label=what, menu=sub)
+        menu.tk_popup(e.x_root, e.y_root)
+
     def forget(self, did):
         peer = self.config.devices.get(did, {}).get("remote", "")
         self.config.forget(did)
+        if getattr(self.server, "rights", None):
+            self.server.rights.forget(did)
         if peer and self.server.remote:
             self.server.remote.drop(peer)
         for s in self.server.all_sessions():

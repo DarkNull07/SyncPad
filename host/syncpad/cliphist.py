@@ -588,7 +588,7 @@ class History:
     def _ping(self):
         """Phones looking at the list are told that it changed, never what is in it."""
         for s in self.server.all_sessions() if self.server else []:
-            if getattr(s, "hist_open", False) and not s.hist_ping:
+            if getattr(s, "hist_open", False) and not s.hist_ping and self.server.rights.allows(s.device_id, "clip"):
                 s.hist_ping = True
 
                 def job(s=s):

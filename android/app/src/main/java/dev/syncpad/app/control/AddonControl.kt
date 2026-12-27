@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.SystemClock
 import android.provider.Settings
 import dev.syncpad.app.SelfUpdate
 import dev.syncpad.app.net.Updates
@@ -58,8 +59,13 @@ class AddonControl(context: Context) : PhoneControl {
         !sameKey -> "This SyncPad Control is from another place. Uninstall it, then install it from here"
         version in 1 until Wire.VERSION -> "Update SyncPad Control"
         !enabled -> "Turn on SyncPad Control in Accessibility settings"
-        else -> "Waiting for SyncPad Control. If this stays, turn it off and on in Accessibility settings"
+        !stopped -> "Waiting for SyncPad Control"
+        else -> "This phone stopped SyncPad Control. In Accessibility settings, switch it off and on again. ${keep(Build.MANUFACTURER)}"
     }
+
+    /** Switched on, but Android does not run it: the settings say "Not working". Only the person can start it again. */
+    val stopped: Boolean get() = enabled && !ready && waiting > 0 && SystemClock.elapsedRealtime() - waiting > 5000
+    @Volatile private var waiting = 0L          // since when it is switched on without answering
 
     // ---- the connection
     private var bound = false
@@ -134,7 +140,10 @@ class AddonControl(context: Context) : PhoneControl {
 
     private fun lost() { far = null; on = false; version = 0; changed() }
 
-    private fun changed() { onChange?.invoke() }
+    private fun changed() {
+        if (ready || !sameKey || !enabled) waiting = 0 else if (waiting == 0L) waiting = SystemClock.elapsedRealtime()
+        onChange?.invoke()
+    }
 
     private inline fun send(code: Int, fill: Parcel.() -> Unit): Boolean {
         val b = far ?: return false
@@ -207,6 +216,14 @@ class AddonControl(context: Context) : PhoneControl {
         const val FILE = "SyncPad-Control.apk"
         const val CABLE = "You can still control this phone by setting it up over the cable"
         private val NAV = setOf("back", "home", "recents", "notifications", "quick", "volup", "voldown")
+
+        /** So that it does not happen again. Phones of these makers end apps that have no leave to run in the background. */
+        fun keep(maker: String) = when (maker.lowercase()) {
+            "xiaomi", "redmi", "poco" -> "Then open App info of SyncPad Control, turn on Background autostart and set Battery saver to No restrictions"
+            "oppo", "oneplus" -> "Then open App info of SyncPad Control, choose Battery usage and allow background activity and auto launch"
+            "vivo", "iqoo", "huawei", "honor", "samsung" -> "Then open the battery settings of SyncPad Control and let it run in the background"
+            else -> "Then open App info of SyncPad Control, and allow auto launch and background activity if this phone has them there or under Battery"
+        }
 
         /** Whether Android's list of turned on accessibility services has the add-on's. */
         fun listed(setting: String?) = setting.orEmpty().split(':').any { it.startsWith(Wire.ADDON + "/") }

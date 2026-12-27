@@ -18,6 +18,7 @@ from . import cliphist, gamepad, winclip, wire
 from .config import local_ips
 from .fsapi import FsSession, zip_to
 from .recorder import Recorder
+from .rights import refuse
 from .system import tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
 from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BACK, KIND_LINK_BULK, KIND_MIRROR, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME,
@@ -96,6 +97,10 @@ class PhoneReply:
         self.close()
 
 
+# What a message needs (rights.py). The others only say something about the phone itself.
+NEEDS = {**dict.fromkeys(("key", "combo", "text", "abs", "zoom", "pad", "record", "open", "sys", "unlock"), "control"), **dict.fromkeys(("clip", "clipget", "hist"), "clip")}
+
+
 class Session:
     """One phone's control connection."""
 
@@ -114,6 +119,8 @@ class Session:
         self.clipsync = True
         self.cable = False
         self.mirror = False         # this phone's app can show its screen here
+        self.can = False            # its app knows about rights (rights.py)
+        self.notes = False          # it can show its notifications and photos here (notes.py)
         self.p2p = False            # it can send to other phones and take from them
         self.hist = self.hist_open = self.hist_ping = False     # it knows the clipboard history; looks at it now
         self.hist_asks = 0
@@ -155,7 +162,12 @@ class Session:
         with self.lock:
             if self.closed:
                 return
-            d = self.totals.update(*STATE.unpack_from(data)[1:])
+            d = self.totals.update(*STATE.unpack_from(data)[1:])          # also when it may not: later nothing jumps
+            click = kind == M_BUTTON and len(data) >= STATE.size + 2
+            if not self.server.rights.allows(self.device_id, "control"):
+                if d and any(d) or click and data[STATE.size + 1]:
+                    self.server.rights.want(self, "control")
+                return
             if d:
                 dx, dy, sx, sy = d
                 if dx or dy:
@@ -164,7 +176,7 @@ class Session:
                     self.inp.wheel(sy)
                 if sx:
                     self.inp.hwheel(sx)
-            if kind == M_BUTTON and len(data) >= STATE.size + 2:
+            if click:
                 # Applied even if a later state overtook it: a click must never be lost.
                 self.pointer.flush()
                 self.button(data[STATE.size], bool(data[STATE.size + 1]))
@@ -199,6 +211,20 @@ class Session:
         for k in reversed(fresh):
             self.key(k, False)
 
+    def let_go(self):
+        """It may not control this laptop any more: nothing stays held, no gamepad stays plugged in."""
+        with self.lock:
+            self.release_held()
+            self.pointer.flush()
+            if self.pad:
+                try:
+                    self.pad.close()
+                except Exception:
+                    pass
+                self.pad = None
+        if getattr(self, "recording", False):
+            self.server.recorder.cancel()
+
     def release_held(self):
         with self.lock:
             for b in list(self.buttons):
@@ -224,6 +250,17 @@ class Session:
             self.server._came.set()
 
     # ---- json
+    @staticmethod
+    def _means_it(t, m) -> bool:
+        """Letting go, or a gamepad at rest, is no reason to ask somebody here."""
+        if t == "key":
+            return m.get("d", 2) != 0
+        if t == "clip" or t == "hist" and m.get("op") == "close":     # sent by itself
+            return False
+        if t == "pad":
+            return bool(m.get("b")) or any(abs(float(m.get(k, 0))) > 0.3 for k in ("lx", "ly", "rx", "ry", "lt", "rt"))
+        return True
+
     def message(self, m: dict):
         t = m.get("t")
         if t == "ping":
@@ -234,8 +271,11 @@ class Session:
             return
         if t == "still":
             return
+        right = NEEDS.get(t)
+        if right and not self.server.rights.want(self, right, self._means_it(t, m)):
+            return
         with self.lock:
-            if self.closed:
+            if self.closed or right and not self.server.rights.allows(self.device_id, right):       # taken away meanwhile
                 return
             if t == "key":
                 k, d = key_name(m.get("k", "")) or "", m.get("d", 2)
@@ -295,6 +335,10 @@ class Session:
             self.server.mirror.told(self, m)
         elif t == "p2p":
             self.server.phones.told(self, m)
+        elif t == "note":
+            self.server.notes.told(self, m)
+        elif t == "can":
+            self.server.rights.told_by(self, m)
         elif t == "health":
             from .hub import health_of
             self.health = {**self.health, **health_of(m)}
@@ -386,8 +430,12 @@ class Server:
         self.link_backend = None             # linkbackend.LinkBackend: what the Laptops tab and tray use
         self.link = None                     # link.Link, once enable_link() ran: laptops controlling laptops
         self.mirror = None                   # set by the app: mirror.Mirror, the phone's screen on this laptop
+        from .rights import Rights
+        self.rights = Rights(self)           # what each phone may do here
         from .phones import Phones
         self.phones = Phones(self)           # from one phone to another
+        from .notes import Notes
+        self.notes = Notes(self)             # a phone's notifications and photos, for the panel beside the Start menu
         from .agent import session_locked
         self.session_locked = session_locked
 
@@ -617,7 +665,8 @@ class Server:
                 return
             with self._plock:
                 n = self._peers.get(addr[0], 0)
-                full = n >= MAX_PER_PEER or sum(self._peers.values()) >= MAX_PEERS
+                most = 40 if addr[0] == "127.0.0.2" else MAX_PER_PEER         # everybody paired who comes over the internet has that one
+                full = n >= most or sum(self._peers.values()) >= MAX_PEERS
                 if not full:
                     self._peers[addr[0]] = n + 1
             if full:
@@ -758,14 +807,18 @@ class Server:
                 return
             if not host and self.config.confirm(device_id, key, model, str(hello.get("uid", ""))):
                 self.on_event(f"Paired with {model}")
-                self.on_alert(f"{model} is now paired and can control this laptop")
+                self.on_alert(f"{model} is now paired")
+                self.rights.paired(device_id)
             if kind == KIND_CONTROL:
-                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("p2p") in (1, True), hello.get("hist") in (1, True), hello.get("sound"))
+                self._control(ch, keys, device_id, model, addr, hello.get("mirror") in (1, True), hello.get("p2p") in (1, True), hello.get("hist") in (1, True), hello.get("sound"), hello.get("notes") in (1, True), hello.get("can") in (1, True))
             elif kind == KIND_MIRROR:
                 ch.max_recv = wire.MAX_FRAME
                 ch.send(b'{"t":"welcome","mirror":1,"sound":1}')
                 self.mirror.serve(ch, device_id, model, addr, hello.get("sound"))
             else:
+                if kind == KIND_SCREEN and not host and (why := self.rights.enter(device_id, "view", ch)):
+                    refuse(ch, why, hello.get("can") in (1, True))
+                    return
                 if kind == KIND_FILE:
                     ch.max_recv = wire.MAX_FRAME
                 ch.send(json.dumps({"t": "welcome", "video": 2, **({"lock": 1} if host else {})}).encode())
@@ -778,6 +831,7 @@ class Server:
                     finally:
                         if ch.watcher:
                             ch.watcher.done()
+                        self.rights.leave(ch)
                         self._look(ch, False)
                 else:
                     self._file(ch, device_id)
@@ -792,10 +846,11 @@ class Server:
                 else:
                     self._peers.pop(addr[0], None)
 
-    def _control(self, ch, keys, device_id, model, addr, mirror=False, p2p=False, hist=False, sound=None):
+    def _control(self, ch, keys, device_id, model, addr, mirror=False, p2p=False, hist=False, sound=None, notes=False, can=False):
         s = Session(self, ch, keys, device_id, model, addr)
         s.mirror = mirror
-        s.p2p, s.hist = p2p, hist
+        s.p2p, s.hist, s.notes, s.can = p2p, hist, notes, can
+        self.rights.came(device_id)
         s.sound = int(sound) if sound in (0, 1) else None
         with self.slock:
             old = [x for x in self.sessions.values() if x.device_id == device_id]
@@ -806,11 +861,12 @@ class Server:
         s.send(t="welcome", sid=s.sid, name=socket.gethostname(), udp=self.port,
                h=self.config.host_id.hex(), ips=local_ips(),
                r=self.remote.id if self.remote and self.config.settings.get("remote", True) else "",
-               link=self.link_role(), p2p=1, hist=1, rest=1)
+               link=self.link_role(), p2p=1, hist=1, rest=1, notes=1, can=self.rights.state(device_id))
         for oid, (path, name, size, t) in list(self.offers.items()):
             if self._offered_to(t, device_id):
                 s.send(t="offer", id=oid, name=name, size=size)
         self.phones.joined(s)
+        self.notes.joined(s)
         self.on_change()
         ch.sock.settimeout(IDLE_LIMIT)
         try:
@@ -830,6 +886,7 @@ class Server:
             s.close()
             with self.slock:
                 self.sessions.pop(s.sid, None)
+            self.rights.gone(device_id)
             self._rest.set()
             self.phones.refresh()
             self.on_change()
@@ -1064,10 +1121,15 @@ class Server:
         ch.sock.settimeout(30)
         m = json.loads(ch.recv())
         if m.get("t") == "put":
-            self.receive(ch, m.get("name", "file"), int(m.get("size", -1)), self.save_dir())
+            path = self.receive(ch, m.get("name", "file"), int(m.get("size", -1)), self.save_dir())
+            if m.get("photo"):
+                self.notes.arrived(device_id, m["photo"], path)
         elif m.get("t") == "fs":
             ch.sock.settimeout(120)
-            FsSession(ch, self).serve(m)
+            try:
+                FsSession(ch, self, device_id).serve(m)
+            finally:
+                self.rights.leave(ch)
         elif m.get("t") == "reply":
             waiting = self.asks.pop(str(m.get("rid")), None)
             if waiting and waiting[0] == device_id:
@@ -1221,6 +1283,7 @@ class Server:
         t.name, t.path, t.state = final.name, final, "done"
         ch.send(json.dumps({"t": "done", "name": final.name}).encode())
         self.on_event(f"Received {final.name}")
+        return final
 
     @staticmethod
     def _place(part: Path, folder: Path, name: str) -> Path:
@@ -1266,7 +1329,7 @@ class Server:
         self.hist.copied(s)
         if self.config.settings.get("clipsync", True):
             for x in self.all_sessions():
-                if x.clipsync:
+                if x.clipsync and self.rights.allows(x.device_id, "clip"):
                     x.send(t="clip", s=s[:15000])
 
     def put_clip(self, s, session=None, secret=False):

@@ -117,6 +117,20 @@ private fun rememberTyping(shell: Shell): Typing {
 @Composable
 private fun Catcher(t: Typing) = AndroidView({ c -> KeyCatcher(c, t::type, t::press).also { t.catcher = it } }, Modifier.size(1.dp))
 
+/** Why this phone may not do that on the laptop, and what helps. */
+internal fun canWords(hub: Hub, key: String): String {
+    val what = when (key) { "view" -> "see its screen"; "files" -> "open its files"; "clip" -> "use its clipboard"; else -> "control it" }
+    return if (hub.can.asks(key)) "${hub.laptopName} asks before this phone may $what." else "${hub.laptopName} does not let this phone $what. To change it, open SyncPad there and choose Phones."
+}
+
+/** Above a page that needs a right this phone does not have on the laptop. */
+@Composable
+internal fun CanBar(hub: Hub, key: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).card(R18, S2).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Body(canWords(hub, key), Ink, Modifier.weight(1f).padding(vertical = 6.dp))
+    if (hub.can.asks(key)) Action("Ask", primary = true) { hub.askFor(key) }
+}
+
 private val Grow = expandVertically(tween(160)) + fadeIn(tween(160))
 private val Shrink = shrinkVertically(tween(120)) + fadeOut(tween(90))
 
@@ -397,9 +411,13 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
                 it.quality = if (hub.sharp) 85 else 60
             })
             Catcher(t)
-            androidx.compose.animation.AnimatedVisibility(hint && !sideways, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            androidx.compose.animation.AnimatedVisibility(hint && !sideways && hub.can.may("view"), Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
                 Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = HeroDim, fontSize = 14.sp, lineHeight = 21.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 46.dp, start = 24.dp, end = 24.dp))
+            }
+            if (hub.online && !hub.can.may("view")) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(canWords(hub, "view"), color = HeroDim, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+                if (hub.can.asks("view")) Action("Ask", primary = true) { hub.askFor("view") }
             }
             if (full && folded && !t.keyboard) Handle(sideways, side) { shell.haptic(8); folded = false }
             else if (sideways) {

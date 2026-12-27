@@ -108,6 +108,23 @@ Host to phone: `pong`, `clip {s}`, `offer {id,name,size}`, `notice {s}`,
 If the phone sends nothing for 4 s, or the socket drops, the host releases every
 key and button that session was holding.
 
+## What a phone may do
+
+The host keeps four rights for each phone: `control`, `view`, `files`, `clip`, each `"yes"`, `"ask"` or `"no"` (`clip` has no `"ask"`), and checks them
+for every message, channel and file request. The welcome has them as `can`, with `now`, the rights allowed for the moment although they say `"ask"`.
+A phone whose hello says `"can":1` is told `{"t":"can",...}` whenever they change, and may send `{"t":"can","ask":right}` so that the laptop asks its person.
+Hosts before 0.16 have no `can`: everything is allowed.
+
+| Right | Needed for |
+|---|---|
+| control | key, combo, text, abs, zoom, pad, record, open, sys, unlock, binary messages on TCP and UDP, and the file operations open and reveal |
+| view | the screen channel; without it the answer to hello is `{"t":"refused","why":"ask"}` or `"no"` |
+| files | every `fs` operation; without it the answer is `err` |
+| clip | clip, clipget, hist, and the laptop's own copied text |
+
+What is not allowed is dropped. When a right ends, the host releases what the phone holds and closes the channels that needed it.
+Apps that do not send `"can":1` get a `notice` in words instead, at most every 8 seconds.
+
 ## A phone that rests
 
 While SyncPad is closed the phone sleeps, and pings would keep it awake. So it sends `rest {v:true}`, the host answers with the
@@ -269,6 +286,35 @@ Never kept: text and pictures marked `ExcludeClipboardContentFromMonitorProcessi
 `CanIncludeInClipboardHistory` = 0, `clip` with `secret`, and anything that has a `syncpad://` link or is a pairing code.
 A linked laptop's picture is fetched with L_CLIP_GET after its offer (over the bulk stream only, up to 36 MB, 6 MB over
 the internet), and an entry sent to a laptop is an ordinary L_CLIP offer to that one.
+
+## Notifications and photos
+
+For the panel beside the laptop's Start menu. Only after `"notes":1` on both sides, on the control channel, all with `"t":"note"`.
+Nothing goes out before the laptop sent `want` with `on:true` (its panel is on) and the phone's person switched it on for that laptop.
+The laptop keeps all of it in memory only. Keys are 16 hex digits, a hash of what the phone calls the notification or photo.
+
+| Laptop to phone, op | fields |
+|---|---|
+| want | on |
+| ask | its person would like to see them; the phone asks its own person, who alone can allow it |
+| reply | k, s: goes to the notification's own reply field |
+| act | k, i: presses its button number i |
+| dismiss, clear | k; all that can be cleared |
+| icon, thumb | h; id: asks for that picture |
+| photos | asks for the list again |
+| photo | id: the phone sends the original as a file, `put` with `"photo": id`. The laptop opens only one it asked for |
+| ring | on |
+
+| Phone to laptop, op | fields |
+|---|---|
+| on | on, photos: what is allowed. Everything told before is void, all there is follows |
+| add | k, app, ti, tx, kind (`msg`, `call`, `other`), ago in seconds, ic (the icon's key), re:1 if it can be answered, ac up to 3 buttons, li up to 8 lines `[who, text]`, new:1 if it has just come, q:1 if it made no sound. The same k replaces |
+| gone | k |
+| icon, thumb | h or id, d: base64, at most 40 kB |
+| photos | l: up to 12 of `{id, ago}`, newest first |
+| ring | on |
+
+Never sent: what goes on in the background, music, downloads, a group's head, what its app marks as secret, and SyncPad's own.
 
 ## File channel
 

@@ -80,6 +80,7 @@ fun MorePage(shell: Shell, ways: Ways) = Page {
         Place("Phones", if (hub.phones.all.isEmpty()) "Send to another phone" else hub.phones.all.joinToString(", ") { it.name }, Icons.Rounded.SendToMobile) { open("p2p") },
         Place("Send with a code", if (hub.codes.live) "Going on now" else "Any size, to anyone", Icons.Rounded.QrCode2, hub.codes.live) { open("send") },
         Place("Clipboard history", "What you copied", Icons.Rounded.ContentPasteSearch) { open("clips") },
+        Place("On the laptop", if (hub.current in hub.mayNotes) "Notifications are shown there" else "Notifications and photos", Icons.Rounded.NotificationsActive) { open("notes") },
         Place("Internet speed", hub.netSpeed.down?.let { "Last: %.0f Mbit/s".format(it) } ?: "Download, upload, ping", Icons.Rounded.Speed) { open("speed") },
     )
     tiles.chunked(2).forEach { two ->
@@ -311,6 +312,7 @@ internal fun places(shell: Shell, tab: (Tab) -> Unit, sub: (String) -> Unit, set
     page("Phones", Icons.Rounded.SendToMobile, "pair another phone show my code scan nearby") { sub("p2p") }
     page("Send with a code", Icons.Rounded.QrCode2, "big large file link qr download get receive friend anyone") { sub("send") }
     page("Clipboard history", Icons.Rounded.ContentPasteSearch, "copied paste") { sub("clips") }
+    page("On the laptop", Icons.Rounded.NotificationsActive, "notifications messages reply calls photos start menu panel phone link") { sub("notes") }
     page("Internet speed", Icons.Rounded.Speed, "speed test download upload ping") { sub("speed") }
     page("Connection", Icons.Rounded.Cable, "wifi usb bluetooth pair laptop scan code hotspot internet") { sub("connect") }
     page("Settings", Icons.Rounded.Tune, "options preferences gestures update version") { sub("settings") }

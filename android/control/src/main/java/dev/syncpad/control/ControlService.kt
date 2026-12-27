@@ -41,14 +41,14 @@ class ControlService : AccessibilityService(), Strokes.Out {
             typist = Handler(worker!!.looper)
         }
         live = this
-        onLive?.invoke()
+        onLive?.invoke(); onShown?.invoke()
     }
 
     override fun onUnbind(intent: Intent?): Boolean { gone(); return super.onUnbind(intent) }
     override fun onDestroy() { gone(); super.onDestroy() }
 
     private fun gone() {
-        if (live === this) { live = null; onLive?.invoke() }
+        if (live === this) { live = null; onLive?.invoke(); onShown?.invoke() }
         main.removeCallbacks(tick)
         worker?.quitSafely(); worker = null
     }
@@ -121,5 +121,7 @@ class ControlService : AccessibilityService(), Strokes.Out {
         /** The running service while it is turned on. Main thread only. */
         var live: ControlService? = null; private set
         var onLive: (() -> Unit)? = null
+        /** For the add-on's own page, while it is open. */
+        var onShown: (() -> Unit)? = null
     }
 }

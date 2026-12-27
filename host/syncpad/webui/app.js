@@ -550,6 +550,29 @@ function permission(peer, code) {
   });
 }
 
+/* what a phone may do here (rights.py) */
+const CANS = [['control', 'Mouse and keyboard', 'Also starts apps and unlocks this laptop', 'control this laptop'], ['view', 'See the screen', 'This laptop\'s screen on the phone', 'see the screen'], ['files', 'Files', 'Look at, open and change the files here', 'open files'], ['clip', 'Clipboard', 'Copy on one, paste on the other', 'use the clipboard']];
+const LEVELS = [['yes', 'Always'], ['ask', 'Ask me'], ['no', 'Never']];
+const listed = (a, w) => a.length > 1 ? `${a.slice(0, -1).join(', ')} ${w} ${a[a.length - 1]}` : a[0] || '';
+const canText = d => { const c = d.can; if (!c || !c.control) return ''; const of = v => CANS.filter(x => c[x[0]] === v).map(x => x[3]);
+  if (of('yes').length === CANS.length) return 'May do everything';
+  return [['yes', 'May '], ['ask', 'Asks first to '], ['no', 'May not ']].map(([v, w]) => { const l = of(v); return l.length ? w + listed(l, v === 'no' ? 'or' : 'and') : ''; }).filter(Boolean).join('. '); };
+const Cans = {
+  id: null,
+  open(id) {
+    const d = S.devices.find(x => x.id === id); if (!d || !d.can) return; this.id = id;
+    const rows = CANS.map(([k, label, help]) => `<div class="ctl"><div><b id="can-${k}">${esc(label)}</b><small data-help="${k}">${esc(help)}</small></div><div class="seg small ${k === 'clip' ? 'two' : ''}" role="radiogroup" aria-labelledby="can-${k}" data-key="${k}"><span class="thumb"></span>${LEVELS.filter(l => k !== 'clip' || l[0] !== 'ask').map(([v, w]) => `<button role="radio" data-v="${v}">${w}</button>`).join('')}</div></div>`).join('');
+    const box = Sheet.open(`${closeX}<div class="step cansheet"><h2>What ${esc(d.name)} may do</h2><p class="sub">Always works by itself. With Ask me, a question comes up on this laptop.</p><div class="perms">${rows}</div>
+      <p class="note">These count for everything SyncPad does, over any connection. A phone used as a Bluetooth keyboard or mouse is paired with Windows itself: remove it in Windows Settings, Bluetooth.</p></div>`, () => { this.id = null; });
+    this.paint = {}; $$('.seg', box).forEach(el => { const k = el.dataset.key; this.paint[k] = seg(el, d.can[k], async v => { if (!await api('device_can', id, k, v)) { toast('That could not be changed. Open it again.', 'warn'); } }); });
+    this.look();
+  },
+  look() {
+    if (!this.id) return; const d = S.devices.find(x => x.id === this.id); if (!d) { Sheet.close(); return; }
+    for (const [k, , help] of CANS) { this.paint[k](d.can[k]); const h = $(`[data-help="${k}"]`); if (h) h.textContent = (d.can.now || []).includes(k) ? 'Allowed for now, until it has been away for five minutes' : help; }
+  },
+};
+
 /* a paired laptop's details */
 const STATUS = { searching: 'Looking for it', connected: 'Connected', control: 'In use from here', locked: 'Locked', offline: 'Disconnected' };
 const up = p => ['connected', 'control', 'locked'].includes(p.status);
@@ -769,7 +792,7 @@ const R = {
   qr() { const img = $('#qr'); if (img && S.qr && img.src !== S.qr) { img.classList.remove('on'); img.onload = () => img.classList.add('on'); img.src = S.qr; } },
   devices() {
     const box = $('#devlist'); if (!box) return; Desk.render();
-    put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}</small></div><button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
+    put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}${canText(d) ? `<span class="cans">${esc(canText(d))}</span>` : ''}</small></div>${d.can && d.can.control ? `<button class="btn sm" data-can="${esc(d.id)}">Permissions</button>` : ''}<button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
       : '<div class="empty">No phone paired yet. Scan the code with SyncPad on the phone.</div>');
   },
   transfers() { Desk.transfers(); MirrorPage.files(S.transfers); },
@@ -790,6 +813,7 @@ const R = {
   },
   settings() {
     const s = S.settings; $$('[data-set]').forEach(i => { i.checked = i.dataset.set === 'ui' ? s.ui !== 'classic' : !!s[i.dataset.set]; });
+    $('#plrow').hidden = !(s.startpanel && s.phonelink);
   },
   link() {
     const L = S.link, P = L.peers, box = $('#peerlist'); if (!box) return;
@@ -857,7 +881,7 @@ function wire() {
   // phones
   $('#usbbtn').addEventListener('click', () => api('pair_usb'));
   $('#copybtn').addEventListener('click', () => api('copy_link'));
-  $('#devlist').addEventListener('click', e => { const b = e.target.closest('[data-forget]'); if (!b) return;
+  $('#devlist').addEventListener('click', e => { const c = e.target.closest('[data-can]'); if (c) { Cans.open(c.dataset.can); return; } const b = e.target.closest('[data-forget]'); if (!b) return;
     if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Sure?'; setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Forget'; }, 3000); return; }
     api('forget_device', b.dataset.forget); });
   // laptops
@@ -898,7 +922,7 @@ function wire() {
     const key = i.dataset.set, val = key === 'ui' ? (i.checked ? 'web' : 'classic') : i.checked;
     const s = await api('set_setting', key, val); if (s) { S.settings = s; R.settings(); } }));
   $('#ver-btn').addEventListener('click', () => api('version_click', S.update.state || ''));
-  $('#speed-btn').addEventListener('click', () => api('speed_test'));
+  $('#speed-btn').addEventListener('click', () => api('speed_test')); $('#plbtn').addEventListener('click', () => api('start_settings'));
 
   // window controls
   $('#wmin').addEventListener('click', () => api('minimize'));
@@ -926,7 +950,7 @@ window.SP = {
       try {
         switch (k) {
           case 'status': S.status = d; R.status(); break;
-          case 'devices': S.devices = d; R.devices(); break;
+          case 'devices': S.devices = d; R.devices(); Cans.look(); break;
           case 'transfers': S.transfers = d; R.transfers(); break;
           case 'update': S.update = d; R.update(); break;
           case 'speed': S.speed = d; R.speed(); break;
