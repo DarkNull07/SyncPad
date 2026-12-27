@@ -900,7 +900,7 @@ class App:
         for i, (did, d) in enumerate(list(self.config.devices.items())[:self.devices_rows]):
             f = tk.Label(self.devices, image=self.shape(w, 46, 14, S1), bg=BG, bd=0)
             f.place(x=0, y=self.s(i * 52))
-            self.text(f, d["name"][:34], semi=True, bg=S1).place(x=self.s(16), y=self.s(12))
+            self.text(f, d["name"][:34], semi=True, bg=S1).place(x=self.s(16), y=self.s(12), width=self.s(w - (76 if d.get("kind") == "host" else 170)))
             b = self.text(f, "Forget", size=9, color=DIM, bg=S1, cursor="hand2")
             b.place(x=self.s(w - 60), y=self.s(14))
             b.bind("<Button-1>", lambda e, x=did: self.forget(x))

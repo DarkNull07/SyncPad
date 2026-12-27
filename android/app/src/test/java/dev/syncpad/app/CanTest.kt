@@ -57,6 +57,19 @@ class CanTest {
         await("taken away") { !hub.can.may("control") && !hub.can.asks("control") && hub.maySee }
     }
 
+    @Test fun whatIsNotAllowedIsNotClaimed() {
+        pc.can = JSONObject("""{"control":"no","view":"yes","files":"yes","clip":"no"}"""); hub.pair(pc.laptop); hub.foreground()
+        await("connected") { hub.online && !hub.can.may("clip") }
+        while (pc.told.poll() != null) Unit
+        app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("x", "copied"))
+        hub.notice = null
+        assertFalse(hub.sendClip()); assertTrue(hub.notice!!.contains("clipboard"))
+        hub.fetchClip(); hub.system("lock"); hub.record(true)
+        assertFalse(hub.recording); assertTrue(hub.notice!!.contains("control it"))
+        Thread.sleep(300)
+        assertTrue(pc.told.none { it.optString("t") in setOf("clip", "clipget", "sys", "record") })
+    }
+
     @Test fun olderLaptopsAllowEverything() { open(null); assertTrue(hub.can.may("control") && hub.maySee) }
 
     @Test fun aLaptopThatRefusesIsNotKnockedAt() {

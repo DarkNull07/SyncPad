@@ -168,10 +168,13 @@ fun Root(shell: Shell, start: Tab = Tab.PAD, startSub: String? = null) = Theme(s
             val needs = when {
                 sub == "browse" -> "files"
                 sub == "clips" -> "clip"
-                sub == "remote" || sub == null && tab in setOf(Tab.PAD, Tab.AIR, Tab.DECK) || sub == null && tab == Tab.SCREEN && hub.can.may("view") -> "control"
+                sub == "remote" || sub == "gamepad" || sub == null && tab in setOf(Tab.PAD, Tab.AIR, Tab.DECK) || sub == null && tab == Tab.SCREEN && hub.can.may("view") -> "control"
                 else -> null
             }
             if (!bare && paired && needs != null && hub.online && !(needs == "control" && hub.usingBt) && !hub.can.may(needs)) CanBar(hub, needs)
+            // The full screen has no room for the bar, but touches that do nothing need a word.
+            val mute = bare && hub.online && !hub.usingBt && hub.can.may("view") && !hub.can.may("control")
+            LaunchedEffect(mute) { if (mute) hub.notice = canWords(hub, "control") }
             // Keyed on what is shown. Fades are short: switching must feel instant.
             AnimatedContent(sub ?: if (!paired && tab != Tab.MORE) "welcome" else tab.name, Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = { (fadeIn(tween(150)) + slideInVertically(tween(320, easing = Ease)) { it / 60 }) togetherWith fadeOut(tween(70)) }, label = "page") { page ->

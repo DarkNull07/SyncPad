@@ -90,8 +90,14 @@ class Rights:
         if session.can or now - self.told.get(session.device_id, -NOTICE) < NOTICE:
             return                              # its app shows the levels it was told
         self.told[session.device_id] = now
-        session.send(t="notice", s="Answer the question on the laptop first" if self.level(session.device_id, key) == "ask"
-                     else "This phone is not allowed to do that. Change it on the laptop: SyncPad, Phones")
+        session.send(t="notice", s=self._why(session.device_id, key))
+
+    def _why(self, device, key) -> str:
+        if any(d == device and key in ks for d, ks in list(self.open)):
+            return "Answer the question on the laptop first"
+        if self.level(device, key) == "ask":
+            return "Unlock the laptop first, then ask again" if self.locked() else "This phone may not do that yet. Open SyncPad on the laptop, then Phones"
+        return "This phone is not allowed to do that. Change it on the laptop: SyncPad, Phones"
 
     def ask(self, device, keys, again=False) -> bool:
         """Puts the question here, unless it is open already or was answered with no a while ago."""
@@ -209,8 +215,9 @@ class Rights:
 
     def told_by(self, session, m):
         """{"t": "can", "ask": right}: the person at the phone would like to be allowed."""
-        if m.get("ask") in KEYS:
-            self.ask(session.device_id, (m["ask"],), again=True)
+        k = m.get("ask")
+        if k in KEYS and not self.ask(session.device_id, (k,), again=True) and not self.allows(session.device_id, k):
+            session.send(t="notice", s=self._why(session.device_id, k))
 
     # ---- channels
     def enter(self, device, key, ch) -> str:

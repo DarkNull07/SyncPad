@@ -651,7 +651,7 @@ class Hub(private val ctx: Context) : Sink {
     fun absolute(x: Float, y: Float, monitor: Int) = link.json(JSONObject().put("t", "abs").put("m", monitor)
         .put("x", (x * 65535).toInt().coerceIn(0, 65535)).put("y", (y * 65535).toInt().coerceIn(0, 65535)))
 
-    fun system(a: String) = link.json(JSONObject().put("t", "sys").put("a", a))
+    fun system(a: String) { if (allowed("control")) link.json(JSONObject().put("t", "sys").put("a", a)) }
 
     /** Types the PIN on the lock screen: through Bluetooth as a keyboard, or through the laptop app. */
     fun unlock(secret: String) {
@@ -687,6 +687,7 @@ class Hub(private val ctx: Context) : Sink {
     private var cancelledRecording = false
 
     fun record(on: Boolean) {
+        if (on && !allowed("control")) return
         cancelledRecording = !on
         recording = on
         link.json(JSONObject().put("t", if (on) "record" else "recordstop"))
@@ -722,7 +723,15 @@ class Hub(private val ctx: Context) : Sink {
         if (sendClip(auto = true)) lastClipStamp = d.timestamp
     }
 
+    /** False, and says why, when the laptop does not let this phone do that. */
+    private fun allowed(key: String): Boolean {
+        if (!online || can.may(key)) return true
+        if (can.asks(key)) askFor(key) else notice = dev.syncpad.app.ui.canWords(this, key)
+        return false
+    }
+
     fun sendClip(auto: Boolean = false): Boolean {
+        if (online && !can.may("clip")) { if (!auto) allowed("clip"); return false }
         val s = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() }.getOrNull().orEmpty()
         if (s.isEmpty()) { if (!auto) notice = "Nothing to send: the clipboard is empty"; return false }
         if (auto && s == lastClip) return true
@@ -747,7 +756,7 @@ class Hub(private val ctx: Context) : Sink {
         runCatching { clipboard.setPrimaryClip(c) }
     }
 
-    fun fetchClip() = link.json(JSONObject().put("t", "clipget"))
+    fun fetchClip() { if (allowed("clip")) link.json(JSONObject().put("t", "clipget")) }
 
     // ---- files
     fun upload(uris: List<Uri>) = send(uris, { JSONObject().put("t", "put") })

@@ -602,7 +602,7 @@ class WebApp:
         if getattr(server, "rights", None):
             from . import asking
             asking.wire(server.rights)
-            server.rights.on_change = lambda: self.dirty.add("devices")
+            server.rights.on_change = lambda: self.q.put("refresh")         # a mark set from another thread can get lost
         from . import mirror, phonehelper
         self.mirror = server.mirror = mirror.Mirror(server, self.emit, self.say)     # the phone's screen in the window
         if getattr(server, "phones", None):

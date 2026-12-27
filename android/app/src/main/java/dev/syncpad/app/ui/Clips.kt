@@ -45,6 +45,9 @@ fun ClipsPage(shell: Shell) {
     val hub = shell.hub
     val clips = hub.clips
     DisposableEffect(Unit) { clips.open(); onDispose { clips.close() } }
+    val may = hub.can.may("clip")
+    LaunchedEffect(may) { if (may) clips.refresh() }
+    if (hub.online && !may) return                     // the bar above says why
     val stage = clips.stage
     var words by remember { mutableStateOf("") }
     LaunchedEffect(words) { delay(250); clips.find(words) }

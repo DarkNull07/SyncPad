@@ -415,7 +415,7 @@ fun ScreenPage(shell: Shell, full: Boolean = false, keep: ScreenKeeper = remembe
                 Text("Tap to click. Two-finger tap to right click.\nHold, then drag. Pinch to zoom.", color = HeroDim, fontSize = 14.sp, lineHeight = 21.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 46.dp, start = 24.dp, end = 24.dp))
             }
-            if (hub.online && !hub.can.may("view")) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (hub.online && !hub.can.may("view")) Column(Modifier.fillMaxSize().background(Hero).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
                 Text(canWords(hub, "view"), color = HeroDim, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
                 if (hub.can.asks("view")) Action("Ask", primary = true) { hub.askFor("view") }
             }

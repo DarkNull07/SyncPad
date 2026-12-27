@@ -562,7 +562,7 @@ const Cans = {
   open(id) {
     const d = S.devices.find(x => x.id === id); if (!d || !d.can) return; this.id = id;
     const rows = CANS.map(([k, label, help]) => `<div class="ctl"><div><b id="can-${k}">${esc(label)}</b><small data-help="${k}">${esc(help)}</small></div><div class="seg small ${k === 'clip' ? 'two' : ''}" role="radiogroup" aria-labelledby="can-${k}" data-key="${k}"><span class="thumb"></span>${LEVELS.filter(l => k !== 'clip' || l[0] !== 'ask').map(([v, w]) => `<button role="radio" data-v="${v}">${w}</button>`).join('')}</div></div>`).join('');
-    const box = Sheet.open(`${closeX}<div class="step cansheet"><h2>What ${esc(d.name)} may do</h2><p class="sub">Always works by itself. With Ask me, a question comes up on this laptop.</p><div class="perms">${rows}</div>
+    const box = Sheet.open(`${closeX}<div class="step cansheet"><h2 tabindex="-1" autofocus>What ${esc(d.name)} may do</h2><p class="sub">Always works by itself. With Ask me, a question comes up on this laptop.</p><div class="perms">${rows}</div>
       <p class="note">These count for everything SyncPad does, over any connection. A phone used as a Bluetooth keyboard or mouse is paired with Windows itself: remove it in Windows Settings, Bluetooth.</p></div>`, () => { this.id = null; });
     this.paint = {}; $$('.seg', box).forEach(el => { const k = el.dataset.key; this.paint[k] = seg(el, d.can[k], async v => { if (!await api('device_can', id, k, v)) { toast('That could not be changed. Open it again.', 'warn'); } }); });
     this.look();
@@ -792,7 +792,7 @@ const R = {
   qr() { const img = $('#qr'); if (img && S.qr && img.src !== S.qr) { img.classList.remove('on'); img.onload = () => img.classList.add('on'); img.src = S.qr; } },
   devices() {
     const box = $('#devlist'); if (!box) return; Desk.render();
-    put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}${canText(d) ? `<span class="cans">${esc(canText(d))}</span>` : ''}</small></div>${d.can && d.can.control ? `<button class="btn sm" data-can="${esc(d.id)}">Permissions</button>` : ''}<button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
+    put(box, S.devices.length ? S.devices.map((d, i) => `<div class="li enter" style="--i:${i}"><span class="dot ${d.live ? '' : 'off'}"></span><div><b>${esc(d.name)}</b><small>${d.live ? 'Connected' : esc(d.last || 'Paired')}${d.old ? ' · probably an old pairing of the same phone' : ''}${canText(d) ? `<span class="cans">${esc(canText(d))}</span>` : ''}</small></div>${d.can && d.can.control ? `<button class="btn sm" data-can="${esc(d.id)}" aria-label="Permissions for ${esc(d.name)}">Permissions</button>` : ''}<button class="btn sm danger" data-forget="${esc(d.id)}">Forget</button></div>`).join('')
       : '<div class="empty">No phone paired yet. Scan the code with SyncPad on the phone.</div>');
   },
   transfers() { Desk.transfers(); MirrorPage.files(S.transfers); },

@@ -160,6 +160,29 @@ def test_nobody_is_asked_behind_the_lock_screen(strict):
     assert len(strict.asked) == 1
 
 
+def test_what_the_phone_is_told_is_true(strict):
+    """It says "answer on the laptop" only while there is something to answer."""
+    p = phone(strict, can=1)
+
+    def ask():
+        p.send(t="can", ask="view")
+        p.send(t="ping", ts=1)
+        said = []
+        while (m := p.recv())["t"] != "pong":
+            if m["t"] == "notice":
+                said.append(m["s"])
+        return said
+    assert "Answer the question" in ask()[0]                  # the one from pairing is still open
+    d, keys = strict.asked.pop()
+    strict.rights.answer(d, keys, "no")
+    assert "may not do that yet" in ask()[0] and not strict.asked
+    strict.rights.asked.clear()
+    strict.rights.locked = lambda: True
+    assert "Unlock the laptop" in ask()[0] and not strict.asked
+    strict.rights.locked = lambda: False
+    assert ask() == [] and strict.asked == [(d, ("view",))]
+
+
 def test_resting_hands_ask_nobody(strict):
     p = phone(strict)
     strict.asked.clear()

@@ -120,6 +120,9 @@ fun FilesPage(hub: Hub) {
         }
     }
 
+    val may = hub.can.may("files")
+    LaunchedEffect(may) { if (may && error != null) tick++ }          // allowed just now: look again
+
     fun go(p: String) { picked.clear(); searching = false; query = ""; if (p != folder?.path) folder = null; path = p }
     fun up() = go(folder?.parent ?: path.trimEnd('\\').substringBeforeLast('\\', "").let { if (it.length == 2) "$it\\" else it })
 

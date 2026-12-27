@@ -320,7 +320,7 @@ kbd{font:600 12px "Segoe UI";padding:2px 8px;border-radius:6px;background:var(--
 .vd{font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:99px;white-space:nowrap;background:var(--surf2);color:var(--dim);border:1px solid var(--line)}.vd.best{background:var(--acc);color:var(--accink);border-color:transparent}.vd.yes{color:var(--ink);border-color:var(--dotok)}.vd.yes::before{content:"✓ "}.vd.no::before{content:"✕ "}.vd.never{background:var(--bad);color:#fff;border-color:transparent}[data-theme=dark] .vd.never{color:#12150A}
 .now{display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 14px;border-radius:14px;background:var(--surf2);border:1px solid var(--line);font-size:13px}.now span{flex:1}.now .dot{align-self:center}
 .sheetbox .seg{margin-top:16px;grid-template-columns:1fr 1fr}.sheetbox .seg .thumb{width:calc((100% - 6px)/2)}
-.sheetbox .cansheet .seg{margin-top:0;grid-template-columns:repeat(3,1fr);min-width:216px}.sheetbox .cansheet .seg .thumb{width:calc((100% - 6px)/3)}.sheetbox .cansheet .seg.two{grid-template-columns:1fr 1fr;min-width:146px}.sheetbox .cansheet .seg.two .thumb{width:calc((100% - 6px)/2)}.cansheet .seg button{white-space:nowrap}
+.sheetbox .cansheet .seg{margin-top:0;grid-template-columns:repeat(3,1fr);min-width:216px}.sheetbox .cansheet .seg .thumb{width:calc((100% - 6px)/3)}.sheetbox .cansheet .seg.two{grid-template-columns:1fr 1fr;min-width:146px}.sheetbox .cansheet .seg.two .thumb{width:calc((100% - 6px)/2)}.cansheet .seg button{white-space:nowrap}.cansheet h2:focus{outline:0}
 .li small .cans{display:block;margin-top:2px;white-space:normal}
 
 /* theme: fallback cross-fade (no View Transitions) */
