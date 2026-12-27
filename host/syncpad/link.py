@@ -239,6 +239,7 @@ class LinkTarget:
     def __init__(self, config, inj=None, desktop=desktop_flags, audit=None, on_status=lambda st: None,
                  on_message=lambda device_id, data, reply: None, monitors=local_monitors, elevated=foreground_elevated,
                  on_hello=lambda device_id, hello: None):
+        self.driving = lambda device_id: False  # Link: this laptop controls that one
         self.is_cable = lambda peer_ip, local_ip: False      # Link: that address is at the end of a direct cable
         self.on_edge_out = lambda s: None       # called just before L_EDGE goes out (drag back)
         self.dragging_files = lambda: False     # True while an Explorer drag is on this laptop's edge
@@ -455,6 +456,10 @@ class LinkTarget:
                     self._busy.set()
                 s.send(L_STATE_S.pack(L_STATE, epoch, flags))
                 return
+            if self.driving(s.device_id):              # both went over at the same moment: neither drives the one that drives it
+                s.epoch = epoch
+                s.send(L_LEAVE_S.pack(L_LEAVE, epoch, wire.LEAVE_USER))
+                return
             old = self.active
             if old is not None and old is not s:       # last one wins
                 self._end(old, "taken")
@@ -519,6 +524,7 @@ class LinkTarget:
         with self._lock:
             if self.active is not s or epoch != s.epoch:
                 return
+            s.stalled = False                # also when nothing moved: the next silence lets go again
             q = bq >> 8
             if s.q is not None and diff24(q, s.q) <= 0:
                 return                       # older than a total already applied (UDP behind TCP)
@@ -527,8 +533,6 @@ class LinkTarget:
             if d is None:
                 return
             px, py, dw, dh = d
-            if s.stalled:
-                s.stalled = False
             if px or py:
                 self.inj.move_rel(px, py)
                 s.late = (px, py) if s.held and not bq & 0xFF else None
@@ -1177,7 +1181,7 @@ class LinkController:
                 if data:
                     try:
                         self._message(data)
-                    except (ValueError, TypeError, KeyError, struct.error, RecursionError):
+                    except Exception:                    # whatever it says: without this thread nothing from there is heard any more
                         continue
         except (OSError, WireError):
             pass
@@ -1278,7 +1282,7 @@ class LinkController:
                             self._bulk_at = time.monotonic()
                         try:
                             self.on_message(self.device_id, data, self.send_bulk)
-                        except (ValueError, TypeError, KeyError, struct.error, RecursionError):
+                        except Exception:
                             continue
             except (OSError, WireError):
                 pass
@@ -1641,6 +1645,7 @@ class Link:
         self.pairing = Pairing(config, on_request=lambda r: self.on_pair_request(r),
                                on_paired=self._paired, port=port)
         self.target.is_cable = self.net.is_cable
+        self.target.driving = lambda d: (c := self.controllers.get(d)) is not None and c.entered
         self.target.on_edge_out = lambda s: self._drag_out(s.device_id)
         self.target.dragging_files = lambda: self.drag is not None and self.drag.on_edge()
         self.clip = None
@@ -1951,15 +1956,20 @@ class Link:
     def set_permissions(self, peer, **perms):
         """control, clipboard (bool), files ('ask', True, False), internet (bool). Set on B."""
         d = bytes.fromhex(peer) if isinstance(peer, str) else peer
-        ok = self.config.set_host_perms(d, **perms)
-        if ok and perms.get("control") is False:
-            ctl = self.target.controlled_by()
-            if ctl and ctl[0] == d:
-                with self.target._lock:
+        try:
+            ok = self.config.set_host_perms(d, **perms)
+        finally:                                    # also when it could not be saved
+            if perms.get("control") is False:
+                with self.target._lock:             # an L_ENTER being answered right now is waited for
                     a = self.target.active
                     if a and a.device_id == d:
                         self.target._end(a, "permission")
                         a.send(L_LEAVE_S.pack(L_LEAVE, a.epoch, wire.LEAVE_USER))     # or its mouse stays caught there
+            if perms.get("internet") is False:
+                c = self.controllers.get(d)
+                for ch in [c.ch] * (c is not None and c.via == "internet") + [s.ch for s in list(self.target.sessions.values()) if s.device_id == d and s.addr and s.addr[0] == BRIDGE]:
+                    if ch is not None:
+                        ch.close()
         return ok
 
     def set_enabled(self, on: bool):
@@ -1973,6 +1983,8 @@ class Link:
         with self._lock:
             c = self.controllers.pop(d, None)
         if c:
+            if self.current is c:
+                self.release()
             c.stop()
         self.config.forget(d)
         self.target.drop(d)
@@ -2070,6 +2082,8 @@ class Link:
         if self.current and (device_id is None or self.current.device_id == device_id):
             self.current = None
             self._capture(False)
+            if side is None and self.drag is not None:
+                self.drag.stayed()
             self._changed()
             if side is not None and self.on_returned is not None:
                 try:

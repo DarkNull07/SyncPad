@@ -292,7 +292,7 @@ class LinkClip:
         oid = str(m.get("id", ""))[:6]
         if m.get("end"):                    # a file or blob finished
             if "fmt" in m:
-                self._blob_end(peer, oid, str(m["fmt"]), bool(m.get("ok", True)))
+                self._blob_end(peer, oid, str(m["fmt"]), bool(m.get("ok", True)), m.get("hash"))
             else:
                 self._file_end(peer, oid, int(m.get("i", 0)))
             return
@@ -379,10 +379,10 @@ class LinkClip:
                 with self._lock:
                     self._blobs.pop((peer, oid, fmt), None)
 
-    def _blob_end(self, peer, oid, fmt, ok):
+    def _blob_end(self, peer, oid, fmt, ok, digest=None):
         b = self._blobs.get((peer, oid, fmt))
-        if b is not None:
-            b.ok = ok
+        if b is not None:       # a part lost with a broken stream, or of an earlier paste that gave up: nothing rather than damaged
+            b.ok = ok and (digest is None or hashlib.sha256(b.buf.getvalue()).hexdigest() == digest)
             b.ev.set()
 
     # ---- files in
@@ -436,6 +436,9 @@ class LinkClip:
                     now = time.monotonic()
                     if cancelled():
                         stopped = True
+                        break
+                    if self.link.config.host_perms(peer).get("files") is False:      # turned off meanwhile
+                        self._send(peer, bytes([L_CLIP_GET]) + json.dumps({"id": oid, "fmt": "files", "stop": True}).encode())
                         break
                     if timeout and now - began > timeout:
                         break
@@ -622,7 +625,7 @@ class LinkClip:
             step = self._chunk(peer)
             for at in range(0, len(raw), step):
                 reply(DATA_HEAD.pack(M_DATA, oid.encode(), BLOB[fmt]) + raw[at:at + step])
-        reply(bytes([L_CLIP]) + json.dumps({"id": oid, "fmt": fmt, "end": True, "ok": ok}).encode())
+        reply(bytes([L_CLIP]) + json.dumps({"id": oid, "fmt": fmt, "end": True, "ok": ok, **({"hash": hashlib.sha256(raw).hexdigest()} if ok else {})}).encode())
 
     def _send_run(self, peer, oid, run, snap, want):
         """The missing parts of the files, all on one stream: what arrives is then always a beginning without

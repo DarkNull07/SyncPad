@@ -290,3 +290,85 @@ def test_a_scanner_holding_a_file_costs_only_a_moment(tmp_path):
     c.save()
     d = Config(tmp_path / "cfg")
     assert d.settings["theme"] == "dark" and len(d.devices) == 1
+
+
+# ---------------------------------------------------------------- found by trying to break it before 0.16.0
+def test_every_silence_lets_go_not_only_the_first(two):  # noqa: F811
+    a, b, ia, ib = two
+    c = ready(a, b)
+    ib.cursor = lambda: (960, 540)
+    c.enter(wire.EDGE_LEFT, 0.5)
+    assert wait(lambda: b.link.target.active is not None)
+    send = c._sendto
+    for sc in (0x1E, 0x1F, 0x20):                           # somebody who only types: the pointer never moves
+        c._sendto = send
+        time.sleep(0.15)
+        c.key(sc, True)
+        assert wait(lambda: sc in ib.keys)
+        c._sendto = lambda pkt, addr: None
+        assert wait(lambda: not ib.keys, 1.0), sc
+
+
+def test_control_ends_also_when_that_cannot_be_saved(two, monkeypatch):  # noqa: F811
+    a, b, ia, ib = two
+    c = ready(a, b)
+    c.enter(wire.EDGE_LEFT, 0.5)
+    assert wait(lambda: b.link.target.active is not None)
+    c.key(0x1E, True)
+    assert wait(lambda: ib.keys)
+
+    def full():
+        raise OSError("full")
+    monkeypatch.setattr(b.config, "save", full)
+    with pytest.raises(OSError):
+        b.link.set_permissions(a.config.host_id, control=False)
+    assert quiet(ib) and b.link.target.active is None and wait(lambda: not c.entered, 2)
+
+
+def test_an_odd_number_does_not_end_the_link(two):  # noqa: F811
+    a, b, ia, ib = two
+    c = ready(a, b)
+    s = next(iter(b.link.target.sessions.values()))
+    from syncpad.link import L_LAYOUT
+    for _ in range(3):
+        s.send(bytes([L_LAYOUT]) + b'{"edges":[[1e999,1e999,1,2]],"monitors":1e999,"power":[1e999]}')
+        s.send(bytes([L_LAYOUT]) + b'{"v":' + b"9" * 6000 + b"}")
+    back = []
+    c.on_return = lambda d, side, pos, mon=None: back.append(side)
+    c.enter(wire.EDGE_LEFT, 0.5)
+    assert wait(lambda: b.link.target.active is not None)
+    b.link.target.panic()
+    assert wait(lambda: not c.entered, 2)                    # it still hears what comes from there
+
+
+def test_both_going_over_at_once_leaves_nobody_driving_both_ways(two):  # noqa: F811
+    a, b, ia, ib = two
+    c = ready(a, b)
+    a.config.set_host_perms(b.config.host_id, control=True)
+    b.link.connect(a.config.host_id)
+    assert wait(lambda: b.link.controllers.get(a.config.host_id) is not None and b.link.controllers[a.config.host_id].connected, 6)
+    d = b.link.controllers[a.config.host_id]
+    for _ in range(8):
+        d.leave()
+        c.leave()
+        assert wait(lambda: a.link.target.active is None and b.link.target.active is None)
+        ts = [threading.Thread(target=x.enter, args=(wire.EDGE_LEFT, 0.5)) for x in (c, d)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        assert wait(lambda: not (c.entered and d.entered), 2)
+        time.sleep(0.05)
+        assert not (a.link.target.active and b.link.target.active)
+
+
+def test_a_long_text_arrives_whole_or_not_at_all():
+    from types import SimpleNamespace
+
+    from syncpad.linkclip import LinkClip
+    import io
+    text, end = b"x" * 5000, {}
+    c = LinkClip.__new__(LinkClip)
+    for got, digest, want in ((text, hashlib.sha256(text).hexdigest(), True), (text[:4000], hashlib.sha256(text).hexdigest(), False), (text[:4000], None, True)):
+        b = SimpleNamespace(buf=io.BytesIO(got), ok=None, ev=threading.Event())
+        c._blobs = {("p", "id", "text"): b}
+        c._blob_end("p", "id", "text", True, digest)
+        assert b.ok is want and b.ev.is_set(), end

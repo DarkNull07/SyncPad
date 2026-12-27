@@ -229,6 +229,32 @@ def keep_local(version):
     print(f"  this laptop: {LOCAL.name}/SyncPad v{version}.exe")
 
 
+def laptop_tests():
+    """All of them, in three parts side by side: they are independent, and it takes less than half the time."""
+    every = sorted(p.name for p in (HOST / "tests").glob("test_*.py"))
+    slow = {"test_remotewin.py", "test_remotewin_window.py", "test_relay.py", "test_remote.py", "test_video.py", "test_mirror.py", "test_mirror_sound.py", "test_sendcode.py", "test_phonehelper.py"}
+    link = {f for f in every if f.startswith("test_link")} | {"test_hard.py", "test_rights.py", "test_hub.py"}
+    parts = [[f for f in every if f in link], [f for f in every if f in slow], [f for f in every if f not in link | slow]]
+    if sorted(sum(parts, [])) != every or not all(parts):
+        die("the parts do not hold every test exactly once")
+    env, py = {**os.environ, "PYTHONIOENCODING": "utf-8"}, HOST / ".venv/Scripts/python.exe"
+    logs = [open(OUT.parent / f"tests{i}.txt", "w+", encoding="utf-8", errors="replace") for i in range(3)]
+    jobs = [subprocess.Popen([str(py), "-m", "pytest", "-q", "-p", "no:cacheprovider", *[f"tests/{f}" for f in p]], cwd=HOST, stdout=f, stderr=subprocess.STDOUT, env=env) for p, f in zip(parts, logs)]
+    bad, total = False, 0
+    for j, f in zip(jobs, logs):
+        bad |= j.wait() != 0
+        f.seek(0)
+        lines = f.read().strip().splitlines()
+        f.close()
+        m = re.search(r"(\d+) passed", lines[-1]) if lines else None
+        total += int(m.group(1)) if m else 0
+        if j.returncode:
+            print("\n".join(lines[-80:]))
+    if bad:
+        die("laptop tests failed")
+    print(f"  laptop: {total} passed")
+
+
 def bump(version, notes):
     """Checks, tests the laptop app, then sets the version everywhere. Returns the date."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
@@ -242,7 +268,7 @@ def bump(version, notes):
     check_tree()
     print("tests")
     py = HOST / ".venv/Scripts/python.exe"
-    print("  laptop:", run(py, "-m", "pytest", "-q", cwd=HOST).strip().splitlines()[-1])
+    laptop_tests()
     today = datetime.date.today()
     date = f"{today.day} {today:%B %Y}"
     sub(HOST / "syncpad/__init__.py", r'"[\d.]+"', f'"{version}"')
@@ -311,7 +337,7 @@ def ci_build(version):
     if not m:
         die("the changelog has no entry for this version")
     check_tree()
-    print("  laptop:", run(HOST / ".venv/Scripts/python.exe", "-m", "pytest", "-q", cwd=HOST).strip().splitlines()[-1])
+    laptop_tests()
     make(version, m.group(1).strip())
     notes = re.search(rf"^## {re.escape(version)}, .*?\n\n(.*?)(?=^## |\Z)", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.S | re.M).group(1).strip()
     (OUT / "notes.md").write_text(notes + "\n\n" + SMARTSCREEN, "utf-8", newline="\n")

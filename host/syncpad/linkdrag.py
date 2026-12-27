@@ -181,6 +181,13 @@ class DragManager:
         if out:
             self._send(out[0], {"id": out[1], "cancel": True})
 
+    def stayed(self):
+        """Control did not go over after all, or came back without the edge: the card over there goes away."""
+        with self._lock:
+            out, self.out = self.out, None
+        if out:
+            self._send(out[0], {"id": out[1], "cancel": True})
+
     def _strip_drop(self):
         """Our edge strip got the drop. On the controller that is the person letting go over there."""
         with self._lock:

@@ -586,8 +586,8 @@ const Peer = {
       <div class="perms"><p class="note">What ${n} may do</p>${switchHtml('control', 'Can control this laptop', 'It sees this screen, and its mouse and keyboard work here', !!perms.control)}${switchHtml('clipboard', 'Share the clipboard', '', perms.clipboard !== false)}${switchHtml('files', 'Ask before receiving files', '', perms.files !== 'yes')}${switchHtml('internet', 'Connect over the internet', 'For when it is in another place. Turn this on there too', !!perms.internet)}${HubPage.leaseHtml(p)}</div>
       <div class="acts"><button class="btn danger" data-forget>Forget</button><button class="btn" data-look ${up(p) ? '' : 'disabled'} title="Its screen in a window, without controlling it">Only watch it</button><button class="btn" data-act>${actLabel(p)}</button></div></div>`);
     HubPage.leaseWire(box, p);
-    box.querySelector('.perms').addEventListener('change', () => { const v = k => box.querySelector(`[data-perm="${k}"]`).checked;
-      api('link_set_perms', p.id, { control: v('control'), clipboard: v('clipboard'), files: v('files') ? 'ask' : 'yes', internet: v('internet') }); });
+    // Only the one that changed: another may have ended meanwhile, such as an hour of control.
+    box.querySelector('.perms').addEventListener('change', e => { const k = e.target.dataset.perm, on = e.target.checked; if (k) api('link_set_perms', p.id, { [k]: k === 'files' ? (on ? 'ask' : 'yes') : on }); });
     const f = box.querySelector('[data-forget]');
     f.addEventListener('click', () => { if (!f.classList.contains('armed')) { f.classList.add('armed'); f.textContent = 'Forget for good?'; return; } api('link_forget', p.id); Sheet.close(); });
     box.querySelector('[data-look]').addEventListener('click', () => { api('link_view', p.id, true); Sheet.close(); });
