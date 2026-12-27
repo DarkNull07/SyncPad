@@ -728,10 +728,7 @@ class LinkBackend:
 
     def _on_status(self, pid, st):
         if st.get("state") == "controlling":       # it let us in: an old refusal is history
-            self._refused.discard(pid)
-            c = self.link.controllers.get(bytes.fromhex(pid))
-            if c is not None and c.entered:
-                c.flags &= ~wire.ST_DENIED
+            self._refused.discard(pid)             # the flags of its last answer were cleared before it was asked
         p = self._peer_by_id(pid)
         if p is not None:
             self._emit(LinkEvent("status", p))

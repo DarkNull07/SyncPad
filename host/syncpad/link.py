@@ -1414,6 +1414,8 @@ class LinkController:
                 return False
         if self.entered:                    # unless the answer was a quick no
             self._set("controlling")
+            if not self.entered:            # it came just now: what it said counts, not this
+                self._set("searching" if self.ch is None else "locked" if self.flags & (wire.ST_LOCKED | wire.ST_SECURE) else "connected")
         self._wake.set()
         return True
 

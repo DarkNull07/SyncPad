@@ -248,3 +248,21 @@ def test_phones_and_a_laptop_at_the_same_time(two, tmp_path):  # noqa: F811
     assert b.inp.log.count(("text", "g")) == sent["g"] > 300 and ("text", "b") not in b.inp.log and sent["b"] > 300
     assert wait(lambda: ib.moved[0] == want[0] >> 8), (ib.moved, want[0] >> 8)
     assert sum(e[1] for e in b.inp.log if e[0] == "move") == sent["g"]
+
+
+@pytest.mark.parametrize("flag,state", [(wire.ST_DENIED, "connected"), (wire.ST_LOCKED, "locked")])
+def test_a_no_that_arrives_while_control_starts(two, flag, state):  # noqa: F811
+    """The answer overtakes the news that control began: the no stays, and nobody is shown in control."""
+    from syncpad.link import L_STATE, L_STATE_S
+    a, b, ia, ib = two
+    c = ready(a, b)
+    told = c._set
+
+    def late(s):
+        if s == "controlling":
+            c._set = told
+            c._message(L_STATE_S.pack(L_STATE, c.epoch, flag))
+        told(s)
+    c._set = late
+    c.enter(wire.EDGE_LEFT, 0.5)
+    assert not c.entered and c.state == state and c.flags & flag
