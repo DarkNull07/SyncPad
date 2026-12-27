@@ -25,11 +25,11 @@ def test_a_link_that_drops_all_the_time_leaves_nothing_held(two):  # noqa: F811
     a, b, ia, ib = two
     c = ready(a, b)
     ib.cursor = lambda: (960, 540)
-    r, crossed = random.Random(11), 0
+    r, crossed, how = random.Random(int(os.environ.get("SEED", 11))), 0, None
     end = time.time() + 12
     while time.time() < end:
         if not wait(lambda: c.connected and b.link.target.sessions, 6):
-            pytest.fail("it did not come back")
+            pytest.fail(f"it did not come back: {how} {c.connected} {c.state} {len(b.link.target.sessions)}")
         c.enter(wire.EDGE_LEFT, r.random())
         if wait(lambda: b.link.target.active is not None, 0.5):
             crossed += 1
@@ -51,12 +51,11 @@ def test_a_link_that_drops_all_the_time_leaves_nothing_held(two):  # noqa: F811
         if how in (1, 2):                       # the keys are still down there, so it goes on once the line is back; until the pointer goes home
             time.sleep(r.random() * .5)
             c.leave()
-        assert wait(lambda: quiet(ib), 2), (ib.keys, ib.buttons)
-        assert wait(lambda: b.link.target.active is None, 2)
-    assert crossed > 5
-    assert wait(lambda: c.connected, 6)
-    c.enter(wire.EDGE_LEFT, 0.5)
-    assert wait(lambda: b.link.target.active is not None)
+        assert wait(lambda: quiet(ib), 2), (how, ib.keys, ib.buttons, ib.log[-8:], b.link.target.active, c.entered, c.epoch, c.connected)
+        assert wait(lambda: b.link.target.active is None, 2), (how, ib.log[-8:], c.entered, c.epoch, c.connected)
+    assert crossed > 5, crossed
+    # The line may break in the very moment the pointer goes over: then the person pushes again, and it has to work.
+    assert wait(lambda: c.enter(wire.EDGE_LEFT, 0.5) and wait(lambda: b.link.target.active is not None, 1), 8), (c.entered, c.connected, c.state)
     c.key(0x1E, True)
     assert wait(lambda: ib.keys == {0x1E})
 
@@ -266,3 +265,28 @@ def test_a_no_that_arrives_while_control_starts(two, flag, state):  # noqa: F811
     c._set = late
     c.enter(wire.EDGE_LEFT, 0.5)
     assert not c.entered and c.state == state and c.flags & flag
+
+
+# ---------------------------------------------------------------- Windows holding on to files
+def held(path, seconds):
+    """Somebody else, such as a virus scanner, has the file open for a while."""
+    f = open(path, "rb")
+    threading.Timer(seconds, f.close).start()
+
+
+def test_a_scanner_holding_a_file_costs_only_a_moment(tmp_path):
+    from syncpad.config import Config
+    from syncpad.server import Server
+    part = tmp_path / "x.part"
+    part.write_bytes(b"hello")
+    (tmp_path / "x.txt").write_bytes(b"older")
+    held(part, 0.6)
+    assert Server._place(part, tmp_path, "x.txt").name == "x (1).txt" and not part.exists()
+    c = Config(tmp_path / "cfg")
+    c.new_pairing()
+    c.confirm(c.pair_id, c.pair_key, "Phone")
+    held(c.path, 0.5)
+    c.settings["theme"] = "dark"
+    c.save()
+    d = Config(tmp_path / "cfg")
+    assert d.settings["theme"] == "dark" and len(d.devices) == 1

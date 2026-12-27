@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from . import clipnote, winclip
 from .config import _dpapi
+from .system import patient
 
 MAX_ENTRIES = 200
 MAX_CHARS = 200_000                  # of one text; the rest is not kept
@@ -602,7 +603,7 @@ class History:
     def _write(self, name, data):
         tmp = self.folder / (name + ".tmp")
         tmp.write_bytes(_dpapi(data, True))
-        tmp.replace(self.folder / name)
+        patient(tmp.replace, self.folder / name, seconds=2.0)
 
     def _wipe(self, but=()):
         if not self.folder.is_dir():

@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from .system import tool
+from .system import patient, tool
 
 REPO = "DarkNull07/SyncPad"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -293,7 +293,7 @@ class Updater:
                 if _sha(part) != want:
                     part.unlink(missing_ok=True)
                     raise Damaged
-            part.replace(dest)
+            patient(part.replace, dest)
         if self._stop.is_set():
             raise Stopped
         if self.kind == "folder":

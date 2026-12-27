@@ -139,17 +139,18 @@ def test_a_file_held_by_another_program_loses_nothing(two, tmp_path, monkeypatch
     a, b = two
     (tmp_path / "h.txt").write_text("held")
     s = offer(a, [tmp_path / "h.txt"], once=False, how="open")
-    place, held = sc.Server._place, [2]
+    rename, held = os.rename, {}
 
-    def busy(part, folder, name):
-        if folder == b.folder and held[0]:
-            held[0] -= 1
+    def busy(part, target):                          # each move, into the hidden folder and out of it, is refused twice
+        n = held[str(part)] = held.get(str(part), 0) + 1
+        if n < 3:
             raise PermissionError(13, "in use")
-        return place(part, folder, name)
-    monkeypatch.setattr(sc.Server, "_place", staticmethod(busy))
+        return rename(part, target)
+    monkeypatch.setattr(os, "rename", busy)
     g = look(b, s)
     b.accept(g.id)
     assert wait_until(lambda: g.state == "done", 15) and (b.folder / "h.txt").read_text() == "held"
+    assert len(held) == 2 and set(held.values()) == {3}
 
 
 def test_one_person_only(two, loop, tmp_path):

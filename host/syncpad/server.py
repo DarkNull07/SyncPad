@@ -19,7 +19,7 @@ from .config import local_ips
 from .fsapi import FsSession, zip_to
 from .recorder import Recorder
 from .rights import refuse
-from .system import tool
+from .system import patient, tool
 from .winput import VK, DryInput, Pointer, WinInput, key_name
 from .wire import (KIND_CONTROL, KIND_FILE, KIND_LINK, KIND_LINK_BACK, KIND_LINK_BULK, KIND_MIRROR, KIND_SCREEN, LinkKeys, M_BUTTON, M_DATA, M_FRAME,
                    M_STATE, M_UPING, MAGIC, STATE, Channel, Keys, Totals, UdpCrypto, WireError)
@@ -1293,7 +1293,7 @@ class Server:
         for i in range(1000):
             target = folder / (name if i == 0 else f"{stem} ({i}){dot}{ext}")
             try:
-                os.rename(part, target)     # on Windows this never overwrites
+                patient(os.rename, part, target)     # on Windows this never overwrites
                 return target
             except FileExistsError:
                 continue

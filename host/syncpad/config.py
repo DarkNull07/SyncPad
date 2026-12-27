@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import rights, wire
+from .system import patient
 
 PAIR_TTL = 600
 LINK_PERMS = {"control": False, "clipboard": True, "files": "ask", "internet": False}
@@ -151,7 +152,7 @@ class Config:
                 os.fsync(f.fileno())                    # else a power cut can leave an empty file under the right name
             if time.monotonic() - self._backed > 60:
                 self._aside()
-            tmp.replace(self.path)
+            patient(tmp.replace, self.path, seconds=2.0)
 
     # ---- pairing
     def new_pairing(self):

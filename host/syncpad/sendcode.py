@@ -19,6 +19,7 @@ from pathlib import Path
 from .linkpair import CODE_ALPHABET, norm_code
 from .remote import Pace, meeting_id, route_of
 from .server import Server, safe_name
+from .system import patient
 
 ALPN = b"syncpad-send/1"
 CODE_LEN = 10
@@ -551,7 +552,7 @@ class Fetch:
     async def _one(self, bi, n):
         size, file = self.items[n][1], self.stage / f"{n}.part"
         send, recv = bi.send(), bi.recv()
-        f = await self._run(lambda: open(long(file), "ab"))
+        f = await self._run(patient, open, long(file), "ab")
         try:
             at = min(f.tell(), size)
             if size:
@@ -637,21 +638,14 @@ class Fetch:
                 z.write("[ZoneTransfer]\r\nZoneId=3\r\n")
         except OSError:
             pass
-        with open(self.stage / "done", "a") as f:
+        with patient(open, self.stage / "done", "a") as f:
             f.write(f"{n}\n")
         self.have.add(n)
 
     def _finish(self):
         folder, tops = self.stage.parent, []
         for p in sorted((self.stage / "tree").iterdir()):
-            for left in range(12, -1, -1):           # a virus scanner may still have one of the files open
-                try:
-                    tops.append(Server._place(p, folder, p.name))
-                    break
-                except PermissionError:
-                    if not left:
-                        raise
-                    time.sleep(0.5)
+            tops.append(Server._place(p, folder, p.name))         # waits when a virus scanner still has one of the files open
         self.path = tops[0] if len(tops) == 1 else folder
         shutil.rmtree(long(self.stage), ignore_errors=True)
 
