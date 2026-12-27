@@ -46,7 +46,8 @@ fun ClipsPage(shell: Shell) {
     val clips = hub.clips
     DisposableEffect(Unit) { clips.open(); onDispose { clips.close() } }
     val may = hub.can.may("clip")
-    LaunchedEffect(may) { if (may) clips.refresh() }
+    var kept by remember { mutableStateOf(false) }
+    LaunchedEffect(may) { if (!may) kept = true else if (kept) { kept = false; clips.refresh() } }       // allowed just now: look again
     if (hub.online && !may) return                     // the bar above says why
     val stage = clips.stage
     var words by remember { mutableStateOf("") }
